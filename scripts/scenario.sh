@@ -104,6 +104,7 @@ expect 0 "reconcile recreates a removed container" k reconcile scn-pg
 docker stop "$(container scn-pg postgres)" >/dev/null
 expect 0 "reconcile starts a stopped container" k reconcile scn-pg
 [ "$(docker inspect -f '{{.State.Running}}' "$(container scn-pg postgres)")" = "true" ] && pass "postgres runs after reconcile" || bad "postgres not running after reconcile"
+[ "$(docker inspect -f '{{index .Config.Labels "io.karga.home"}}' "$(container scn-pg postgres)")" = "$H" ] && pass "the container carries its KARGA_HOME" || bad "io.karga.home label: $(docker inspect -f '{{index .Config.Labels "io.karga.home"}}' "$(container scn-pg postgres)")"
 is_status scn-pg deployed
 
 echo "== 6 rollback"

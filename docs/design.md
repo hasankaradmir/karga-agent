@@ -242,7 +242,10 @@ A workload's container is named `<release>-<workload>-<hash>`, the hash being th
 digits of the workload's digest (its spec and the contents of the Configs and Secrets it mounts),
 like a Kubernetes pod-template-hash: the same spec keeps its name, a changed one gets a new name.
 The state records each container's name; karga finds the containers of a release by label
-(`io.karga.release`, `io.karga.name`), never by building the name. A failed replace leaves its new
+(`io.karga.release`, `io.karga.name`), never by building the name. Every object karga creates
+carries the `KARGA_HOME` of its karga-server (`io.karga.home`): a second karga-server on the same
+Docker leaves another's objects alone; objects created before the label count as its own (Docker
+cannot label an existing object). A failed replace leaves its new
 container stopped next to the old one, for its logs; the next deployment removes it. The release
 proxy is named the same way (`<release>-karga-proxy-<hash>`, D37); Networks and Volumes
 (`<release>-<name>`) keep fixed names.

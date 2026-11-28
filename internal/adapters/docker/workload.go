@@ -119,6 +119,7 @@ func (r *Runtime) CreateWorkload(ctx context.Context, req ports.WorkloadRequest)
 	if err := req.Validate(); err != nil {
 		return err
 	}
+	req.Labels = ports.WithHome(r.home, req.Labels)
 	opts, err := createOptions(req)
 	if err != nil {
 		return err
@@ -338,7 +339,7 @@ func (r *Runtime) ListManaged(ctx context.Context, release string) ([]ports.Obje
 		return nil, wrap(err, "list workloads")
 	}
 	for _, c := range cs.Items {
-		if len(c.Names) > 0 {
+		if len(c.Names) > 0 && ports.OfHome(r.home, c.Labels) {
 			out = append(out, ports.Object{Kind: ports.ObjectWorkload, Name: strings.TrimPrefix(c.Names[0], "/"), Labels: c.Labels})
 		}
 	}
@@ -347,14 +348,18 @@ func (r *Runtime) ListManaged(ctx context.Context, release string) ([]ports.Obje
 		return nil, wrap(err, "list networks")
 	}
 	for _, n := range ns.Items {
-		out = append(out, ports.Object{Kind: ports.ObjectNetwork, Name: n.Name, Labels: n.Labels})
+		if ports.OfHome(r.home, n.Labels) {
+			out = append(out, ports.Object{Kind: ports.ObjectNetwork, Name: n.Name, Labels: n.Labels})
+		}
 	}
 	vs, err := r.c.VolumeList(ctx, client.VolumeListOptions{Filters: managedFilter(release)})
 	if err != nil {
 		return nil, wrap(err, "list volumes")
 	}
 	for _, v := range vs.Items {
-		out = append(out, ports.Object{Kind: ports.ObjectVolume, Name: v.Name, Labels: v.Labels})
+		if ports.OfHome(r.home, v.Labels) {
+			out = append(out, ports.Object{Kind: ports.ObjectVolume, Name: v.Name, Labels: v.Labels})
+		}
 	}
 	return out, nil
 }
@@ -557,6 +562,9 @@ func (r *Runtime) Events(ctx context.Context) (<-chan ports.RuntimeEvent, error)
 					action = "unhealthy"
 				case "die", "oom", "destroy", "stop", "start":
 				default:
+					continue
+				}
+				if !ports.OfHome(r.home, m.Actor.Attributes) { // container events carry its labels
 					continue
 				}
 				e := ports.RuntimeEvent{Release: m.Actor.Attributes[ports.LabelRelease], Container: m.Actor.Attributes["name"], Action: action}

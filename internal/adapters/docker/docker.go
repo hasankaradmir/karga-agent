@@ -21,7 +21,8 @@ import (
 
 // Runtime talks to one Docker Engine. It honours DOCKER_HOST and related variables.
 type Runtime struct {
-	c *client.Client
+	c    *client.Client
+	home string // LabelHome of the objects it creates and lists (WithHome)
 }
 
 var _ ports.Runtime = (*Runtime)(nil)
@@ -48,6 +49,13 @@ func New(ctx context.Context) (*Runtime, error) {
 		return nil, unreachable(c.DaemonHost(), contextName, err)
 	}
 	return &Runtime{c: c}, nil
+}
+
+// WithHome makes r label what it creates with home (ports.LabelHome) and leave out of ListManaged
+// and Events the objects of another home.
+func (r *Runtime) WithHome(home string) *Runtime {
+	r.home = home
+	return r
 }
 
 // Close releases the client connection.
@@ -147,7 +155,7 @@ func (r *Runtime) Info(ctx context.Context) (ports.RuntimeInfo, error) {
 func (r *Runtime) CreateNetwork(ctx context.Context, req ports.NetworkRequest) error {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	opts := client.NetworkCreateOptions{Driver: req.Driver, Internal: req.Internal, Labels: req.Labels, Options: req.Options}
+	opts := client.NetworkCreateOptions{Driver: req.Driver, Internal: req.Internal, Labels: ports.WithHome(r.home, req.Labels), Options: req.Options}
 	if req.Subnet != "" {
 		subnet, err := netip.ParsePrefix(req.Subnet)
 		if err != nil {
@@ -176,7 +184,7 @@ func (r *Runtime) CreateVolume(ctx context.Context, req ports.VolumeRequest) err
 	} else if !cerrdefs.IsNotFound(err) {
 		return wrap(err, "inspect volume "+req.Name)
 	}
-	_, err := r.c.VolumeCreate(ctx, client.VolumeCreateOptions{Name: req.Name, Driver: req.Driver, Labels: req.Labels})
+	_, err := r.c.VolumeCreate(ctx, client.VolumeCreateOptions{Name: req.Name, Driver: req.Driver, Labels: ports.WithHome(r.home, req.Labels)})
 	return wrap(err, "create volume "+req.Name)
 }
 
