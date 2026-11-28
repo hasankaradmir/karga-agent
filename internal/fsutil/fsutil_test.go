@@ -29,3 +29,24 @@ func TestWriteFile(t *testing.T) {
 		t.Fatal("a missing directory was not reported")
 	}
 }
+
+func TestMkdirAll(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "a", "b", "c")
+	if err := MkdirAll(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(p); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("created %v %v", fi, err)
+	}
+	if err := MkdirAll(p, 0o700); err != nil { // there already
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MkdirAll(filepath.Join(file, "x"), 0o700); err == nil {
+		t.Fatal("a directory below a file")
+	}
+}

@@ -57,7 +57,7 @@ func Open(home string) (*Store, error) {
 	}
 	root := filepath.Join(home, "state")
 	for _, d := range []string{root, filepath.Join(root, "releases"), filepath.Join(root, "operations")} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		if err := fsutil.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
 	}
@@ -159,7 +159,7 @@ func (s *Store) commit(name string, data []byte) error {
 		}
 		return fsutil.SyncDir(filepath.Dir(p))
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := fsutil.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
 	return fsutil.WriteFile(p, data, 0o600)

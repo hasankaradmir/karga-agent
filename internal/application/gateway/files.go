@@ -61,7 +61,7 @@ func writeExpose(home, rel, proxy string, routes []Route) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(exposeFile(home, rel)), 0o700); err != nil {
+	if err := fsutil.MkdirAll(filepath.Dir(exposeFile(home, rel)), 0o700); err != nil {
 		return err
 	}
 	return writeFile(exposeFile(home, rel), data)
@@ -305,7 +305,7 @@ func WriteRevision(home string, s Settings, actor, source string) (int, error) {
 	if len(revs) > 0 {
 		n = revs[len(revs)-1].Revision + 1
 	}
-	if err := os.MkdirAll(settingsDir(home), 0o700); err != nil {
+	if err := fsutil.MkdirAll(settingsDir(home), 0o700); err != nil {
 		return 0, err
 	}
 	if err := writeFile(revisionPath(home, n), Document(s)); err != nil {
@@ -357,7 +357,7 @@ type pending struct {
 // MarkPending records that revisions after prev are not confirmed yet. The caller holds the
 // gateway lock.
 func MarkPending(home string, prev int) error {
-	if err := os.MkdirAll(settingsDir(home), 0o700); err != nil {
+	if err := fsutil.MkdirAll(settingsDir(home), 0o700); err != nil {
 		return err
 	}
 	data, _ := yaml.Marshal(pending{Prev: prev}) // plain struct
