@@ -285,6 +285,22 @@ func (r *Runtime) EnsureImage(ctx context.Context, ref, policy string, _ func(cu
 	return nil
 }
 
+// RemoveImage implements ports.Runtime: an image a workload uses is ErrConflict.
+func (r *Runtime) RemoveImage(_ context.Context, ref string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.call("RemoveImage", ref); err != nil {
+		return err
+	}
+	for n, w := range r.Workloads {
+		if w.Request.Image == ref {
+			return fmt.Errorf("image %s is used by %s: %w", ref, n, ports.ErrConflict)
+		}
+	}
+	delete(r.Images, ref)
+	return nil
+}
+
 // CreateNetwork implements ports.Runtime.
 func (r *Runtime) CreateNetwork(_ context.Context, req ports.NetworkRequest) error {
 	r.mu.Lock()

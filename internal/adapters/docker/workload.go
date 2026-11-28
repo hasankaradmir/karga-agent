@@ -25,6 +25,14 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
+// RemoveImage implements ports.Runtime. It never forces: Docker keeps an image a container uses.
+func (r *Runtime) RemoveImage(ctx context.Context, ref string) error {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	_, err := r.c.ImageRemove(ctx, ref, client.ImageRemoveOptions{})
+	return ignoreNotFound(wrap(err, "remove image "+ref))
+}
+
 // EnsureImage implements ports.Runtime.
 // shortcut: pulls are anonymous; private registries need credentials from the docker config.
 func (r *Runtime) EnsureImage(ctx context.Context, ref, policy string, progress func(current, total int64)) error {

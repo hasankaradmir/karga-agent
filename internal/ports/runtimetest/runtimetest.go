@@ -50,6 +50,7 @@ func Run(t *testing.T, rt ports.Runtime, cfg Config) {
 	t.Run("stop timeout", s.stopTimeout)
 	t.Run("anonymous volume", s.anonymousVolume)
 	t.Run("image never missing", s.imageNeverMissing)
+	t.Run("remove image", s.removeImage)
 	t.Run("missing workload", s.missingWorkload)
 	t.Run("workload lifecycle", s.workloadLifecycle)
 }
@@ -198,6 +199,19 @@ func (s *suite) imageNeverMissing(t *testing.T) {
 	rt, ctx := s.rt, s.ctx
 	if err := rt.EnsureImage(ctx, "karga.invalid/missing:0", "never", nil); !errors.Is(err, ports.ErrImageNotFound) {
 		t.Fatalf("want ErrImageNotFound, got %v", err)
+	}
+}
+
+// removeImage: an image that is not there is no error; one a container uses stays (ErrConflict).
+func (s *suite) removeImage(t *testing.T) {
+	rt, cfg, ctx, name := s.rt, s.cfg, s.ctx, s.name
+	must(t, rt.RemoveImage(ctx, "karga.invalid/missing:0"))
+	must(t, rt.EnsureImage(ctx, cfg.Image, "if-not-present", nil))
+	req := ports.WorkloadRequest{Name: name("img"), Labels: s.labels("Workload", "img"), Image: cfg.Image, Command: cfg.SleepCommand}
+	must(t, rt.CreateWorkload(ctx, req))
+	t.Cleanup(func() { _ = rt.DeleteWorkload(ctx, req.Name) })
+	if err := rt.RemoveImage(ctx, cfg.Image); !errors.Is(err, ports.ErrConflict) {
+		t.Fatalf("removing an image a container uses: %v, want ErrConflict", err)
 	}
 }
 

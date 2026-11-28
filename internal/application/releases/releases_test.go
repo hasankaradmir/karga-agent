@@ -180,6 +180,8 @@ func TestInterruptedOperation(t *testing.T) {
 func TestPrune(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
+	// Another release runs redis:7.1: pruning cache's revision of it leaves the image.
+	must[*Result](t)(e.svc.Lifecycle.Install(context.Background(), InstallRequest{CommonOptions: common(), Name: "other", Package: redisPkg, Values: e.opts("image.tag=7.1")}, nil))
 	for _, tag := range []string{"7.0", "7.1", "7.2", "7.3"} {
 		must[*Result](t)(e.svc.Lifecycle.Upgrade(context.Background(), UpgradeRequest{
 			CommonOptions: CommonOptions{Timeout: time.Second, HistoryMax: new(2)}, Name: "cache", Package: redisPkg, Values: e.opts("image.tag=" + tag)}, nil))
@@ -192,6 +194,12 @@ func TestPrune(t *testing.T) {
 	// Revision 1 holds the Config/Volume/Network rows still applied (unchanged since install), so it stays.
 	if !slices.Equal(nums, []int{1, 4, 5}) {
 		t.Fatalf("revisions after prune: %v", nums)
+	}
+	// The images of revisions 2 and 3 went, but the one another release uses; those kept stay.
+	for ref, want := range map[string]bool{"redis:7.0": false, "redis:7.1": true, "redis:7.2": true, "redis:7.3": true, "redis:7.4": true} {
+		if e.rt.Images[ref] != want {
+			t.Errorf("image %s present: %v, want %v", ref, e.rt.Images[ref], want)
+		}
 	}
 }
 
