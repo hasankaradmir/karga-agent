@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/hasankaradmir/karga-server/internal/fsutil"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -49,7 +50,7 @@ func (s *Volumes) roomForRestorePoint(from string) error {
 // once the copy is complete.
 func (s *Volumes) saveRestorePoint(ctx context.Context, in restoreInput, src mounter) (string, error) {
 	dst := restorePointPath(s.c.home, in.Release, in.Volume)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	if err := fsutil.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
 	f, err := os.OpenFile(dst+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)

@@ -35,6 +35,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   the gateway. `SetGatewayListener` changes them on an existing listener.
 
 ### Changed
+- A deployment that prunes old revisions removes their images that no kept revision of any release
+  uses (`Runtime.RemoveImage`, never forced: Docker keeps an image a container uses). Images with
+  `pullPolicy: never` are never removed. Images used to pile up on the host for ever.
 - A replace whose proxy cannot be asked whether the old container's connections ended says that
   traffic already goes to the new container and that the old one keeps running; it gave only the
   proxy's error. The reconciler no longer logs "reconcile works again" after a pass whose repair
@@ -137,6 +140,36 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- `Gateway.Diff` returns the revision it compares with and `Gateway.Apply` refuses (`ErrConflict`)
+  an expected revision that is no longer in force (API 4.2 `ExpectRevision`): a change agreed to on
+  one diff no longer lands on settings someone else changed since.
+- Writing a proxy's or the gateway's configuration waits for Envoy to know the new clusters only as
+  long as the request lasts (`ProxyControl.Write` takes a context): karga-server stopping no longer
+  waits up to 15 seconds per proxy.
+- Every container, network and volume karga-server creates carries its `KARGA_HOME`
+  (`io.karga.home`); a release's objects of another karga-server on the same Docker (another home, a
+  release of the same name) are left out, so an uninstall or a repair no longer takes them for its
+  own. Objects created before the label still count as this karga-server's.
+- The log redactor ignores secret values shorter than four characters, as the SDK's writeOnly check
+  does: a one- or two-character value turned every log line and error into a heap of `[REDACTED]`.
+- The directories karga-server creates for its state (`$KARGA_HOME`, `state/`, a release's
+  directories, `gateway-settings/`, a release's `proxies/<release>/`, restore points) are made durable:
+  their parent is synced, so a power loss right after a first install cannot lose a directory files
+  were written into.
+- karga-server refuses to start on a `state/version.yaml` without a valid format version (empty, no
+  `version`, or 0) and says what it should read. It used to start and take the state for its own
+  format.
+- The workloads an interrupted volume backup had stopped start again when karga-server starts, in
+  `dependsOn` order, also on a paused or failed release; the backup records its volume
+  (`backupVolume`) for that. They used to wait for the reconciler, which starts them out of order and
+  not at all on a paused or failed release.
+- A repair gives up an image pull after five minutes. The reconciler repairs one release at a time,
+  so a registry that did not answer held every other repair for up to 30 minutes (the pull limit).
+- The gateway's image is pulled before the gateway lock is taken, when Docker does not have it and
+  something is exposed: a slow registry no longer holds every other release's gateway update.
+- A gateway settings revision karga-server had written but not yet seen the gateway route with when
+  it stopped is dropped when it starts (`gateway-settings/pending.yaml`): the revision before is in
+  force again and a running gateway is synced with it. It used to stay in force, unchecked.
 - An upgrade or rollback that deletes a `retention: delete` volume removes its restore point too: a
   volume of that name added again could be undone (`undo-restore`) to the deleted one's files.
 - A volume restore without a restore point (`--no-restore-point`) removes the volume's older one:

@@ -156,12 +156,25 @@ func (g *Gateway) findTargets(ctx context.Context) ([]Target, error) {
 // Sync rewrites the gateway from the settings and every release's proxy, and creates or removes
 // the gateway container as needed. It returns the targets it routes to.
 func (g *Gateway) Sync(ctx context.Context) ([]Target, error) {
+	if exposures, _ := filepath.Glob(exposeFile(g.home, "*")); len(exposures) > 0 {
+		g.PullImage(ctx) // a gateway may be needed
+	}
 	unlock, err := Lock(ctx, g.home)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 	return g.syncLocked(ctx, "")
+}
+
+// PullImage pulls the gateway's image when Docker does not have it, before the caller takes the
+// gateway lock: a slow registry then holds no other release's gateway update (SA-22). It is best
+// effort: the calls under the lock (create, validateEnvoy) pull again and report the error.
+func (g *Gateway) PullImage(ctx context.Context) {
+	if !g.host.Supported() {
+		return
+	}
+	_ = g.rt.EnsureImage(ctx, g.host.Proxies.Container().Image, "if-not-present", nil)
 }
 
 // SyncLocked is Sync for a caller that holds the gateway lock (Lock).
@@ -174,6 +187,9 @@ func (g *Gateway) SyncLocked(ctx context.Context) ([]Target, error) {
 // proxy is the release proxy container the gateway sends the release's traffic to. Undo puts back
 // what the release exposed before and syncs again, for a gateway that did not route with it.
 func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.Resource, routes []Route) (targets []Target, undo func(context.Context) error, err error) {
+	if len(routes) > 0 {
+		g.PullImage(ctx)
+	}
 	unlock, err := Lock(ctx, g.home)
 	if err != nil {
 		return nil, nil, err
@@ -277,7 +293,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 	if err != nil {
 		return nil, err
 	}
-	if err := g.writeConfig(dir, settings, targets); err != nil {
+	if err := g.writeConfig(ctx, dir, settings, targets); err != nil {
 		return nil, err
 	}
 	want := request(g.host.Proxies, dir)
@@ -327,7 +343,7 @@ func (g *Gateway) targetsOf(ctx context.Context, self string) ([]Target, error) 
 
 // writeConfig writes the gateway's configuration and certificates into dir. Certificates go first:
 // a listener referencing a missing file would be rejected.
-func (g *Gateway) writeConfig(dir string, settings Settings, targets []Target) error {
+func (g *Gateway) writeConfig(ctx context.Context, dir string, settings Settings, targets []Target) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -337,7 +353,7 @@ func (g *Gateway) writeConfig(dir string, settings Settings, targets []Target) e
 	cfg := buildConfig(settings, targets, g.host.Proxies.Container().MountPath)
 	cfg.AccessLog = settings.AccessLog
 	// The socket is created by root in the 0700 directory, which keeps other users out.
-	if err := g.host.Proxies.Write(dir, cfg); err != nil {
+	if err := g.host.Proxies.Write(ctx, dir, cfg); err != nil {
 		return err
 	}
 	return syncCerts(dir, targets, true)

@@ -93,13 +93,6 @@ func (e *Env) waitReady(ctx context.Context, rt ports.Runtime, targets []readyTa
 	pending := slices.Clone(targets)
 	probes := map[string]*probeState{}
 	restarts := map[string]int{} // each target's restart count when first seen
-	names := func(ts []readyTarget) []string {
-		var out []string
-		for _, t := range ts {
-			out = append(out, t.name)
-		}
-		return out
-	}
 	var last ports.WorkloadStatus
 	start, lastReport := time.Now(), time.Now()
 	for {
@@ -109,32 +102,11 @@ func (e *Env) waitReady(ctx context.Context, rt ports.Runtime, targets []readyTa
 			lastReport = time.Now()
 		}
 		for _, t := range pending {
-			st, err := rt.GetWorkload(ctx, t.name)
+			ready, st, err := e.targetReady(ctx, rt, t, probes, restarts)
 			if err != nil {
-				return names(pending), err
+				return targetNames(pending), err
 			}
-			// A container that keeps crashing is not slow to start: Docker restarts it, so it is
-			// rarely seen exited, and waiting for the timeout only lengthens the outage.
-			if base, seen := restarts[t.name]; !seen {
-				restarts[t.name] = st.RestartCount
-			} else if n := st.RestartCount - base; n >= restartLimit {
-				return names(pending), fmt.Errorf("workload %s keeps restarting (%d restarts, last exit code %d)", t.name, n, st.ExitCode)
-			}
-			switch {
-			case st.State == ports.StateExited || st.State == "dead":
-				return names(pending), fmt.Errorf("workload %s exited with code %d before becoming ready", t.name, st.ExitCode)
-			case st.Health == ports.HealthUnhealthy:
-				return names(pending), fmt.Errorf("workload %s is unhealthy", t.name)
-			case st.State == ports.StateRunning && kargaProbes(t.spec):
-				ready, err := e.checkProbe(ctx, st, t.spec, probes, t.name)
-				if err != nil {
-					return names(pending), err
-				}
-				if !ready {
-					still, last = append(still, t), st
-				}
-			case st.State == ports.StateRunning && (st.Health == ports.HealthHealthy || st.Health == ports.HealthNone):
-			default:
+			if !ready {
 				still, last = append(still, t), st
 			}
 		}
@@ -142,27 +114,69 @@ func (e *Env) waitReady(ctx context.Context, rt ports.Runtime, targets []readyTa
 			return nil, nil
 		}
 		if report {
-			for _, t := range pending {
-				why := "starting"
-				if ps := probes[t.name]; ps != nil && ps.lastErr != nil {
-					why = ps.lastErr.Error()
-				} else if t.name == last.Name && last.Health != "" && last.Health != ports.HealthNone {
-					why = "health " + last.Health
-				}
-				progress(ctx, "Workload", t.name, PhaseWait, "waiting for %s to be ready (%s, %s)", t.name, why, time.Since(start).Round(time.Second))
-			}
+			reportWaiting(ctx, pending, probes, last, start)
 		}
 		select {
 		case <-ctx.Done():
-			return names(pending), ctx.Err()
+			return targetNames(pending), ctx.Err()
 		case <-deadline.C:
 			if ps := probes[last.Name]; ps != nil && ps.lastErr != nil {
-				return names(pending), fmt.Errorf("workload %s not ready after %s: %w", last.Name, timeout, ps.lastErr)
+				return targetNames(pending), fmt.Errorf("workload %s not ready after %s: %w", last.Name, timeout, ps.lastErr)
 			}
-			return names(pending), fmt.Errorf("workload %s not ready after %s (state %q, health %q)", last.Name, timeout, last.State, last.Health)
+			return targetNames(pending), fmt.Errorf("workload %s not ready after %s (state %q, health %q)", last.Name, timeout, last.State, last.Health)
 		case <-time.After(e.pollInterval()):
 		}
 	}
+}
+
+// targetReady reports whether target t is ready, and its status; an error says it never will be
+// (it exited, is unhealthy, or keeps restarting).
+func (e *Env) targetReady(ctx context.Context, rt ports.Runtime, t readyTarget, probes map[string]*probeState, restarts map[string]int) (bool, ports.WorkloadStatus, error) {
+	st, err := rt.GetWorkload(ctx, t.name)
+	if err != nil {
+		return false, st, err
+	}
+	// A container that keeps crashing is not slow to start: Docker restarts it, so it is
+	// rarely seen exited, and waiting for the timeout only lengthens the outage.
+	if base, seen := restarts[t.name]; !seen {
+		restarts[t.name] = st.RestartCount
+	} else if n := st.RestartCount - base; n >= restartLimit {
+		return false, st, fmt.Errorf("workload %s keeps restarting (%d restarts, last exit code %d)", t.name, n, st.ExitCode)
+	}
+	switch {
+	case st.State == ports.StateExited || st.State == "dead":
+		return false, st, fmt.Errorf("workload %s exited with code %d before becoming ready", t.name, st.ExitCode)
+	case st.Health == ports.HealthUnhealthy:
+		return false, st, fmt.Errorf("workload %s is unhealthy", t.name)
+	case st.State == ports.StateRunning && kargaProbes(t.spec):
+		ready, err := e.checkProbe(ctx, st, t.spec, probes, t.name)
+		return ready, st, err
+	case st.State == ports.StateRunning && (st.Health == ports.HealthHealthy || st.Health == ports.HealthNone):
+		return true, st, nil
+	}
+	return false, st, nil
+}
+
+// reportWaiting says what each pending target waits for: its probe's last error, its health, or
+// its start.
+func reportWaiting(ctx context.Context, pending []readyTarget, probes map[string]*probeState, last ports.WorkloadStatus, start time.Time) {
+	for _, t := range pending {
+		why := "starting"
+		if ps := probes[t.name]; ps != nil && ps.lastErr != nil {
+			why = ps.lastErr.Error()
+		} else if t.name == last.Name && last.Health != "" && last.Health != ports.HealthNone {
+			why = "health " + last.Health
+		}
+		progress(ctx, "Workload", t.name, PhaseWait, "waiting for %s to be ready (%s, %s)", t.name, why, time.Since(start).Round(time.Second))
+	}
+}
+
+func targetNames(ts []readyTarget) []string {
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.name)
+	}
+	return out
 }
 
 func (e *Env) checkProbe(ctx context.Context, st ports.WorkloadStatus, s *resource.WorkloadSpec, probes map[string]*probeState, name string) (bool, error) {

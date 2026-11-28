@@ -196,6 +196,8 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 	// Operations a stopped karga-server left running are resumed in the background: Resume holds
 	// their releases first, so a command on one waits for its resume and never meets it half done,
 	// while every other release is served at once. The reconciler starts when they are done.
+	// An interrupted gateway settings change is undone before any resume syncs the gateway.
+	s.svc.Gateway.Recover(ctx)
 	resumed := s.svc.Lifecycle.Resume(ctx)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(l) }()

@@ -87,7 +87,7 @@ func (s *Gateway) RemoveListener(ctx context.Context, name string) error {
 // what changed them). The settings are read under the gateway lock, so two changes at once do not
 // lose one another.
 func (s *Gateway) updateGateway(ctx context.Context, source string, change func(*gateway.Settings, map[string][]string) error) error {
-	_, err := s.applySettings(ctx, source, true, func() (gateway.Settings, error) {
+	_, err := s.applySettings(ctx, source, true, func(int) (gateway.Settings, error) {
 		settings, err := gateway.ReadSettings(s.c.home)
 		if err != nil {
 			return settings, err
@@ -105,17 +105,23 @@ func (s *Gateway) updateGateway(ctx context.Context, source string, change func(
 
 // Diff compares a gateway document with the settings in force (D40); it changes nothing.
 func (s *Gateway) Diff(ctx context.Context, content []byte) (gateway.SettingsPlan, error) {
+	s.c.gw.PullImage(ctx)
 	unlock, err := gateway.Lock(ctx, s.c.home)
 	if err != nil {
 		return gateway.SettingsPlan{}, err
 	}
 	defer unlock()
-	return s.c.gw.PlanDocument(ctx, content)
+	plan, err := s.c.gw.PlanDocument(ctx, content)
+	if err == nil {
+		_, plan.Revision, err = gateway.RevisionSettings(s.c.home, 0)
+	}
+	return plan, err
 }
 
-// Apply applies a gateway document as a new revision; see applySettings. It returns the revision
-// in force.
-func (s *Gateway) Apply(ctx context.Context, content []byte, source string, confirmed bool) (gateway.SettingsRevision, error) {
+// Apply applies a gateway document as a new revision; see applySettings. With expect set, the
+// settings in force must still be that revision (the one the user's diff showed): otherwise it is
+// ErrConflict (SC-16). It returns the revision in force.
+func (s *Gateway) Apply(ctx context.Context, content []byte, source string, confirmed bool, expect int) (gateway.SettingsRevision, error) {
 	settings, err := gateway.ParseDocument(content)
 	if err != nil {
 		return gateway.SettingsRevision{}, fmt.Errorf("%w: gateway document: %w", ports.ErrInvalid, err)
@@ -123,7 +129,12 @@ func (s *Gateway) Apply(ctx context.Context, content []byte, source string, conf
 	if source == "" {
 		source = "apply"
 	}
-	n, err := s.applySettings(ctx, source, confirmed, func() (gateway.Settings, error) { return settings, nil })
+	n, err := s.applySettings(ctx, source, confirmed, func(prev int) (gateway.Settings, error) {
+		if expect > 0 && prev != expect {
+			return gateway.Settings{}, fmt.Errorf("%w: the gateway settings changed since the diff (revision %d, now %d); run the command again", ports.ErrConflict, expect, prev)
+		}
+		return settings, nil
+	})
 	revs, herr := s.History()
 	for _, r := range revs {
 		if r.Revision == n {
@@ -149,7 +160,8 @@ func (s *Gateway) History() ([]gateway.SettingsRevision, error) { return gateway
 // or with a risk not confirmed, are refused; settings that change nothing write no revision. If
 // the gateway does not route with them, the revision is dropped and the one before keeps serving.
 // It returns the revision in force. All of it, next included, runs under the gateway lock.
-func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bool, next func() (gateway.Settings, error)) (int, error) {
+func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bool, next func(prev int) (gateway.Settings, error)) (int, error) {
+	s.c.gw.PullImage(ctx) // validateEnvoy runs Envoy's image under the lock
 	unlock, err := gateway.Lock(ctx, s.c.home)
 	if err != nil {
 		return 0, err
@@ -159,7 +171,7 @@ func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bo
 	if err != nil {
 		return 0, err
 	}
-	settings, err := next()
+	settings, err := next(prev)
 	if err != nil {
 		return prev, err
 	}
@@ -174,14 +186,51 @@ func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bo
 	case len(plan.Changes) == 0:
 		return prev, nil
 	}
+	// A karga-server stopped from here until the gateway routes goes back to prev when it starts.
+	if err := gateway.MarkPending(s.c.home, prev); err != nil {
+		return prev, err
+	}
 	rev, err := gateway.WriteRevision(s.c.home, settings, actorOf(ctx), source)
+	if err == nil {
+		err = s.applyOrRevert(ctx, prev, func() error { return gateway.DropRevision(s.c.home, rev) })
+	}
+	if cerr := gateway.ClearPending(s.c.home); cerr != nil && err == nil {
+		err = cerr
+	}
 	if err != nil {
 		return prev, err
 	}
-	if err := s.applyOrRevert(ctx, prev, func() error { return gateway.DropRevision(s.c.home, rev) }); err != nil {
-		return prev, err
-	}
 	return rev, nil
+}
+
+// Recover goes back to the gateway settings in force before an apply a stopped karga-server left
+// unconfirmed (SA-09), and syncs a running gateway with them. It runs when karga-server starts.
+func (s *Gateway) Recover(ctx context.Context) {
+	unlock, err := gateway.Lock(ctx, s.c.home)
+	if err != nil {
+		s.c.log.Error("gateway recovery", "error", err)
+		return
+	}
+	defer unlock()
+	prev, reverted, err := gateway.RevertPending(s.c.home)
+	switch {
+	case err != nil:
+		s.c.log.Error("gateway recovery", "error", err)
+		return
+	case !reverted:
+		return
+	}
+	s.c.log.Warn("an interrupted gateway settings change was undone", "revision", prev)
+	if _, err := s.c.gw.Current(ctx); errors.Is(err, ports.ErrNotFound) {
+		return // applied when a release next exposes something
+	}
+	targets, err := s.c.gw.SyncLocked(ctx)
+	if err == nil {
+		err = s.c.gw.Wait(ctx, "", targets)
+	}
+	if err != nil {
+		s.c.log.Error("gateway recovery: sync", "revision", prev, "error", err)
+	}
 }
 
 // applyOrRevert syncs a running gateway with the settings in force and waits until it routes; on

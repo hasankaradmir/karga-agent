@@ -54,7 +54,20 @@ func (g *Gateway) validateEnvoy(ctx context.Context, settings Settings) (string,
 	if err := rt.EnsureImage(ctx, c.Image, "if-not-present", nil); err != nil {
 		return "", err
 	}
-	wr := ports.WorkloadRequest{
+	wr := validateRequest(name, dir, c, h)
+	if err := rt.CreateWorkload(ctx, wr); err != nil {
+		return "", err
+	}
+	defer func() { _ = proxyops.RemoveWorkload(context.WithoutCancel(ctx), rt, name) }()
+	if err := rt.StartWorkload(ctx, name); err != nil {
+		return "", err
+	}
+	return waitValidated(ctx, rt, name)
+}
+
+// validateRequest is the container that runs Envoy's check of the configuration in dir.
+func validateRequest(name, dir string, c ports.ProxyContainer, h ports.ProxyControl) ports.WorkloadRequest {
+	return ports.WorkloadRequest{
 		Name:    name,
 		Labels:  map[string]string{ports.LabelManaged: "true", LabelComponent: "gateway-validate"},
 		Image:   c.Image,
@@ -73,13 +86,11 @@ func (g *Gateway) validateEnvoy(ctx context.Context, settings Settings) (string,
 		LogMaxSize:      resource.DefaultLogMaxSize,
 		LogMaxFiles:     resource.DefaultLogMaxFiles,
 	}
-	if err := rt.CreateWorkload(ctx, wr); err != nil {
-		return "", err
-	}
-	defer func() { _ = proxyops.RemoveWorkload(context.WithoutCancel(ctx), rt, name) }()
-	if err := rt.StartWorkload(ctx, name); err != nil {
-		return "", err
-	}
+}
+
+// waitValidated waits until the check in container name ends: "" when Envoy took the
+// configuration, why it refused it otherwise.
+func waitValidated(ctx context.Context, rt Runtime, name string) (string, error) {
 	deadline := time.Now().Add(validateTimeout)
 	for {
 		st, err := rt.GetWorkload(ctx, name)

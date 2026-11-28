@@ -154,6 +154,11 @@ func (r *run) pull(ctx context.Context, kind, name, image, policy string) error 
 			}
 		}
 	})
+	if r.req.PullTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.req.PullTimeout)
+		defer cancel()
+	}
 	err := r.rt.EnsureImage(ctx, image, policy, func(c, t int64) { current.Store(c); total.Store(t) })
 	close(done)
 	wg.Wait() // no progress event after this returns

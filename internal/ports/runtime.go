@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"time"
 )
@@ -49,7 +50,29 @@ const (
 	// LabelDigest on a workload container is the digest of the spec it was created from, so a
 	// container changed outside karga is told apart.
 	LabelDigest = "io.karga.digest"
+	// LabelHome is the KARGA_HOME of the karga-server that created an object (SI-04): another
+	// karga-server on the same Docker does not take its objects for its own.
+	LabelHome = "io.karga.home"
 )
+
+// WithHome returns labels with LabelHome set to home, for an object karga creates: a copy, when
+// home is set and labels are karga's (LabelManaged) without one.
+func WithHome(home string, labels map[string]string) map[string]string {
+	if _, ok := labels[LabelHome]; home == "" || ok || labels[LabelManaged] != "true" {
+		return labels
+	}
+	out := maps.Clone(labels)
+	out[LabelHome] = home
+	return out
+}
+
+// OfHome reports whether an object with labels belongs to the karga-server of home: it has no
+// LabelHome (created before the label, Docker cannot add one later), or home's. With home unset,
+// every object does.
+func OfHome(home string, labels map[string]string) bool {
+	h := labels[LabelHome]
+	return home == "" || h == "" || h == home
+}
 
 // Kinds returned by ListManaged.
 const (
@@ -65,6 +88,9 @@ type Runtime interface {
 	// EnsureImage makes ref available according to policy (always, if-not-present, never). While it
 	// pulls, progress (when not nil) gets the bytes downloaded so far of the layers seen so far.
 	EnsureImage(ctx context.Context, ref, policy string, progress func(current, total int64)) error
+	// RemoveImage removes image ref; one that is not there is no error, one a container uses
+	// (running or not) is ErrConflict.
+	RemoveImage(ctx context.Context, ref string) error
 
 	CreateNetwork(ctx context.Context, req NetworkRequest) error
 	DeleteNetwork(ctx context.Context, name string) error

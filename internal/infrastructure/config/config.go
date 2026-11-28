@@ -4,8 +4,9 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+
+	"github.com/hasankaradmir/karga-server/internal/fsutil"
 )
 
 // Config is the resolved configuration for one invocation.
@@ -37,7 +38,7 @@ func Resolve(flagHome string, getenv func(string) string) (Config, error) {
 
 // EnsureHome creates the state directory (0700) if it does not exist.
 func EnsureHome(cfg Config) error {
-	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
+	if err := fsutil.MkdirAll(cfg.Home, 0o700); err != nil {
 		return fmt.Errorf("create karga home %s: %w", cfg.Home, err)
 	}
 	return nil
