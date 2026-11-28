@@ -41,6 +41,7 @@ type optionsFile struct {
 	KeepHistory   bool          `yaml:"keepHistory,omitempty"`
 	HistoryMax    *int          `yaml:"historyMax,omitempty"`
 	Restore       *restoreFile  `yaml:"restore,omitempty"`
+	BackupVolume  string        `yaml:"backupVolume,omitempty"`
 }
 
 type restoreFile struct {
@@ -53,7 +54,7 @@ type restoreFile struct {
 }
 
 func optionsToFile(o release.Options) optionsFile {
-	f := optionsFile{DeleteVolumes: o.DeleteVolumes, Strategy: o.Strategy, Timeout: o.Timeout, KeepHistory: o.KeepHistory, HistoryMax: o.HistoryMax}
+	f := optionsFile{DeleteVolumes: o.DeleteVolumes, Strategy: o.Strategy, Timeout: o.Timeout, KeepHistory: o.KeepHistory, HistoryMax: o.HistoryMax, BackupVolume: o.BackupVolume}
 	if r := o.Restore; r != nil {
 		f.Restore = &restoreFile{Volume: r.Volume, From: r.From, Name: r.Name, Merge: r.Merge, NoRestorePoint: r.NoRestorePoint, Undo: r.Undo}
 	}
@@ -61,7 +62,7 @@ func optionsToFile(o release.Options) optionsFile {
 }
 
 func (f optionsFile) options() release.Options {
-	o := release.Options{DeleteVolumes: f.DeleteVolumes, Strategy: f.Strategy, Timeout: f.Timeout, KeepHistory: f.KeepHistory, HistoryMax: f.HistoryMax}
+	o := release.Options{DeleteVolumes: f.DeleteVolumes, Strategy: f.Strategy, Timeout: f.Timeout, KeepHistory: f.KeepHistory, HistoryMax: f.HistoryMax, BackupVolume: f.BackupVolume}
 	if r := f.Restore; r != nil {
 		o.Restore = &release.RestoreOptions{Volume: r.Volume, From: r.From, Name: r.Name, Merge: r.Merge, NoRestorePoint: r.NoRestorePoint, Undo: r.Undo}
 	}

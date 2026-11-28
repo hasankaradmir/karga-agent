@@ -418,3 +418,37 @@ func TestVolumeRestoreResumeWithoutBackup(t *testing.T) {
 		t.Fatalf("operation: %+v", ops[0])
 	}
 }
+
+// TestResumedBackupStartsWhatItStopped: the workloads an interrupted backup stopped run again when
+// karga-server starts, in dependsOn order, on a paused release too (SA-19).
+func TestResumedBackupStartsWhatItStopped(t *testing.T) {
+	e := installVolApp(t)
+	ctx := context.Background()
+	for _, n := range []string{"worker", "app", "db"} {
+		if err := e.rt.StopWorkload(ctx, e.rt.Name("vol-"+n), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rel, err := e.svc.c.store.GetRelease(ctx, "vol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel.Paused = true
+	if err := e.svc.c.store.SaveRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.c.store.BeginOperation(ctx, release.Operation{Release: "vol", Type: release.OpVolumeBackup, Revision: 1,
+		Status: release.OperationRunning, PID: 1 << 22, Hostname: e.svc.c.hostname,
+		Options: release.Options{BackupVolume: "data"}, StartedAt: e.svc.c.now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.Calls = nil
+	<-e.svc.Lifecycle.Resume(ctx)
+	if got := calls(e, "StartWorkload"); !slices.Equal(got, []string{"db", "app", "worker"}) {
+		t.Fatalf("started %v", got)
+	}
+	ops, _ := e.svc.c.store.ListOperations(ctx, "vol", 0, 1)
+	if op := ops[0]; op.Status != release.OperationAborted || !strings.Contains(op.Error, "run again") {
+		t.Fatalf("operation %+v", op)
+	}
+}

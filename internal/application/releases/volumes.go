@@ -133,6 +133,24 @@ func stop(ctx context.Context, rt ports.Runtime, sc scope, emit func(kind, name,
 	return stopped, nil
 }
 
+// notRunning returns the workloads of sc whose containers exist but do not run, in start order.
+func notRunning(ctx context.Context, rt ports.Runtime, sc scope) ([]string, error) {
+	var out []string
+	for _, n := range sc.order {
+		st, err := rt.GetWorkload(ctx, sc.container[n])
+		if errors.Is(err, ports.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if st.State != ports.StateRunning {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
 // start starts the workloads stopped, in order, each once it is ready: those after it may need it.
 // One that does not get ready fails it with ErrNotReady; the others are started all the same.
 func (s *Volumes) start(ctx context.Context, rt ports.Runtime, sc scope, stopped []string, emit func(kind, name, phase, detail string)) error {
@@ -222,7 +240,7 @@ func (s *Volumes) stopped(ctx context.Context, req VolumeBackupRequest, w io.Wri
 	if err != nil {
 		return err
 	}
-	op, err := s.c.begin(ctx, req.Release, release.OpVolumeBackup, rel.CurrentRevision, false, release.Options{})
+	op, err := s.c.begin(ctx, req.Release, release.OpVolumeBackup, rel.CurrentRevision, false, release.Options{BackupVolume: req.Volume})
 	if err != nil {
 		return err
 	}
