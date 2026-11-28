@@ -137,6 +137,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- The directories karga-server creates for its state (`$KARGA_HOME`, `state/`, a release's
+  directories, `gateway-settings/`, a release's `proxies/<release>/`, restore points) are made durable:
+  their parent is synced, so a power loss right after a first install cannot lose a directory files
+  were written into.
 - karga-server refuses to start on a `state/version.yaml` without a valid format version (empty, no
   `version`, or 0) and says what it should read. It used to start and take the state for its own
   format.

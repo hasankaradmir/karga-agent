@@ -3,9 +3,11 @@
 package fsutil
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // WriteFile replaces path with data and mode: written to a temporary file beside it, synced,
@@ -46,4 +48,36 @@ func SyncDir(dir string) error {
 	}
 	defer func() { _ = d.Close() }() // read-only
 	return d.Sync()
+}
+
+// MkdirAll is os.MkdirAll that also makes the directories it creates durable: the parent of each
+// is synced, so a power loss right after cannot lose a directory that files were written into
+// (SI-10).
+func MkdirAll(path string, perm fs.FileMode) error {
+	var created []string
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		_, err := os.Stat(p)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		created = append(created, p)
+		if filepath.Dir(p) == p {
+			break
+		}
+	}
+	if len(created) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(path, perm); err != nil {
+		return err
+	}
+	for _, p := range slices.Backward(created) {
+		if err := SyncDir(filepath.Dir(p)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
