@@ -326,6 +326,32 @@ func (s *Lifecycle) diagnose(ctx context.Context, name string, applied, present 
 			todo = append(todo, p)
 		}
 	}
+	for _, p := range missing(name, applied, present, emptyVolumes) {
+		add(p)
+	}
+	exposed := false
+	for _, a := range present {
+		if a.Kind == resource.KindService {
+			if r, err := resource.DecodeStored(a.Spec); err == nil && len(r.Spec.(*resource.ServiceSpec).Expose) > 0 {
+				exposed = true
+			}
+		}
+		if p, ok := s.workloadRepair(ctx, name, a); ok {
+			add(p)
+		}
+	}
+	if exposed {
+		if p, ok := s.gatewayRepair(ctx, name); ok {
+			add(p)
+		}
+	}
+	return todo
+}
+
+// missing is the repair of what is applied but gone from the runtime: the plan recreates it,
+// except a lost volume, whose workloads (gone with it: Docker keeps a volume in use) wait for the
+// user unless emptyVolumes.
+func missing(name string, applied, present []release.AppliedResource, emptyVolumes bool) []planned {
 	var create, lost []planned
 	for _, a := range applied {
 		if !slices.ContainsFunc(present, func(p release.AppliedResource) bool { return p.Kind == a.Kind && p.Name == a.Name }) {
@@ -336,64 +362,63 @@ func (s *Lifecycle) diagnose(ctx context.Context, name string, applied, present 
 		}
 	}
 	if len(lost) > 0 {
-		create = lost // its workloads (gone with it: Docker keeps a volume in use) wait for the user
+		return lost
 	}
-	for _, p := range create {
-		add(p)
+	return create
+}
+
+// workloadRepair is the repair of applied workload or proxy a, if it needs one: started when it
+// does not run, restarted when unhealthy (Docker's healthcheck, or karga's probe failing again).
+func (s *Lifecycle) workloadRepair(ctx context.Context, name string, a release.AppliedResource) (planned, bool) {
+	if a.Kind != resource.KindWorkload && a.Kind != deployment.KindProxy {
+		return planned{}, false
 	}
-	exposed := false
-	for _, a := range present {
-		if a.Kind == resource.KindService {
-			if r, err := resource.DecodeStored(a.Spec); err == nil && len(r.Spec.(*resource.ServiceSpec).Expose) > 0 {
-				exposed = true
-			}
+	key := name + "/" + a.Kind + "/" + a.Name
+	st, err := s.c.rt.GetWorkload(ctx, a.RuntimeName)
+	if err != nil {
+		if !errors.Is(err, ports.ErrNotFound) { // a missing one is recreated by the plan
+			s.c.log.Warn("reconcile: read workload", "release", name, "workload", a.RuntimeName, "error", err)
 		}
-		if a.Kind != resource.KindWorkload && a.Kind != deployment.KindProxy {
-			continue
+		return planned{}, false
+	}
+	var failed *release.AppliedResource
+	if a.Kind == resource.KindWorkload && a.Digest == "" {
+		failed = &a
+	}
+	switch {
+	case st.State != ports.StateRunning:
+		return planned{key: key, kind: a.Kind, name: a.Name, action: "start", do: s.startRepair(a.RuntimeName), failed: failed}, true
+	case st.Health == ports.HealthUnhealthy:
+		return planned{key: key, kind: a.Kind, name: a.Name, action: "restart", do: s.restartRepair(a.RuntimeName), failed: failed}, true
+	case a.Kind == resource.KindWorkload:
+		r, err := resource.DecodeStored(a.Spec)
+		w, ok := r.Spec.(*resource.WorkloadSpec)
+		if err != nil || !ok || w.HealthCheck == nil || w.HealthCheck.Type == resource.HealthExec {
+			return planned{}, false
 		}
-		key := name + "/" + a.Kind + "/" + a.Name
-		st, err := s.c.rt.GetWorkload(ctx, a.RuntimeName)
-		if err != nil {
-			if !errors.Is(err, ports.ErrNotFound) { // a missing one is recreated by the plan above
-				s.c.log.Warn("reconcile: read workload", "release", name, "workload", a.RuntimeName, "error", err)
-			}
-			continue
-		}
-		var failed *release.AppliedResource
-		if a.Kind == resource.KindWorkload && a.Digest == "" {
-			failed = &a
-		}
-		switch {
-		case st.State != ports.StateRunning:
-			add(planned{key: key, kind: a.Kind, name: a.Name, action: "start", do: s.startRepair(a.RuntimeName), failed: failed})
-		case st.Health == ports.HealthUnhealthy:
-			add(planned{key: key, kind: a.Kind, name: a.Name, action: "restart", do: s.restartRepair(a.RuntimeName), failed: failed})
-		case a.Kind == resource.KindWorkload:
-			r, err := resource.DecodeStored(a.Spec)
-			w, ok := r.Spec.(*resource.WorkloadSpec)
-			if err != nil || !ok || w.HealthCheck == nil || w.HealthCheck.Type == resource.HealthExec {
-				continue
-			}
-			if s.c.env.ProbeHealth(ctx, st, w) != ports.HealthUnhealthy {
-				s.c.repairs.probeOK(key)
-			} else if s.c.repairs.probeFailed(key, deployment.ProbeRetries(w.HealthCheck)) {
-				add(planned{key: key, kind: a.Kind, name: a.Name, action: "restart", do: s.restartRepair(a.RuntimeName), failed: failed})
-			}
+		if s.c.env.ProbeHealth(ctx, st, w) != ports.HealthUnhealthy {
+			s.c.repairs.probeOK(key)
+		} else if s.c.repairs.probeFailed(key, deployment.ProbeRetries(w.HealthCheck)) {
+			return planned{key: key, kind: a.Kind, name: a.Name, action: "restart", do: s.restartRepair(a.RuntimeName), failed: failed}, true
 		}
 	}
-	if exposed {
-		gw, err := s.c.gw.Current(ctx)
-		if err == nil {
-			var st ports.WorkloadStatus
-			if st, err = s.c.rt.GetWorkload(ctx, gw); err == nil && st.State != ports.StateRunning {
-				err = errors.New("not running")
-			}
-		}
-		if err != nil {
-			add(planned{key: name + "/gateway", kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway})
+	return planned{}, false
+}
+
+// gatewayRepair is the gateway's sync when a release exposes something and the gateway is
+// missing or not running.
+func (s *Lifecycle) gatewayRepair(ctx context.Context, name string) (planned, bool) {
+	gw, err := s.c.gw.Current(ctx)
+	if err == nil {
+		var st ports.WorkloadStatus
+		if st, err = s.c.rt.GetWorkload(ctx, gw); err == nil && st.State != ports.StateRunning {
+			err = errors.New("not running")
 		}
 	}
-	return todo
+	if err != nil {
+		return planned{key: name + "/gateway", kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway}, true
+	}
+	return planned{}, false
 }
 
 // act makes the repairs of todo as steps of op and returns their errors.
