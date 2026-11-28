@@ -257,7 +257,7 @@ func (b Backend) GatewayHealth(ctx context.Context) (api.State, error) {
 // DiffGateway implements api.Backend.
 func (b Backend) DiffGateway(ctx context.Context, doc api.GatewayDocument) (api.GatewayPlan, error) {
 	p, err := b.gateway.Diff(ctx, doc.Content)
-	return api.GatewayPlan{Problems: p.Problems, Risk: p.Risk,
+	return api.GatewayPlan{Problems: p.Problems, Risk: p.Risk, Revision: p.Revision,
 		Changes: wireAllEmpty(p.Changes, func(c gateway.SettingsChange) api.GatewayChange {
 			return api.GatewayChange{Kind: c.Kind, Name: c.Name, Action: c.Action, Fields: c.Fields}
 		})}, err
@@ -265,7 +265,7 @@ func (b Backend) DiffGateway(ctx context.Context, doc api.GatewayDocument) (api.
 
 // ApplyGateway implements api.Backend.
 func (b Backend) ApplyGateway(ctx context.Context, req api.GatewayApplyRequest) (api.GatewayRevision, error) {
-	rev, err := b.gateway.Apply(ctx, req.Content, req.Source, req.Confirmed)
+	rev, err := b.gateway.Apply(ctx, req.Content, req.Source, req.Confirmed, req.ExpectRevision)
 	if err != nil {
 		return api.GatewayRevision{}, err
 	}

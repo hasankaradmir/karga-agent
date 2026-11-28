@@ -140,6 +140,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- `Gateway.Diff` returns the revision it compares with and `Gateway.Apply` refuses (`ErrConflict`)
+  an expected revision that is no longer in force (API 4.2 `ExpectRevision`): a change agreed to on
+  one diff no longer lands on settings someone else changed since.
 - Writing a proxy's or the gateway's configuration waits for Envoy to know the new clusters only as
   long as the request lasts (`ProxyControl.Write` takes a context): karga-server stopping no longer
   waits up to 15 seconds per proxy.
