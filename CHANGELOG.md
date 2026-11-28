@@ -137,6 +137,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- karga-server refuses to start on a `state/version.yaml` without a valid format version (empty, no
+  `version`, or 0) and says what it should read. It used to start and take the state for its own
+  format.
 - The workloads an interrupted volume backup had stopped start again when karga-server starts, in
   `dependsOn` order, also on a paused or failed release; the backup records its volume
   (`backupVolume`) for that. They used to wait for the reconciler, which starts them out of order and

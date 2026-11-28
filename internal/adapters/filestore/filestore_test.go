@@ -79,6 +79,22 @@ func TestOpenGuards(t *testing.T) {
 	if _, err := Open(home); err == nil || !strings.Contains(err.Error(), "newer karga-server") {
 		t.Fatalf("newer format: %v", err)
 	}
+	for _, bad := range []string{"", "version: 0\n", "other: 1\n"} {
+		if err := os.WriteFile(filepath.Join(home, "state", "version.yaml"), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(home); err == nil || !strings.Contains(err.Error(), "no valid format version") {
+			t.Fatalf("version.yaml %q: %v", bad, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "state", "version.yaml"), []byte("version: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
 }
 
 func TestOperationsArePruned(t *testing.T) {
