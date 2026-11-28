@@ -232,6 +232,35 @@ func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []re
 	}
 
 	var plan Plan
+	errs := e.unsupported(ordered, svcs)
+	for _, r := range ordered {
+		k := keyOf(r)
+		have, exists := current[k]
+		c, why := e.change(releaseName, r, specs[k], have, exists, strategy, anon)
+		if why != "" {
+			errs = append(errs, why)
+		}
+		plan.Changes = append(plan.Changes, c)
+		delete(current, k)
+	}
+	if len(svcs.svc) > 0 {
+		c, err := e.proxyChange(releaseName, svcs, current)
+		if err != nil {
+			return Plan{}, err
+		}
+		plan.Changes = append(plan.Changes, c)
+		delete(current, Key{KindProxy, ProxyResource})
+	}
+	plan.Changes = append(plan.Changes, deletions(current)...)
+	if len(errs) > 0 {
+		return plan, fmt.Errorf("release %s: %s", releaseName, strings.Join(errs, "; "))
+	}
+	return plan, nil
+}
+
+// unsupported lists what this host cannot run of a release: Services without the gateway, and
+// workloads whose probes the host cannot reach.
+func (e *Env) unsupported(ordered []resource.Resource, svcs services) []string {
 	var errs []string
 	if !e.host.Supported() && len(svcs.svc) > 0 {
 		errs = append(errs, fmt.Sprintf("services %s need karga's gateway and release proxy (Linux with a local, rootful Docker)", strings.Join(svcs.names(), ", ")))
@@ -245,52 +274,48 @@ func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []re
 			errs = append(errs, fmt.Sprintf("workload %q: %s", r.Metadata.Name, why))
 		}
 	}
-	for _, r := range ordered {
-		r := r
-		k := keyOf(r)
-		want := specs[k]
-		c := Change{Summary: Summary{Kind: k.Kind, Name: k.Name}, Resource: &r, Spec: want.Spec, Digest: want.Digest, RuntimeName: proxyops.RuntimeName(releaseName, k.Name)}
-		if k.Kind == resource.KindService {
-			c.RuntimeName = ProxyBase(releaseName) // a Service has no container; the release proxy serves it
-		}
-		have, exists := current[k]
-		switch {
-		case !exists:
-			c.Action = ActionCreate
-		case have.Digest == want.Digest:
-			c.Action = ActionUnchanged
-		default:
-			c.Action, c.Applied = ActionUpdate, &have
-			c.Fields = fieldChanges(k.Kind, have.Spec, want.Spec)
-			w, isWorkload := r.Spec.(*resource.WorkloadSpec)
-			if isWorkload {
-				c.Strategy, c.StrategyReason = strategyFor(w, anon[k.Name], strategy)
-			}
-			if len(c.Fields) == 0 {
-				c.Fields = []FieldChange{{Path: "(mounted Config/Secret content or previous failure)"}}
-			}
-			if k.Kind == resource.KindNetwork || k.Kind == resource.KindVolume {
-				errs = append(errs, fmt.Sprintf("changing %s %q is not supported (uninstall the release or rename the resource)", k.Kind, k.Name))
-			}
-		}
-		if k.Kind == resource.KindWorkload {
-			// The container's name ends with its digest: an unchanged workload keeps the one it runs as.
-			c.RuntimeName = proxyops.WorkloadName(releaseName, k.Name, want.Digest)
-			if c.Action == ActionUnchanged {
-				c.RuntimeName = have.RuntimeName
-			}
-		}
-		plan.Changes = append(plan.Changes, c)
-		delete(current, k)
+	return errs
+}
+
+// change is what becomes of desired resource r (want: its spec and digest) given what is applied
+// of it (have, if exists); why says a change that is not supported.
+func (e *Env) change(releaseName string, r resource.Resource, want, have release.AppliedResource, exists bool, strategy string, anon Anonymous) (c Change, why string) {
+	k := keyOf(r)
+	c = Change{Summary: Summary{Kind: k.Kind, Name: k.Name}, Resource: &r, Spec: want.Spec, Digest: want.Digest, RuntimeName: proxyops.RuntimeName(releaseName, k.Name)}
+	if k.Kind == resource.KindService {
+		c.RuntimeName = ProxyBase(releaseName) // a Service has no container; the release proxy serves it
 	}
-	if len(svcs.svc) > 0 {
-		c, err := e.proxyChange(releaseName, svcs, current)
-		if err != nil {
-			return Plan{}, err
+	switch {
+	case !exists:
+		c.Action = ActionCreate
+	case have.Digest == want.Digest:
+		c.Action = ActionUnchanged
+	default:
+		c.Action, c.Applied = ActionUpdate, &have
+		c.Fields = fieldChanges(k.Kind, have.Spec, want.Spec)
+		if w, isWorkload := r.Spec.(*resource.WorkloadSpec); isWorkload {
+			c.Strategy, c.StrategyReason = strategyFor(w, anon[k.Name], strategy)
 		}
-		plan.Changes = append(plan.Changes, c)
-		delete(current, Key{KindProxy, ProxyResource})
+		if len(c.Fields) == 0 {
+			c.Fields = []FieldChange{{Path: "(mounted Config/Secret content or previous failure)"}}
+		}
+		if k.Kind == resource.KindNetwork || k.Kind == resource.KindVolume {
+			why = fmt.Sprintf("changing %s %q is not supported (uninstall the release or rename the resource)", k.Kind, k.Name)
+		}
 	}
+	if k.Kind == resource.KindWorkload {
+		// The container's name ends with its digest: an unchanged workload keeps the one it runs as.
+		c.RuntimeName = proxyops.WorkloadName(releaseName, k.Name, want.Digest)
+		if c.Action == ActionUnchanged {
+			c.RuntimeName = have.RuntimeName
+		}
+	}
+	return c, why
+}
+
+// deletions are the changes that delete what is applied and no longer desired: workloads first,
+// then by name.
+func deletions(current map[Key]release.AppliedResource) []Change {
 	var removed []release.AppliedResource
 	for _, a := range current {
 		removed = append(removed, a)
@@ -301,16 +326,13 @@ func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []re
 		}
 		return removed[i].Name < removed[j].Name
 	})
+	var out []Change
 	for _, a := range removed {
-		a := a
 		c := Change{Summary: Summary{Kind: a.Kind, Name: a.Name, Action: ActionDelete}, Applied: &a, RuntimeName: a.RuntimeName}
 		c.Notice = c.note()
-		plan.Changes = append(plan.Changes, c)
+		out = append(out, c)
 	}
-	if len(errs) > 0 {
-		return plan, fmt.Errorf("release %s: %s", releaseName, strings.Join(errs, "; "))
-	}
-	return plan, nil
+	return out
 }
 
 // strategyFor decides how a workload update is applied. replace runs the new container next to the

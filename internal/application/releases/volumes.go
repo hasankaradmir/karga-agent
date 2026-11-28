@@ -346,39 +346,12 @@ func (s *Volumes) restore(ctx context.Context, in restoreInput, emit func(kind, 
 			}
 		}()
 	}
-	ms, err := s.mounters(ctx, in.Release, in.Volume)
-	if err != nil {
-		return nil, err
-	}
-	sc, err := s.scopeOf(ctx, in.Release, ms, false)
-	if err != nil {
-		return nil, err
-	}
-	dst := slices.IndexFunc(ms, func(m mounter) bool { return !m.readOnly })
-	if dst < 0 {
-		return nil, fmt.Errorf("every workload mounts volume %q read-only; nothing can write to it", in.Volume)
-	}
-	// Everything that can be refused is, before anything changes.
-	if err := s.checkBackup(in); err != nil {
-		return nil, err
-	}
-	rel, err := s.c.store.GetRelease(ctx, in.Release)
-	if err != nil {
-		return nil, err
-	}
-	var vol ports.VolumeRequest
-	var recreate []deployment.Mounter
-	if !in.Merge {
-		if vol, recreate, err = s.recreatePlan(ctx, in.Release, in.Volume); err != nil {
-			return nil, err
-		}
-	}
 	point := !in.NoRestorePoint && !in.pointTaken
-	if point {
-		if err := s.roomForRestorePoint(in.From); err != nil {
-			return nil, err
-		}
+	p, err := s.planRestore(ctx, in, point)
+	if err != nil {
+		return nil, err
 	}
+	rel, sc := p.rel, p.sc
 	op, err := s.c.begin(ctx, in.Release, release.OpVolumeRestore, rel.CurrentRevision, resumed, release.Options{Restore: &release.RestoreOptions{
 		Volume: in.Volume, From: in.From, Name: in.Name, Merge: in.Merge, NoRestorePoint: in.NoRestorePoint, Undo: in.Undo}})
 	if err != nil {
@@ -408,33 +381,89 @@ func (s *Volumes) restore(ctx context.Context, in restoreInput, emit func(kind, 
 		// The interrupted restore had stopped them already: they are all started again, in order.
 		res.Stopped = sc.order
 	}
-	if point {
-		emit(resource.KindVolume, in.Volume, deployment.PhaseCreate, "keeping its files as a restore point")
-		if res.RestorePoint, err = s.saveRestorePoint(ctx, in, ms[0]); err != nil {
-			return res, err
-		}
-		op.Steps = append(op.Steps, release.Step{Kind: resource.KindVolume, Name: in.Volume, Action: restorePointStep, Status: deployment.StepDone})
-		if err := s.c.store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps); err != nil {
-			return res, err
-		}
-	} else if in.pointTaken {
-		res.RestorePoint = restorePointPath(s.c.home, in.Release, in.Volume)
-	} else if !in.Undo {
-		// An older restore point would undo to the files of before an earlier restore.
-		if err := os.Remove(restorePointPath(s.c.home, in.Release, in.Volume)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return res, err
-		}
+	if res.RestorePoint, err = s.restorePoint(ctx, in, &op, p.ms[0], point, emit); err != nil {
+		return res, err
+	}
+	return res, s.writeRestore(ctx, in, p, emit)
+}
+
+// restorePlan is what a restore works with, read before anything changes.
+type restorePlan struct {
+	ms       []mounter
+	sc       scope
+	dst      int // the mounter that writes
+	rel      release.Release
+	vol      ports.VolumeRequest // recreated (not with Merge), and the workloads mounting it
+	recreate []deployment.Mounter
+}
+
+// planRestore reads what restore in needs and refuses, before anything changes, what can be
+// refused: a volume nothing can write to, a bad backup, no room for the restore point.
+func (s *Volumes) planRestore(ctx context.Context, in restoreInput, point bool) (p restorePlan, err error) {
+	if p.ms, err = s.mounters(ctx, in.Release, in.Volume); err != nil {
+		return p, err
+	}
+	if p.sc, err = s.scopeOf(ctx, in.Release, p.ms, false); err != nil {
+		return p, err
+	}
+	if p.dst = slices.IndexFunc(p.ms, func(m mounter) bool { return !m.readOnly }); p.dst < 0 {
+		return p, fmt.Errorf("every workload mounts volume %q read-only; nothing can write to it", in.Volume)
+	}
+	if err := s.checkBackup(in); err != nil {
+		return p, err
+	}
+	if p.rel, err = s.c.store.GetRelease(ctx, in.Release); err != nil {
+		return p, err
 	}
 	if !in.Merge {
-		if err := s.c.env.RecreateVolume(deployment.WithProgress(ctx, toEvent(emit)), rt, in.Release, vol, recreate); err != nil {
-			return res, fmt.Errorf("recreate volume %s: %w: %w", in.Volume, errWrite, err)
+		if p.vol, p.recreate, err = s.recreatePlan(ctx, in.Release, in.Volume); err != nil {
+			return p, err
+		}
+	}
+	if point {
+		if err := s.roomForRestorePoint(in.From); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}
+
+// restorePoint keeps the volume's files as its restore point (point), recorded as a step of op
+// so a resume does not take it again; it returns the point's path. A restore without one removes
+// the older point: it would undo to the files of before an earlier restore.
+func (s *Volumes) restorePoint(ctx context.Context, in restoreInput, op *release.Operation, m mounter, point bool, emit func(kind, name, phase, detail string)) (string, error) {
+	switch {
+	case point:
+		emit(resource.KindVolume, in.Volume, deployment.PhaseCreate, "keeping its files as a restore point")
+		path, err := s.saveRestorePoint(ctx, in, m)
+		if err != nil {
+			return path, err
+		}
+		op.Steps = append(op.Steps, release.Step{Kind: resource.KindVolume, Name: in.Volume, Action: restorePointStep, Status: deployment.StepDone})
+		return path, s.c.store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps)
+	case in.pointTaken:
+		return restorePointPath(s.c.home, in.Release, in.Volume), nil
+	case !in.Undo:
+		if err := os.Remove(restorePointPath(s.c.home, in.Release, in.Volume)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+// writeRestore empties the volume (recreated, without Merge) and writes the backup into it. Its
+// errors are errWrite: the volume may be half written.
+func (s *Volumes) writeRestore(ctx context.Context, in restoreInput, p restorePlan, emit func(kind, name, phase, detail string)) error {
+	if !in.Merge {
+		if err := s.c.env.RecreateVolume(deployment.WithProgress(ctx, toEvent(emit)), s.c.rt, in.Release, p.vol, p.recreate); err != nil {
+			return fmt.Errorf("recreate volume %s: %w: %w", in.Volume, errWrite, err)
 		}
 	}
 	emit(resource.KindVolume, in.Volume, deployment.PhaseCreate, "writing "+in.Name)
-	if err := s.importBackup(ctx, in, ms[dst]); err != nil {
-		return res, fmt.Errorf("restore volume %s: %w: %w", in.Volume, errWrite, err)
+	if err := s.importBackup(ctx, in, p.ms[p.dst]); err != nil {
+		return fmt.Errorf("restore volume %s: %w: %w", in.Volume, errWrite, err)
 	}
-	return res, nil
+	return nil
 }
 
 // toEvent turns an emitter back into an event callback, for code that reports through a context.

@@ -151,27 +151,7 @@ func (s *core) deploy(ctx context.Context, in deployInput) (*Result, error) {
 	}
 	s.finish(ctx, op, err)
 	if err != nil {
-		res.Status = string(release.StatusFailed)
-		hint := fmt.Sprintf("revision %d failed", in.Revision)
-		var execErr *deployment.ExecError
-		switch {
-		case errors.As(err, &execErr) && !execErr.Disrupted && res.From > 0:
-			res.Status = string(in.Existing.Status)
-			hint += fmt.Sprintf("; nothing that was running changed and revision %d is still serving", res.From)
-		case execErr != nil && len(execErr.Down) > 0 && res.From > 0:
-			hint += downHint(execErr.Down, in.Name, res.From)
-		case res.From > 0:
-			hint += fmt.Sprintf("; revision %d stays current. Inspect with 'karga status %s' (and 'docker logs'), then fix and upgrade or run 'karga rollback %s'", res.From, in.Name, in.Name)
-		case s.discard(context.WithoutCancel(ctx), in.Name):
-			hint += "; nothing was installed. Fix the problem and run 'karga install' again"
-		default:
-			hint += fmt.Sprintf("; fix the problem and run 'karga install' again, or remove the failed release with 'karga uninstall %s'", in.Name)
-		}
-		// Failed revisions count against the history too, or retrying a broken upgrade fills the disk.
-		if perr := s.prune(context.WithoutCancel(ctx), in.Name, historyMax(in.HistoryMax)); perr != nil && !errors.Is(perr, ports.ErrNotFound) {
-			s.log.Warn("prune history", "release", in.Name, "error", perr)
-		}
-		return res, fmt.Errorf("%w\n%s", err, hint)
+		return res, s.failed(ctx, in, res, err)
 	}
 	res.Status = string(release.StatusDeployed)
 	s.repairs.reset(in.Name)
@@ -186,6 +166,32 @@ func (s *core) deploy(ctx context.Context, in deployInput) (*Result, error) {
 		s.log.Warn("prune history", "release", in.Name, "error", perr)
 	}
 	return res, nil
+}
+
+// failed is the error of a deployment that failed with err, with a hint of what is serving now
+// and what to do; res gets the release's status. Failed revisions count against the history too,
+// or retrying a broken upgrade would fill the disk.
+func (s *core) failed(ctx context.Context, in deployInput, res *Result, err error) error {
+	res.Status = string(release.StatusFailed)
+	hint := fmt.Sprintf("revision %d failed", in.Revision)
+	var execErr *deployment.ExecError
+	switch {
+	case errors.As(err, &execErr) && !execErr.Disrupted && res.From > 0:
+		res.Status = string(in.Existing.Status)
+		hint += fmt.Sprintf("; nothing that was running changed and revision %d is still serving", res.From)
+	case execErr != nil && len(execErr.Down) > 0 && res.From > 0:
+		hint += downHint(execErr.Down, in.Name, res.From)
+	case res.From > 0:
+		hint += fmt.Sprintf("; revision %d stays current. Inspect with 'karga status %s' (and 'docker logs'), then fix and upgrade or run 'karga rollback %s'", res.From, in.Name, in.Name)
+	case s.discard(context.WithoutCancel(ctx), in.Name):
+		hint += "; nothing was installed. Fix the problem and run 'karga install' again"
+	default:
+		hint += fmt.Sprintf("; fix the problem and run 'karga install' again, or remove the failed release with 'karga uninstall %s'", in.Name)
+	}
+	if perr := s.prune(context.WithoutCancel(ctx), in.Name, historyMax(in.HistoryMax)); perr != nil && !errors.Is(perr, ports.ErrNotFound) {
+		s.log.Warn("prune history", "release", in.Name, "error", perr)
+	}
+	return fmt.Errorf("%w\n%s", err, hint)
 }
 
 // discard removes a release that never had a deployed revision and owns nothing in the runtime (an
