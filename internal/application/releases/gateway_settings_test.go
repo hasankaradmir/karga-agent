@@ -197,3 +197,66 @@ func TestConcurrentGatewayChangesAllLand(t *testing.T) {
 		}
 	}
 }
+
+// TestInterruptedGatewayChangeIsUndone: revisions an apply wrote before karga-server stopped,
+// unconfirmed, go when it starts; the revision before is in force again (SA-09). Without a mark,
+// and after an apply that ended, nothing changes.
+func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	store, err := filestore.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	rt := fakeruntime.New().WithGateway()
+	host := &proxyops.Host{Proxies: &fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	info, _ := rt.Info(ctx)
+	host.UseRuntime(info)
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := func(port int) []byte {
+		return []byte("apiVersion: karga.io/v1alpha1\nkind: Gateway\nspec:\n  listen: [127.0.0.1]\n  listeners:\n    - {name: http, port: " + strconv.Itoa(port) + ", protocol: http}\n")
+	}
+	first := runtimetest.FreePort(t)
+	if _, err := svc.Gateway.Apply(ctx, doc(first), "", true); err != nil {
+		t.Fatal(err)
+	}
+	inForce := func() int {
+		t.Helper()
+		_, n, err := gateway.RevisionSettings(home, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	svc.Gateway.Recover(ctx)
+	if n := inForce(); n != 1 {
+		t.Fatalf("an apply that ended was undone: revision %d in force", n)
+	}
+
+	// Stopped after it wrote revision 2, before the gateway routed with it.
+	if err := gateway.MarkPending(home, 1); err != nil {
+		t.Fatal(err)
+	}
+	s, err := gateway.ParseDocument(doc(first + 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gateway.WriteRevision(home, s, "", "apply"); err != nil {
+		t.Fatal(err)
+	}
+	svc.Gateway.Recover(ctx)
+	if n := inForce(); n != 1 {
+		t.Fatalf("revision %d in force after recovery, want 1", n)
+	}
+	if _, reverted, err := gateway.RevertPending(home); err != nil || reverted {
+		t.Fatalf("the mark stayed: %v %v", reverted, err)
+	}
+	got, err := gateway.ReadSettings(home)
+	if err != nil || got.Listeners[0].Port != first {
+		t.Fatalf("settings in force: %+v %v", got.Listeners, err)
+	}
+}

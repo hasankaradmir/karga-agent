@@ -344,3 +344,59 @@ func writeHistory(home string, revs []SettingsRevision) error {
 	}
 	return writeFile(historyPath(home), data)
 }
+
+// pendingPath marks an apply in progress (SA-09): it holds the revision in force before it. A
+// karga-server stopped between writing the new revision and the gateway routing with it finds the
+// mark when it starts and goes back to that revision (RevertPending).
+func pendingPath(home string) string { return filepath.Join(settingsDir(home), "pending.yaml") }
+
+type pending struct {
+	Prev int `yaml:"prev"`
+}
+
+// MarkPending records that revisions after prev are not confirmed yet. The caller holds the
+// gateway lock.
+func MarkPending(home string, prev int) error {
+	if err := os.MkdirAll(settingsDir(home), 0o700); err != nil {
+		return err
+	}
+	data, _ := yaml.Marshal(pending{Prev: prev}) // plain struct
+	return writeFile(pendingPath(home), data)
+}
+
+// ClearPending removes the mark MarkPending wrote.
+func ClearPending(home string) error {
+	if err := os.Remove(pendingPath(home)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// RevertPending drops the revisions an interrupted apply wrote after the one it marked, so that
+// revision is in force again, and removes the mark. It reports the revision back in force and
+// whether there was a mark. The caller holds the gateway lock.
+func RevertPending(home string) (prev int, reverted bool, err error) {
+	data, err := os.ReadFile(pendingPath(home))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	var p pending
+	if err := yaml.Unmarshal(data, &p); err != nil {
+		return 0, false, fmt.Errorf("%s: %w", pendingPath(home), err)
+	}
+	revs, err := Revisions(home)
+	if err != nil {
+		return p.Prev, false, err
+	}
+	for _, r := range revs {
+		if r.Revision > p.Prev {
+			if err := DropRevision(home, r.Revision); err != nil {
+				return p.Prev, false, err
+			}
+		}
+	}
+	return p.Prev, true, ClearPending(home)
+}

@@ -137,6 +137,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A gateway settings revision karga-server had written but not yet seen the gateway route with when
+  it stopped is dropped when it starts (`gateway-settings/pending.yaml`): the revision before is in
+  force again and a running gateway is synced with it. It used to stay in force, unchecked.
 - An upgrade or rollback that deletes a `retention: delete` volume removes its restore point too: a
   volume of that name added again could be undone (`undo-restore`) to the deleted one's files.
 - A volume restore without a restore point (`--no-restore-point`) removes the volume's older one:
