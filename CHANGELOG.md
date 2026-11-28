@@ -35,6 +35,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   the gateway. `SetGatewayListener` changes them on an existing listener.
 
 ### Changed
+- A deployment that prunes old revisions removes their images that no kept revision of any release
+  uses (`Runtime.RemoveImage`, never forced: Docker keeps an image a container uses). Images with
+  `pullPolicy: never` are never removed. Images used to pile up on the host for ever.
 - A replace whose proxy cannot be asked whether the old container's connections ended says that
   traffic already goes to the new container and that the old one keeps running; it gave only the
   proxy's error. The reconciler no longer logs "reconcile works again" after a pass whose repair

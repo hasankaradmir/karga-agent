@@ -88,6 +88,9 @@ type Runtime interface {
 	// EnsureImage makes ref available according to policy (always, if-not-present, never). While it
 	// pulls, progress (when not nil) gets the bytes downloaded so far of the layers seen so far.
 	EnsureImage(ctx context.Context, ref, policy string, progress func(current, total int64)) error
+	// RemoveImage removes image ref; one that is not there is no error, one a container uses
+	// (running or not) is ErrConflict.
+	RemoveImage(ctx context.Context, ref string) error
 
 	CreateNetwork(ctx context.Context, req NetworkRequest) error
 	DeleteNetwork(ctx context.Context, name string) error

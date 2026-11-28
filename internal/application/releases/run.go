@@ -459,8 +459,80 @@ func (s *core) prune(ctx context.Context, name string, historyMax int) error {
 		inUse[i] = a.Revision
 	}
 	var errs []error
+	var gone []release.Revision
 	for _, n := range release.Prunable(revs, rel.CurrentRevision, inUse, historyMax) {
 		errs = append(errs, s.store.DeleteRevision(ctx, name, n), os.RemoveAll(deployment.RevisionDir(s.home, name, n)))
+		if i := slices.IndexFunc(revs, func(r release.Revision) bool { return r.Number == n }); i >= 0 {
+			gone = append(gone, revs[i])
+		}
 	}
+	s.removeImages(ctx, gone)
 	return errors.Join(errs...)
+}
+
+// removeImages removes the images of the revisions pruned that no revision kept uses, of any
+// release (SA-18): a rollback still finds its image. An image with pullPolicy never (built on
+// the host, karga cannot pull it again) stays, and so does one a container uses (Docker refuses).
+// Nothing here fails the deployment.
+func (s *core) removeImages(ctx context.Context, gone []release.Revision) {
+	candidates := map[string]bool{}
+	for _, r := range gone {
+		imgs, _ := imagesOf(r) // unreadable: nothing to remove
+		for ref, policy := range imgs {
+			candidates[ref] = candidates[ref] || policy == "never"
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	rels, err := s.store.ListReleases(ctx)
+	if err != nil {
+		s.log.Warn("image cleanup", "error", err)
+		return
+	}
+	for _, rel := range rels {
+		revs, err := s.store.ListRevisions(ctx, rel.Name)
+		if err != nil {
+			s.log.Warn("image cleanup", "release", rel.Name, "error", err)
+			return // what it keeps is unknown
+		}
+		for _, r := range revs {
+			imgs, err := imagesOf(r)
+			if err != nil {
+				s.log.Warn("image cleanup", "release", rel.Name, "revision", r.Number, "error", err)
+				return
+			}
+			for ref := range imgs {
+				delete(candidates, ref)
+			}
+		}
+	}
+	for ref, never := range candidates {
+		if never {
+			continue
+		}
+		switch err := s.rt.RemoveImage(ctx, ref); {
+		case errors.Is(err, ports.ErrConflict):
+			s.log.Debug("image cleanup: in use", "image", ref)
+		case err != nil:
+			s.log.Warn("image cleanup", "image", ref, "error", err)
+		default:
+			s.log.Info("removed an image no revision uses", "image", ref)
+		}
+	}
+}
+
+// imagesOf returns the workload images of revision r with their pull policies.
+func imagesOf(r release.Revision) (map[string]string, error) {
+	rs, err := decodeManifest(r.Manifest)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, res := range rs {
+		if w, ok := res.Spec.(*resource.WorkloadSpec); ok {
+			out[w.Image] = w.PullPolicy
+		}
+	}
+	return out, nil
 }
