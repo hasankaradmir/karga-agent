@@ -40,17 +40,23 @@ func TestRedaction(t *testing.T) {
 
 func TestRedactOverlappingSecrets(t *testing.T) {
 	r := NewRedactor()
-	r.Add("abc")
+	r.Add("abcd")
 	r.Add("abcdef")
 	if got := r.Redact("x abcdef y"); got != "x "+redacted+" y" {
 		t.Fatalf("got %q", got)
 	}
 }
 
-func TestEmptySecretIgnored(t *testing.T) {
+func TestShortSecretIgnored(t *testing.T) {
 	r := NewRedactor()
-	r.Add("")
-	if got := r.Redact("hello"); got != "hello" {
+	for _, v := range []string{"", "1", "on", "abc"} {
+		r.Add(v)
+	}
+	if got := r.Redact("hello on 1 abc"); got != "hello on 1 abc" {
+		t.Fatalf("got %q", got)
+	}
+	r.Add("abcd")
+	if got := r.Redact("x abcd"); got != "x "+redacted {
 		t.Fatalf("got %q", got)
 	}
 }

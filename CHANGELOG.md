@@ -137,6 +137,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- The log redactor ignores secret values shorter than four characters, as the SDK's writeOnly check
+  does: a one- or two-character value turned every log line and error into a heap of `[REDACTED]`.
 - The directories karga-server creates for its state (`$KARGA_HOME`, `state/`, a release's
   directories, `gateway-settings/`, a release's `proxies/<release>/`, restore points) are made durable:
   their parent is synced, so a power loss right after a first install cannot lose a directory files
