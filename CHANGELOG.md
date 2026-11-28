@@ -137,6 +137,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A repair gives up an image pull after five minutes. The reconciler repairs one release at a time,
+  so a registry that did not answer held every other repair for up to 30 minutes (the pull limit).
 - The gateway's image is pulled before the gateway lock is taken, when Docker does not have it and
   something is exposed: a slow registry no longer holds every other release's gateway update.
 - A gateway settings revision karga-server had written but not yet seen the gateway route with when

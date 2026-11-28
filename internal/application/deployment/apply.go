@@ -42,6 +42,8 @@ type ExecRequest struct {
 	Resources []resource.Resource
 	Plan      Plan
 	Timeout   time.Duration
+	// PullTimeout bounds each image pull (0: none, the runtime's own limit).
+	PullTimeout time.Duration
 	// OnStep is called after every runtime step so the caller can record applied state and progress.
 	OnStep func(Change, release.Step) error
 	// OnProgress, if set, receives what is going on as it happens (for display only).
