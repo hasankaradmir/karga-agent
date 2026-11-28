@@ -56,6 +56,8 @@ type Runtime struct {
 	// "anon-<n>" in Volumes) for each one no mount covers.
 	ImageVolumes map[string][]string
 	anonymous    int
+	// Home is the KARGA_HOME it labels what it creates with and lists (as docker.Runtime.WithHome).
+	Home string
 	// hangPulls makes a pull wait until its context ends (SetHangPulls).
 	hangPulls bool
 	// IPs are the network addresses GetWorkload reports for a workload (network -> address).
@@ -293,6 +295,7 @@ func (r *Runtime) CreateNetwork(_ context.Context, req ports.NetworkRequest) err
 	if _, ok := r.Networks[req.Name]; ok {
 		return fmt.Errorf("network %s: %w", req.Name, ports.ErrConflict)
 	}
+	req.Labels = ports.WithHome(r.Home, req.Labels)
 	r.Networks[req.Name] = req
 	return nil
 }
@@ -318,6 +321,7 @@ func (r *Runtime) CreateVolume(_ context.Context, req ports.VolumeRequest) error
 	if _, ok := r.Volumes[req.Name]; ok {
 		return fmt.Errorf("volume %s: %w", req.Name, ports.ErrConflict)
 	}
+	req.Labels = ports.WithHome(r.Home, req.Labels)
 	r.Volumes[req.Name] = req
 	return nil
 }
@@ -355,6 +359,7 @@ func (r *Runtime) CreateWorkload(_ context.Context, req ports.WorkloadRequest) e
 	if _, ok := r.Workloads[req.Name]; ok {
 		return fmt.Errorf("workload %s: %w", req.Name, ports.ErrConflict)
 	}
+	req.Labels = ports.WithHome(r.Home, req.Labels)
 	if !r.Images[req.Image] {
 		return fmt.Errorf("image %s: %w", req.Image, ports.ErrImageNotFound)
 	}
@@ -490,7 +495,7 @@ func (r *Runtime) ListManaged(_ context.Context, release string) ([]ports.Object
 	defer r.mu.Unlock()
 	var out []ports.Object
 	add := func(kind, name string, labels map[string]string) {
-		if labels[ports.LabelManaged] == "true" && labels[ports.LabelRelease] == release {
+		if labels[ports.LabelManaged] == "true" && labels[ports.LabelRelease] == release && ports.OfHome(r.Home, labels) {
 			out = append(out, ports.Object{Kind: kind, Name: name, Labels: maps.Clone(labels)})
 		}
 	}

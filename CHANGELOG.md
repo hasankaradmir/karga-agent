@@ -137,6 +137,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- Every container, network and volume karga-server creates carries its `KARGA_HOME`
+  (`io.karga.home`); a release's objects of another karga-server on the same Docker (another home, a
+  release of the same name) are left out, so an uninstall or a repair no longer takes them for its
+  own. Objects created before the label still count as this karga-server's.
 - The log redactor ignores secret values shorter than four characters, as the SDK's writeOnly check
   does: a one- or two-character value turned every log line and error into a heap of `[REDACTED]`.
 - The directories karga-server creates for its state (`$KARGA_HOME`, `state/`, a release's

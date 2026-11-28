@@ -80,6 +80,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	rt.WithHome(cfg.Home) // its objects are told from another KARGA_HOME's on the same Docker
 	defer func() { _ = rt.Close() }()
 	caps := splitList(*allowCaps)
 	if slices.ContainsFunc(caps, func(c string) bool { return strings.EqualFold(c, "ALL") }) {
