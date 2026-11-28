@@ -26,9 +26,14 @@ func NewRedactor() *Redactor {
 	return &Redactor{secrets: map[string]struct{}{}}
 }
 
-// Add registers a secret value. Empty values are ignored.
+// minSecretLen is the shortest value masked, as the SDK's writeOnly check (minWriteOnlyLen): a
+// one- or two-character secret ("1", "on") would turn every log line and error into a heap of
+// [REDACTED] (SC-20). A real secret is longer.
+const minSecretLen = 4
+
+// Add registers a secret value. Values shorter than minSecretLen are ignored.
 func (r *Redactor) Add(secret string) {
-	if secret == "" {
+	if len(secret) < minSecretLen {
 		return
 	}
 	r.mu.Lock()
