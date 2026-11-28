@@ -137,6 +137,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- The gateway's image is pulled before the gateway lock is taken, when Docker does not have it and
+  something is exposed: a slow registry no longer holds every other release's gateway update.
 - A gateway settings revision karga-server had written but not yet seen the gateway route with when
   it stopped is dropped when it starts (`gateway-settings/pending.yaml`): the revision before is in
   force again and a running gateway is synced with it. It used to stay in force, unchecked.

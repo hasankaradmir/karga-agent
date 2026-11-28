@@ -574,3 +574,44 @@ func TestUnreadableReleaseIsLeftOut(t *testing.T) {
 		t.Fatalf("log: %s", buf.String())
 	}
 }
+
+// slowPull is a runtime whose first pull of a missing image waits for release.
+type slowPull struct {
+	*fakeruntime.Runtime
+	pulling chan struct{}
+	release chan struct{}
+}
+
+func (r slowPull) EnsureImage(ctx context.Context, ref, policy string, progress func(current, total int64)) error {
+	if err := r.Runtime.EnsureImage(ctx, ref, "never", nil); err != nil { // not there yet
+		close(r.pulling)
+		<-r.release
+	}
+	return r.Runtime.EnsureImage(ctx, ref, policy, progress)
+}
+
+// TestPullHoldsNoGatewayLock: a sync waiting for the gateway's image to come down does not hold
+// the gateway lock; other gateway updates go on meanwhile (SA-22).
+func TestPullHoldsNoGatewayLock(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	rt := slowPull{fakeruntime.New("img"), make(chan struct{}), make(chan struct{})}
+	proxyOf(t, rt.Runtime, home, "b", []Port{{Service: "web", Port: 80}}, []Route{{Service: "web", Port: 80, Listener: "http", Host: "b.example", Path: "/"}})
+	done := make(chan error, 1)
+	go func() {
+		_, err := New(rt, testHost(true), home).Sync(ctx)
+		done <- err
+	}()
+	<-rt.pulling
+	lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	unlock, err := Lock(lctx, home)
+	if err != nil {
+		t.Fatalf("the gateway lock is held during the pull: %v", err)
+	}
+	unlock()
+	close(rt.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

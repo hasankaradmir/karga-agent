@@ -105,6 +105,7 @@ func (s *Gateway) updateGateway(ctx context.Context, source string, change func(
 
 // Diff compares a gateway document with the settings in force (D40); it changes nothing.
 func (s *Gateway) Diff(ctx context.Context, content []byte) (gateway.SettingsPlan, error) {
+	s.c.gw.PullImage(ctx)
 	unlock, err := gateway.Lock(ctx, s.c.home)
 	if err != nil {
 		return gateway.SettingsPlan{}, err
@@ -150,6 +151,7 @@ func (s *Gateway) History() ([]gateway.SettingsRevision, error) { return gateway
 // the gateway does not route with them, the revision is dropped and the one before keeps serving.
 // It returns the revision in force. All of it, next included, runs under the gateway lock.
 func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bool, next func() (gateway.Settings, error)) (int, error) {
+	s.c.gw.PullImage(ctx) // validateEnvoy runs Envoy's image under the lock
 	unlock, err := gateway.Lock(ctx, s.c.home)
 	if err != nil {
 		return 0, err
