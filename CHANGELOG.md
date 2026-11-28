@@ -137,6 +137,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- Writing a proxy's or the gateway's configuration waits for Envoy to know the new clusters only as
+  long as the request lasts (`ProxyControl.Write` takes a context): karga-server stopping no longer
+  waits up to 15 seconds per proxy.
 - Every container, network and volume karga-server creates carries its `KARGA_HOME`
   (`io.karga.home`); a release's objects of another karga-server on the same Docker (another home, a
   release of the same name) are left out, so an uninstall or a repair no longer takes them for its

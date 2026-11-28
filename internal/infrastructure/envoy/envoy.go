@@ -104,7 +104,7 @@ const (
 )
 
 // Write implements ports.ProxyControl.
-func (Proxies) Write(dir string, cfg Config) error { return Write(dir, cfg) }
+func (Proxies) Write(ctx context.Context, dir string, cfg Config) error { return Write(ctx, dir, cfg) }
 
 // WriteInstance implements ports.ProxyControl.
 func (Proxies) WriteInstance(dir, instance, node string, socketMode int) error {
@@ -207,7 +207,7 @@ func writeAtomic(dir, name string, data []byte) error {
 // Write creates the proxy directory (0700) and writes its clusters and listeners, which every
 // instance of it serves (WriteInstance). Clusters go first so a new listener never points at a
 // cluster Envoy does not know yet.
-func Write(dir string, cfg Config) error {
+func Write(ctx context.Context, dir string, cfg Config) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -230,7 +230,7 @@ func Write(dir string, cfg Config) error {
 	}
 	// A running Envoy rejects a listener whose route names a cluster that is still warming, and
 	// does not retry until the file changes again: wait until it knows every cluster.
-	waitClusters(dir, cfg.Clusters, clusterWait)
+	waitClusters(ctx, dir, cfg.Clusters, clusterWait)
 	return writeAtomic(dir, listenersFile, lds)
 }
 
@@ -252,10 +252,11 @@ func WriteInstance(dir, instance, node string, socketMode int) error {
 // clusterWait bounds how long Write waits for a running Envoy to take new clusters.
 var clusterWait = 15 * time.Second
 
-// waitClusters waits until every running Envoy of dir (each instance's) knows clusters.
-func waitClusters(dir string, clusters []Cluster, timeout time.Duration) {
+// waitClusters waits until every running Envoy of dir (each instance's) knows clusters, at most
+// timeout, and no longer than ctx: a request that ended does not hold the write.
+func waitClusters(ctx context.Context, dir string, clusters []Cluster, timeout time.Duration) {
 	socks, _ := filepath.Glob(filepath.Join(dir, "*", adminSocket))
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for _, s := range socks {
 		if _, err := os.Stat(s); err != nil {
