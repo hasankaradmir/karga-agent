@@ -16,6 +16,8 @@ type SettingsPlan struct {
 	Problems []string
 	Risk     string
 	Settings Settings
+	// Revision is the revision in force the plan compares with (0: none applied).
+	Revision int
 }
 
 // SettingsChange is one difference: Kind "listener", "listen" or "accessLog"; Action "add",

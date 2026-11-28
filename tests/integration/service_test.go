@@ -321,7 +321,7 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 	if plan, err := s.Gateway.Diff(ctx, timeout); err != nil || len(plan.Problems) > 0 || len(plan.Changes) != 1 {
 		t.Fatalf("diff: %+v %v", plan, err)
 	}
-	if _, err := s.Gateway.Apply(ctx, timeout, "", false); err != nil {
+	if _, err := s.Gateway.Apply(ctx, timeout, "", false, 0); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
@@ -333,7 +333,7 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 
 	// The host has no 10.255.255.1: Envoy cannot bind it, the gateway keeps the revision it served.
 	_, kept, _ := gateway.RevisionSettings(sharedHome, 0)
-	if _, err := s.Gateway.Apply(ctx, doc(func(g *gateway.Settings) { g.Listen = append(g.Listen, "10.255.255.1") }), "", true); err == nil ||
+	if _, err := s.Gateway.Apply(ctx, doc(func(g *gateway.Settings) { g.Listen = append(g.Listen, "10.255.255.1") }), "", true, 0); err == nil ||
 		!strings.Contains(err.Error(), "the gateway kept revision "+strconv.Itoa(kept)) {
 		t.Fatalf("apply of an address the host does not have: %v", err)
 	}
@@ -342,7 +342,7 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 	}
 
 	// A rollback to the revision before the timeout: slow requests pass again.
-	if _, err := s.Gateway.Apply(ctx, before, "rollback", true); err != nil {
+	if _, err := s.Gateway.Apply(ctx, before, "rollback", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if code := get("/x/slow"); code != http.StatusOK {
