@@ -56,6 +56,8 @@ type Runtime struct {
 	// "anon-<n>" in Volumes) for each one no mount covers.
 	ImageVolumes map[string][]string
 	anonymous    int
+	// hangPulls makes a pull wait until its context ends (SetHangPulls).
+	hangPulls bool
 	// IPs are the network addresses GetWorkload reports for a workload (network -> address).
 	IPs map[string]map[string]string
 	// EventsC, if set, is what Events streams; tests send to it.
@@ -220,6 +222,14 @@ func (Proxies) Version(context.Context, string) (string, error) { return "fake",
 var _ ports.ProxyControl = Proxies{}
 
 // Info implements ports.Runtime.
+// SetHangPulls makes every pull of a missing image wait until its context ends (a registry that
+// does not answer).
+func (r *Runtime) SetHangPulls(hang bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hangPulls = hang
+}
+
 // SetFail replaces Fail while the runtime is in use (Fail itself may be set before).
 func (r *Runtime) SetFail(fail map[string]error) {
 	r.mu.Lock()
@@ -244,7 +254,7 @@ func (r *Runtime) Info(context.Context) (ports.RuntimeInfo, error) {
 }
 
 // EnsureImage implements ports.Runtime. Images under "missing/" or "karga.invalid/" cannot be pulled.
-func (r *Runtime) EnsureImage(_ context.Context, ref, policy string, _ func(current, total int64)) error {
+func (r *Runtime) EnsureImage(ctx context.Context, ref, policy string, _ func(current, total int64)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.call("EnsureImage", ref); err != nil {
@@ -252,6 +262,12 @@ func (r *Runtime) EnsureImage(_ context.Context, ref, policy string, _ func(curr
 	}
 	if policy == "if-not-present" && r.Images[ref] {
 		return nil
+	}
+	if r.hangPulls && policy != "never" {
+		r.mu.Unlock()
+		<-ctx.Done()
+		r.mu.Lock()
+		return fmt.Errorf("pull %s: %w", ref, ctx.Err())
 	}
 	if policy == "never" {
 		if r.Images[ref] {

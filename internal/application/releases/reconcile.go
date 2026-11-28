@@ -58,6 +58,10 @@ type repair struct {
 // later, with growing pauses.
 const repairTimeout = time.Minute
 
+// repairPullTimeout bounds each image pull of a repair, for the same reason (SA-11): a registry
+// that hangs would hold the loop for as long as the runtime's own limit (30 minutes).
+var repairPullTimeout = 5 * time.Minute
+
 type repairs struct {
 	mu sync.Mutex
 	m  map[string]*repair
@@ -454,7 +458,7 @@ func (s *Lifecycle) recreate(ctx context.Context, rt ports.Runtime, op *release.
 	start := len(op.Steps)
 	err = s.c.env.Execute(ctx, rt, deployment.ExecRequest{
 		Release: rel.Name, Revision: rel.CurrentRevision, Supported: rev.RuntimeSupported,
-		Resources: rs, Plan: plan, Timeout: in.Timeout,
+		Resources: rs, Plan: plan, Timeout: in.Timeout, PullTimeout: repairPullTimeout,
 		OnStep: func(c deployment.Change, st release.Step) error { return s.c.record(ctx, op, in, c, st) },
 	})
 	return slices.Clone(op.Steps[start:]), err

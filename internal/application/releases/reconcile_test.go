@@ -335,3 +335,31 @@ func TestStatusShowsOnlyThisInstallsRepairs(t *testing.T) {
 		t.Fatalf("the old operations went: %d", len(ops))
 	}
 }
+
+// TestRepairPullHasATimeout: a repair whose image pull does not end gives up after
+// repairPullTimeout, so the loop goes on with the other releases (SA-11).
+func TestRepairPullHasATimeout(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	must[*Result](t)(e.install())
+	if err := e.rt.DeleteWorkload(ctx, e.rt.Name("cache-redis")); err != nil {
+		t.Fatal(err)
+	}
+	clear(e.rt.Images) // the repair has to pull
+	e.rt.SetHangPulls(true)
+	defer func(d time.Duration) { repairPullTimeout = d }(repairPullTimeout)
+	repairPullTimeout = 50 * time.Millisecond
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.svc.Lifecycle.Repair(ctx, "cache", true)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil || e.rt.Workload("cache-redis") != nil {
+			t.Fatalf("repair: %v, container %v; want a pull that gave up", err, e.rt.Workload("cache-redis"))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the repair waits for the pull")
+	}
+}
