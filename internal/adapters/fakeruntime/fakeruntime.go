@@ -178,8 +178,8 @@ func (r *Runtime) WithGateway() *Runtime {
 type Proxies struct{}
 
 // Write writes an Envoy's configuration.
-func (Proxies) Write(dir string, cfg ports.ProxyConfig) error {
-	return envoy.Write(dir, cfg)
+func (Proxies) Write(ctx context.Context, dir string, cfg ports.ProxyConfig) error {
+	return envoy.Write(ctx, dir, cfg)
 }
 
 // WaitReady returns at once.

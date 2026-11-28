@@ -94,7 +94,7 @@ type ProxyContainer struct {
 // release proxies and the gateway alike.
 type ProxyControl interface {
 	Container() ProxyContainer
-	Write(dir string, cfg ProxyConfig) error
+	Write(ctx context.Context, dir string, cfg ProxyConfig) error
 	// WriteInstance prepares a second Envoy of dir, in dir/instance: it serves dir's configuration
 	// with its own admin socket, whose directory (dir/instance) the other methods then take. Command
 	// runs it ("" runs dir's own).

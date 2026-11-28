@@ -72,7 +72,7 @@ func TestWriteAndEndpoints(t *testing.T) {
 	if e, err := Endpoints(dir); err != nil || len(e) != 0 {
 		t.Fatalf("no config: %v %v", e, err)
 	}
-	if err := Write(dir, sample); err != nil {
+	if err := Write(context.Background(), dir, sample); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
@@ -81,7 +81,7 @@ func TestWriteAndEndpoints(t *testing.T) {
 	before, _ := os.Stat(filepath.Join(dir, listenersFile))
 	next := sample
 	next.Clusters = []Cluster{{Name: "db_pg_p5432", Host: "127.0.0.1", Port: 41002}}
-	if err := Write(dir, next); err != nil {
+	if err := Write(context.Background(), dir, next); err != nil {
 		t.Fatal(err)
 	}
 	if e, err := Endpoints(dir); err != nil || len(e) != 1 || e["db_pg_p5432"] != "127.0.0.1:41002" {
@@ -201,7 +201,7 @@ func TestDefaultImagePinned(t *testing.T) {
 func TestInvalidConfigRefusedBeforeWriting(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "proxy")
 	bad := Config{Clusters: []Cluster{{Name: "", Host: "127.0.0.1", Port: 8080}}}
-	err := Write(dir, bad)
+	err := Write(context.Background(), dir, bad)
 	if err == nil || !strings.Contains(err.Error(), "envoy config") {
 		t.Fatalf("want a validation error, got %v", err)
 	}
@@ -220,7 +220,7 @@ func TestWriteWaitsForClustersBeforeListeners(t *testing.T) {
 	t.Cleanup(func() { clusterWait = old })
 
 	start := time.Now()
-	if err := Write(filepath.Dir(dir), sample); err != nil {
+	if err := Write(context.Background(), filepath.Dir(dir), sample); err != nil {
 		t.Fatal(err)
 	}
 	if time.Since(start) < 300*time.Millisecond {
@@ -237,11 +237,25 @@ func TestWriteWaitsForClustersBeforeListeners(t *testing.T) {
 	// A wait would last clusterWait; the bound leaves room for a slow disk's fsyncs.
 	clusterWait = 10 * time.Second
 	start = time.Now()
-	if err := Write(filepath.Dir(dir), next); err != nil {
+	if err := Write(context.Background(), filepath.Dir(dir), next); err != nil {
 		t.Fatal(err)
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("waited %s although Envoy knew every cluster", took)
+	}
+
+	// A request that ended does not wait for Envoy either: the listeners are written at once.
+	known.Store(`{"cluster_statuses":[]}`)
+	next.Clusters = append(next.Clusters, Cluster{Name: "newer", Host: "127.0.0.1", Port: 2})
+	next.TCP = append(next.TCP, TCPListener{Address: "127.0.0.1", Port: 2, Cluster: "newer"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start = time.Now()
+	if err := Write(ctx, filepath.Dir(dir), next); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("waited %s for an ended request", took)
 	}
 }
 

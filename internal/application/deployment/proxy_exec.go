@@ -99,7 +99,7 @@ func proxyConfig(ctx context.Context, rt ports.Runtime, plan Plan, svcs services
 }
 
 func (e *Env) writeProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, svcs services, override map[string]string) error {
-	return e.host.Proxies.Write(ProxyDir(e.home, req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
+	return e.host.Proxies.Write(ctx, ProxyDir(e.home, req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
 }
 
 // exposeRoutes is what the release exposes on the gateway, written next to the proxy's
