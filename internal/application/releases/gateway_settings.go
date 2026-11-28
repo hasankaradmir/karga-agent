@@ -174,14 +174,51 @@ func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bo
 	case len(plan.Changes) == 0:
 		return prev, nil
 	}
+	// A karga-server stopped from here until the gateway routes goes back to prev when it starts.
+	if err := gateway.MarkPending(s.c.home, prev); err != nil {
+		return prev, err
+	}
 	rev, err := gateway.WriteRevision(s.c.home, settings, actorOf(ctx), source)
+	if err == nil {
+		err = s.applyOrRevert(ctx, prev, func() error { return gateway.DropRevision(s.c.home, rev) })
+	}
+	if cerr := gateway.ClearPending(s.c.home); cerr != nil && err == nil {
+		err = cerr
+	}
 	if err != nil {
 		return prev, err
 	}
-	if err := s.applyOrRevert(ctx, prev, func() error { return gateway.DropRevision(s.c.home, rev) }); err != nil {
-		return prev, err
-	}
 	return rev, nil
+}
+
+// Recover goes back to the gateway settings in force before an apply a stopped karga-server left
+// unconfirmed (SA-09), and syncs a running gateway with them. It runs when karga-server starts.
+func (s *Gateway) Recover(ctx context.Context) {
+	unlock, err := gateway.Lock(ctx, s.c.home)
+	if err != nil {
+		s.c.log.Error("gateway recovery", "error", err)
+		return
+	}
+	defer unlock()
+	prev, reverted, err := gateway.RevertPending(s.c.home)
+	switch {
+	case err != nil:
+		s.c.log.Error("gateway recovery", "error", err)
+		return
+	case !reverted:
+		return
+	}
+	s.c.log.Warn("an interrupted gateway settings change was undone", "revision", prev)
+	if _, err := s.c.gw.Current(ctx); errors.Is(err, ports.ErrNotFound) {
+		return // applied when a release next exposes something
+	}
+	targets, err := s.c.gw.SyncLocked(ctx)
+	if err == nil {
+		err = s.c.gw.Wait(ctx, "", targets)
+	}
+	if err != nil {
+		s.c.log.Error("gateway recovery: sync", "revision", prev, "error", err)
+	}
 }
 
 // applyOrRevert syncs a running gateway with the settings in force and waits until it routes; on
