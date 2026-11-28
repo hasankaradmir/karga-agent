@@ -157,6 +157,8 @@ type Options struct {
 	HistoryMax *int
 	// Restore is what a volume restore writes and how, kept until it is done so it can be resumed.
 	Restore *RestoreOptions
+	// BackupVolume is the volume a volume backup copies: a resume starts what it stopped again.
+	BackupVolume string
 }
 
 // RestoreOptions are a volume restore's choices: the backup file it was given (under KARGA_HOME

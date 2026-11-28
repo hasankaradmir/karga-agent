@@ -24,8 +24,8 @@ const resumeRetryMax = 5 * time.Minute
 // Resume finishes the operations a stopped karga-server left running. Install, upgrade and rollback
 // deploy their revision again: the executor skips what is already done. Uninstall runs again. Each
 // resumes with the options its request gave (--delete-volumes, --keep-history, --strategy,
-// --timeout), recorded with the operation. Other operations are aborted; the reconciler starts what
-// they stopped.
+// --timeout), recorded with the operation. Other operations are aborted; an interrupted volume
+// backup starts what it stopped again (resumeBackup), the reconciler what a repair left.
 //
 // It takes the lock of every release it resumes before it returns, then resumes them one by one in
 // the background: a command on one of them waits for its resume; commands on the others run at once.
@@ -138,6 +138,8 @@ func (s *Lifecycle) resume(ctx context.Context, rel release.Release, op release.
 		return err
 	case release.OpVolumeRestore:
 		return s.resumeRestore(ctx, rel, op)
+	case release.OpVolumeBackup:
+		return s.resumeBackup(ctx, rel, op)
 	}
 	op.Status, op.Error = release.OperationAborted, "interrupted: karga-server stopped"
 	return s.c.store.FinishOperation(ctx, op)
@@ -160,6 +162,38 @@ func (s *Lifecycle) resumeRestore(ctx context.Context, rel release.Release, op r
 	op.Status, op.Error = release.OperationAborted, "interrupted, and its backup is gone: the release is paused. "+
 		"Restore the volume again (or 'karga volume undo-restore'), then 'karga resume'"
 	return errors.Join(s.c.store.FinishOperation(ctx, op), s.c.store.SaveRelease(ctx, rel))
+}
+
+// resumeBackup starts again, in dependsOn order, the workloads an interrupted volume backup had
+// stopped (SA-19): the reconciler would start them out of order, and not at all on a paused or
+// failed release. The copy is not made again; the operation is aborted. A backup recorded without
+// its volume (an older karga-server's) leaves them to the reconciler, as before.
+func (s *Lifecycle) resumeBackup(ctx context.Context, rel release.Release, op release.Operation) error {
+	op.Status, op.Error = release.OperationAborted, "interrupted: karga-server stopped"
+	if v := op.Options.BackupVolume; v != "" {
+		vs := &Volumes{s.c}
+		ms, err := vs.mounters(ctx, rel.Name, v)
+		var sc scope
+		if err == nil {
+			sc, err = vs.scopeOf(ctx, rel.Name, ms, true)
+		}
+		var stopped []string
+		if err == nil {
+			stopped, err = notRunning(ctx, s.c.rt, sc)
+		}
+		if errors.Is(err, ports.ErrUnavailable) {
+			return err // stays running: the next try starts them
+		}
+		if err == nil {
+			err = vs.start(ctx, s.c.rt, sc, stopped, emitter(nil))
+		}
+		if err != nil {
+			op.Error += "; starting the workloads it stopped: " + err.Error()
+		} else if len(stopped) > 0 {
+			op.Error += "; the workloads it stopped run again"
+		}
+	}
+	return s.c.store.FinishOperation(ctx, op)
 }
 
 // redeploy deploys the revision op was deploying. Without it (stopped before it was recorded) nothing

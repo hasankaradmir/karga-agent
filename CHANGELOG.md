@@ -137,6 +137,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- The workloads an interrupted volume backup had stopped start again when karga-server starts, in
+  `dependsOn` order, also on a paused or failed release; the backup records its volume
+  (`backupVolume`) for that. They used to wait for the reconciler, which starts them out of order and
+  not at all on a paused or failed release.
 - A repair gives up an image pull after five minutes. The reconciler repairs one release at a time,
   so a registry that did not answer held every other repair for up to 30 minutes (the pull limit).
 - The gateway's image is pulled before the gateway lock is taken, when Docker does not have it and
