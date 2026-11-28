@@ -6,111 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	cerrdefs "github.com/containerd/errdefs"
-	"github.com/containerd/errdefs/pkg/errhttp"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
-
-// RemoveImage implements ports.Runtime. It never forces: Docker keeps an image a container uses.
-func (r *Runtime) RemoveImage(ctx context.Context, ref string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	_, err := r.c.ImageRemove(ctx, ref, client.ImageRemoveOptions{})
-	return ignoreNotFound(wrap(err, "remove image "+ref))
-}
-
-// EnsureImage implements ports.Runtime.
-// shortcut: pulls are anonymous; private registries need credentials from the docker config.
-func (r *Runtime) EnsureImage(ctx context.Context, ref, policy string, progress func(current, total int64)) error {
-	ctx, cancel := context.WithTimeout(ctx, pullTimeout)
-	defer cancel()
-	if policy != "always" {
-		_, err := r.c.ImageInspect(ctx, ref)
-		switch {
-		case err == nil:
-			return nil
-		case !cerrdefs.IsNotFound(err):
-			return wrap(err, "inspect image "+ref)
-		case policy == "never":
-			return fmt.Errorf("image %s is not present locally and pullPolicy is never: %w", ref, ports.ErrImageNotFound)
-		}
-	}
-	resp, err := r.c.ImagePull(ctx, ref, client.ImagePullOptions{})
-	if err == nil {
-		err = readPull(resp.JSONMessages(ctx), progress)
-		_ = resp.Close()
-	}
-	if err == nil {
-		return nil
-	}
-	msg := err.Error()
-	if cerrdefs.IsNotFound(err) || strings.Contains(msg, "manifest unknown") || strings.Contains(msg, "pull access denied") {
-		return fmt.Errorf("image %s was not found in its registry; check the repository and tag (%s): %w",
-			ref, strings.TrimPrefix(msg, "Error response from daemon: "), ports.ErrImageNotFound)
-	}
-	return wrap(err, "pull image "+ref)
-}
-
-// readPull reads a pull's messages to the end, as the client's Wait does (an error message becomes
-// an error of its HTTP code), and reports the bytes downloaded so far of the layers seen so far.
-func readPull(msgs iter.Seq2[jsonstream.Message, error], progress func(current, total int64)) error {
-	type layer struct{ current, total int64 }
-	layers := map[string]*layer{}
-	for m, err := range msgs {
-		if err != nil {
-			return err
-		}
-		if m.Error != nil {
-			return &pullError{msg: m.Error.Message, errdef: errhttp.ToNative(m.Error.Code)}
-		}
-		if progress == nil || m.ID == "" {
-			continue
-		}
-		l := layers[m.ID]
-		switch {
-		case m.Status == "Downloading" && m.Progress != nil && m.Progress.Total > 0:
-			if l == nil {
-				l = &layer{}
-				layers[m.ID] = l
-			}
-			l.current, l.total = m.Progress.Current, m.Progress.Total
-		case m.Status == "Download complete" && l != nil:
-			l.current = l.total
-		default:
-			continue
-		}
-		var current, total int64
-		for _, l := range layers {
-			current, total = current+l.current, total+l.total
-		}
-		progress(current, total)
-	}
-	return nil
-}
-
-// pullError is an error the daemon reported in a pull's messages, with its kind (errdefs).
-type pullError struct {
-	msg    string
-	errdef error
-}
-
-func (e *pullError) Error() string { return e.msg }
-
-func (e *pullError) Unwrap() error { return e.errdef }
 
 var restartModes = map[string]container.RestartPolicyMode{
 	"always":         container.RestartPolicyAlways,
@@ -331,47 +240,6 @@ func anonymous(name string) bool {
 	return err == nil
 }
 
-func managedFilter(release string) client.Filters {
-	return client.Filters{}.
-		Add("label", ports.LabelManaged+"=true").
-		Add("label", ports.LabelRelease+"="+release)
-}
-
-// ListManaged implements ports.Runtime.
-func (r *Runtime) ListManaged(ctx context.Context, release string) ([]ports.Object, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	var out []ports.Object
-	cs, err := r.c.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: managedFilter(release)})
-	if err != nil {
-		return nil, wrap(err, "list workloads")
-	}
-	for _, c := range cs.Items {
-		if len(c.Names) > 0 && ports.OfHome(r.home, c.Labels) {
-			out = append(out, ports.Object{Kind: ports.ObjectWorkload, Name: strings.TrimPrefix(c.Names[0], "/"), Labels: c.Labels})
-		}
-	}
-	ns, err := r.c.NetworkList(ctx, client.NetworkListOptions{Filters: managedFilter(release)})
-	if err != nil {
-		return nil, wrap(err, "list networks")
-	}
-	for _, n := range ns.Items {
-		if ports.OfHome(r.home, n.Labels) {
-			out = append(out, ports.Object{Kind: ports.ObjectNetwork, Name: n.Name, Labels: n.Labels})
-		}
-	}
-	vs, err := r.c.VolumeList(ctx, client.VolumeListOptions{Filters: managedFilter(release)})
-	if err != nil {
-		return nil, wrap(err, "list volumes")
-	}
-	for _, v := range vs.Items {
-		if ports.OfHome(r.home, v.Labels) {
-			out = append(out, ports.Object{Kind: ports.ObjectVolume, Name: v.Name, Labels: v.Labels})
-		}
-	}
-	return out, nil
-}
-
 // Logs implements ports.Runtime.
 func (r *Runtime) Logs(ctx context.Context, name string, tail int, follow bool, w io.Writer) error {
 	t := "all"
@@ -466,55 +334,6 @@ func (r *Runtime) ImportPath(ctx context.Context, workload, dir string, rd io.Re
 	return wrap(err, fmt.Sprintf("copy into %s of %s", dir, workload))
 }
 
-// ListLabeled implements ports.Runtime.
-func (r *Runtime) ListLabeled(ctx context.Context, key string) ([]ports.Object, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	cs, err := r.c.ContainerList(ctx, client.ContainerListOptions{All: true,
-		Filters: client.Filters{}.Add("label", ports.LabelManaged+"=true").Add("label", key)})
-	if err != nil {
-		return nil, wrap(err, "list workloads")
-	}
-	var out []ports.Object
-	for _, c := range cs.Items {
-		if len(c.Names) > 0 {
-			out = append(out, ports.Object{Kind: ports.ObjectWorkload, Name: strings.TrimPrefix(c.Names[0], "/"), Labels: c.Labels})
-		}
-	}
-	return out, nil
-}
-
-// PublishedPorts implements ports.Runtime.
-func (r *Runtime) PublishedPorts(ctx context.Context) ([]ports.PublishedPort, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	cs, err := r.c.ContainerList(ctx, client.ContainerListOptions{})
-	if err != nil {
-		return nil, wrap(err, "list containers")
-	}
-	var out []ports.PublishedPort
-	for _, c := range cs.Items {
-		name := ""
-		if len(c.Names) > 0 {
-			name = strings.TrimPrefix(c.Names[0], "/")
-		}
-		for _, p := range c.Ports {
-			if p.PublicPort == 0 {
-				continue
-			}
-			ip := ""
-			if p.IP.IsValid() {
-				ip = p.IP.String()
-			}
-			out = append(out, ports.PublishedPort{
-				HostIP: ip, Port: int(p.PublicPort), Protocol: p.Type,
-				Release: c.Labels[ports.LabelRelease], Workload: name,
-			})
-		}
-	}
-	return out, nil
-}
-
 // ConnectNetwork implements ports.Runtime.
 func (r *Runtime) ConnectNetwork(ctx context.Context, workload, net string, aliases []string, ip string) error {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -540,49 +359,4 @@ func (r *Runtime) DisconnectNetwork(ctx context.Context, workload, net string) e
 		return nil
 	}
 	return wrap(err, fmt.Sprintf("disconnect workload %s from network %s", workload, net))
-}
-
-// Events implements ports.Runtime.
-func (r *Runtime) Events(ctx context.Context) (<-chan ports.RuntimeEvent, error) {
-	res := r.c.Events(ctx, client.EventsListOptions{Filters: client.Filters{}.
-		Add("type", "container").Add("label", ports.LabelManaged+"=true")})
-	out := make(chan ports.RuntimeEvent)
-	go func() {
-		defer close(out)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case err := <-res.Err:
-				// The stream broke (Docker restarted, ...): say why; the caller reconnects.
-				select {
-				case out <- ports.RuntimeEvent{Err: err}:
-				case <-ctx.Done():
-				}
-				return
-			case m, ok := <-res.Messages:
-				if !ok {
-					return
-				}
-				action := string(m.Action)
-				switch action {
-				case "health_status: unhealthy":
-					action = "unhealthy"
-				case "die", "oom", "destroy", "stop", "start":
-				default:
-					continue
-				}
-				if !ports.OfHome(r.home, m.Actor.Attributes) { // container events carry its labels
-					continue
-				}
-				e := ports.RuntimeEvent{Release: m.Actor.Attributes[ports.LabelRelease], Container: m.Actor.Attributes["name"], Action: action}
-				select {
-				case out <- e:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	return out, nil
 }
