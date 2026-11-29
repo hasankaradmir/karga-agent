@@ -26,6 +26,7 @@ import (
 	tlsinspectorv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
 	hcmv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
 	tcpv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/tcp_proxy/v3"
+	caresv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/network/dns_resolver/cares/v3"
 	proxyprotocolv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/proxy_protocol/v3"
 	rawbufferv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/raw_buffer/v3"
 	tlsv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
@@ -408,10 +409,7 @@ func clusterItems(c Config) ([]validated, error) {
 		}
 		if cl.DNS {
 			// The DnsCluster extension replaces the deprecated type/dns_refresh_rate fields.
-			dns, err := pack(&dnsv3.DnsCluster{
-				DnsRefreshRate:  durationpb.New(time.Second),
-				DnsLookupFamily: dnscommonv3.DnsLookupFamily_V4_ONLY,
-			})
+			dns, err := backendDNS()
 			if err != nil {
 				return nil, err
 			}
@@ -424,6 +422,29 @@ func clusterItems(c Config) ([]validated, error) {
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+// backendDNS resolves a backend's alias every second. While a recreated backend is gone, Docker's
+// DNS passes its name on to the host's resolvers; c-ares' defaults (5s, 4 tries) then held one
+// lookup for as long as a slow resolver took, and the new container went unseen meanwhile: a
+// lookup gives up after a second, and a failed one is tried again after a second.
+func backendDNS() (*anypb.Any, error) {
+	cares, err := pack(&caresv3.CaresDnsResolverConfig{
+		QueryTimeoutSeconds: wrapperspb.UInt64(1),
+		QueryTries:          wrapperspb.UInt32(1),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pack(&dnsv3.DnsCluster{
+		DnsRefreshRate:  durationpb.New(time.Second),
+		DnsLookupFamily: dnscommonv3.DnsLookupFamily_V4_ONLY,
+		DnsFailureRefreshRate: &dnsv3.DnsCluster_RefreshRate{
+			BaseInterval: durationpb.New(time.Second),
+			MaxInterval:  durationpb.New(2 * time.Second),
+		},
+		TypedDnsResolverConfig: &corev3.TypedExtensionConfig{Name: "envoy.network.dns_resolver.cares", TypedConfig: cares},
+	})
 }
 
 // proxyProtocolSocket sends a PROXY protocol header first on each upstream connection.

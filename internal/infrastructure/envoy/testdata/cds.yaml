@@ -28,8 +28,17 @@ resources:
       name: envoy.cluster.dns
       typed_config:
         '@type': type.googleapis.com/envoy.extensions.clusters.dns.v3.DnsCluster
+        dns_failure_refresh_rate:
+          base_interval: 1s
+          max_interval: 2s
         dns_lookup_family: V4_ONLY
         dns_refresh_rate: 1s
+        typed_dns_resolver_config:
+          name: envoy.network.dns_resolver.cares
+          typed_config:
+            '@type': type.googleapis.com/envoy.extensions.network.dns_resolver.cares.v3.CaresDnsResolverConfig
+            query_timeout_seconds: "1"
+            query_tries: 1
     connect_timeout: 1s
     load_assignment:
       cluster_name: web-p8080

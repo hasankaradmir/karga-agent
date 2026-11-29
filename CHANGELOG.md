@@ -163,6 +163,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A recreated backend (a repair, a recreate upgrade) could stay unreachable through its release
+  proxy for about ten seconds after it was running: while it was gone, Docker's DNS passed its name
+  on to the host's resolvers, and a slow one held the proxy's lookup for c-ares' 5 seconds and 4
+  tries. A lookup now gives up after a second, and a failed one is tried again after a second.
 - An install or upgrade whose gateway update failed (the gateway container could not be created,
   say) hung for good, holding the release and the gateway: undoing the exposure waited for the
   gateway lock the deploy itself held. The gateway lock is now taken once per caller (its context
