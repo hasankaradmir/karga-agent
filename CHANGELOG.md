@@ -140,6 +140,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A release the reconciler skips because a command works on it is looked at again 5 seconds
+  later. Its repair waited for the next full pass, and with `--reconcile-interval 0` for the next
+  container event. A reconciliation an interrupted operation holds up says so (`an interrupted
+  operation waits to be resumed`), not `an operation is running`.
 - A request whose user the kernel does not report (SO_PEERCRED) is recorded with the actor
   `unknown`; it was recorded as `karga-server`, as if karga-server had done it on its own.
 - `Gateway.Diff` returns the revision it compares with and `Gateway.Apply` refuses (`ErrConflict`)
