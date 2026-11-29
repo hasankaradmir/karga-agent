@@ -56,7 +56,7 @@ type repair struct {
 // repairTimeout bounds how long a repair waits for what it recreated: the loop repairs one release
 // at a time, so one that does not come up must not hold up the others for long; it is tried again
 // later, with growing pauses.
-const repairTimeout = time.Minute
+var repairTimeout = time.Minute
 
 // repairPullTimeout bounds each image pull of a repair, for the same reason (SA-11): a registry
 // that hangs would hold the loop for as long as the runtime's own limit (30 minutes).
@@ -205,6 +205,8 @@ type planned struct {
 	recreate                bool
 	// failed is the applied state of a workload whose last apply failed (its digest is empty).
 	failed *release.AppliedResource
+	// limit bounds do (repairTimeout when zero): a hung step must not hold up the loop.
+	limit time.Duration
 }
 
 // startRepair, restartRepair and syncGateway are repairs of one step.
@@ -224,6 +226,17 @@ func (s *Lifecycle) restartRepair(container string) func(context.Context) error 
 func (s *Lifecycle) syncGateway(ctx context.Context) error {
 	_, err := s.c.gw.Sync(ctx)
 	return err
+}
+
+// run does p within its limit.
+func (p planned) run(ctx context.Context) error {
+	limit := p.limit
+	if limit == 0 {
+		limit = repairTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return p.do(ctx)
 }
 
 // lostVolume is the repair of a Volume gone from Docker: it fails, saying what the user can do.
@@ -420,7 +433,8 @@ func (s *Lifecycle) gatewayRepair(ctx context.Context, name string) (planned, bo
 		}
 	}
 	if err != nil {
-		return planned{key: name + "/gateway", kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway}, true
+		// A sync may pull the gateway's image.
+		return planned{key: name + "/gateway", kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway, limit: repairPullTimeout}, true
 	}
 	return planned{}, false
 }
@@ -444,7 +458,7 @@ func (s *Lifecycle) act(ctx context.Context, op *release.Operation, rel release.
 	}
 	for _, p := range todo {
 		if !p.recreate {
-			step(p, p.do(ctx))
+			step(p, p.run(ctx))
 			continue
 		}
 		steps, err := s.recreate(ctx, rt, op, rel, present)

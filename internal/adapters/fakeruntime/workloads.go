@@ -55,11 +55,17 @@ func (r *Runtime) CreateWorkload(_ context.Context, req ports.WorkloadRequest) e
 }
 
 // StartWorkload implements ports.Runtime.
-func (r *Runtime) StartWorkload(_ context.Context, name string) error {
+func (r *Runtime) StartWorkload(ctx context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.call("StartWorkload", name); err != nil {
 		return err
+	}
+	if r.hangStarts {
+		r.mu.Unlock()
+		<-ctx.Done()
+		r.mu.Lock()
+		return fmt.Errorf("start %s: %w", name, ctx.Err())
 	}
 	w, ok := r.Workloads[name]
 	if !ok {

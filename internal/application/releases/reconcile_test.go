@@ -338,6 +338,33 @@ func TestStatusShowsOnlyThisInstallsRepairs(t *testing.T) {
 
 // TestRepairPullHasATimeout: a repair whose image pull does not end gives up after
 // repairPullTimeout, so the loop goes on with the other releases (SA-11).
+// A one-step repair (a start, a restart, a gateway sync) has a deadline too: a daemon that does
+// not answer must not hold up the loop, which repairs one release at a time.
+func TestRepairStepHasATimeout(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	must[*Result](t)(e.install())
+	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.SetHangStarts(true)
+	defer func(d time.Duration) { repairTimeout = d }(repairTimeout)
+	repairTimeout = 50 * time.Millisecond
+	done := make(chan *ReconcileResult, 1)
+	go func() {
+		res, _ := e.svc.Lifecycle.Repair(ctx, "cache", true)
+		done <- res
+	}()
+	select {
+	case res := <-done:
+		if res == nil || actionsOf(res) != "start:Workload/redis:failed" {
+			t.Fatalf("repair: %+v; want a start that gave up", res)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the repair waits for the start")
+	}
+}
+
 func TestRepairPullHasATimeout(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

@@ -54,6 +54,8 @@ type Runtime struct {
 	Home string
 	// hangPulls makes a pull wait until its context ends (SetHangPulls).
 	hangPulls bool
+	// hangStarts makes a start wait until its context ends (SetHangStarts).
+	hangStarts bool
 	// IPs are the network addresses GetWorkload reports for a workload (network -> address).
 	IPs map[string]map[string]string
 	// EventsC, if set, is what Events streams; tests send to it.
@@ -174,6 +176,14 @@ func (r *Runtime) SetHangPulls(hang bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.hangPulls = hang
+}
+
+// SetHangStarts makes every start of a workload wait until its context ends (a daemon that does
+// not answer).
+func (r *Runtime) SetHangStarts(hang bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hangStarts = hang
 }
 
 // SetFail replaces Fail while the runtime is in use (Fail itself may be set before).
