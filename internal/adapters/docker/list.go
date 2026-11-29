@@ -17,7 +17,7 @@ func managedFilter(release string) client.Filters {
 
 // ListManaged implements ports.Runtime.
 func (r *Runtime) ListManaged(ctx context.Context, release string) ([]ports.Object, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	var out []ports.Object
 	cs, err := r.c.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: managedFilter(release)})
@@ -52,7 +52,7 @@ func (r *Runtime) ListManaged(ctx context.Context, release string) ([]ports.Obje
 
 // ListLabeled implements ports.Runtime.
 func (r *Runtime) ListLabeled(ctx context.Context, key string) ([]ports.Object, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	cs, err := r.c.ContainerList(ctx, client.ContainerListOptions{All: true,
 		Filters: client.Filters{}.Add("label", ports.LabelManaged+"=true").Add("label", key)})
@@ -70,7 +70,7 @@ func (r *Runtime) ListLabeled(ctx context.Context, key string) ([]ports.Object, 
 
 // PublishedPorts implements ports.Runtime.
 func (r *Runtime) PublishedPorts(ctx context.Context) ([]ports.PublishedPort, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	cs, err := r.c.ContainerList(ctx, client.ContainerListOptions{})
 	if err != nil {

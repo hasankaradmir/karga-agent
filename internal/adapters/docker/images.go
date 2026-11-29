@@ -16,7 +16,7 @@ import (
 
 // RemoveImage implements ports.Runtime. It never forces: Docker keeps an image a container uses.
 func (r *Runtime) RemoveImage(ctx context.Context, ref string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	_, err := r.c.ImageRemove(ctx, ref, client.ImageRemoveOptions{})
 	return ignoreNotFound(wrap(err, "remove image "+ref))

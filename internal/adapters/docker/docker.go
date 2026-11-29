@@ -64,10 +64,22 @@ func (r *Runtime) Close() error { return r.c.Close() }
 // Deadlines of Docker calls: a daemon that stops answering must not hold an operation, and the
 // release it locks, for ever. Streams (logs, exec, copies, events) are not bounded.
 const (
-	callTimeout = 2 * time.Minute
 	pullTimeout = 30 * time.Minute
 	pingTimeout = 30 * time.Second
 )
+
+// callTimeout bounds one Docker call (a var for tests).
+var callTimeout = 2 * time.Minute
+
+// errNoAnswer is why a bounded call ends: the daemon took the connection but did not answer, which
+// the callers take for an unavailable runtime (resume waits for it, the client sees it as such).
+var errNoAnswer = fmt.Errorf("the Docker daemon did not answer in time: %w", ports.ErrUnavailable)
+
+// bounded is ctx with a deadline of d whose expiry reads as errNoAnswer; the caller's own deadline
+// or cancellation keeps its error.
+func bounded(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, d, errNoAnswer)
+}
 
 // unreachable explains a failed connection in terms of what the user can change.
 func unreachable(host, contextName string, err error) error {
@@ -101,6 +113,10 @@ func wrap(err error, what string) error {
 		return fmt.Errorf("%s: %w: %w", what, err, ports.ErrPermission)
 	case client.IsErrConnectionFailed(err):
 		return fmt.Errorf("%s: %w (is the Docker daemon running?): %w", what, err, ports.ErrUnavailable)
+	case errors.Is(err, ports.ErrUnavailable):
+		return fmt.Errorf("%s: %w", what, err)
+	case cerrdefs.IsUnavailable(err):
+		return fmt.Errorf("%s: %w: %w", what, err, ports.ErrUnavailable)
 	case cerrdefs.IsNotFound(err):
 		return fmt.Errorf("%s: %w", what, ports.ErrNotFound)
 	case cerrdefs.IsConflict(err) || cerrdefs.IsAlreadyExists(err):
@@ -122,7 +138,7 @@ func ignoreNotFound(err error) error {
 
 // Info implements ports.Runtime.
 func (r *Runtime) Info(ctx context.Context) (ports.RuntimeInfo, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	res, err := r.c.Info(ctx, client.InfoOptions{})
 	if err != nil {
@@ -153,7 +169,7 @@ func (r *Runtime) Info(ctx context.Context) (ports.RuntimeInfo, error) {
 
 // CreateNetwork implements ports.Runtime.
 func (r *Runtime) CreateNetwork(ctx context.Context, req ports.NetworkRequest) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	opts := client.NetworkCreateOptions{Driver: req.Driver, Internal: req.Internal, Labels: ports.WithHome(r.home, req.Labels), Options: req.Options}
 	if req.Subnet != "" {
@@ -169,7 +185,7 @@ func (r *Runtime) CreateNetwork(ctx context.Context, req ports.NetworkRequest) e
 
 // DeleteNetwork implements ports.Runtime.
 func (r *Runtime) DeleteNetwork(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	_, err := r.c.NetworkRemove(ctx, name, client.NetworkRemoveOptions{})
 	return ignoreNotFound(wrap(err, "delete network "+name))
@@ -177,7 +193,7 @@ func (r *Runtime) DeleteNetwork(ctx context.Context, name string) error {
 
 // CreateVolume implements ports.Runtime. Docker returns an existing volume on create, so check first.
 func (r *Runtime) CreateVolume(ctx context.Context, req ports.VolumeRequest) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	if _, err := r.c.VolumeInspect(ctx, req.Name, client.VolumeInspectOptions{}); err == nil {
 		return fmt.Errorf("create volume %s: %w", req.Name, ports.ErrConflict)
@@ -190,7 +206,7 @@ func (r *Runtime) CreateVolume(ctx context.Context, req ports.VolumeRequest) err
 
 // DeleteVolume implements ports.Runtime.
 func (r *Runtime) DeleteVolume(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	_, err := r.c.VolumeRemove(ctx, name, client.VolumeRemoveOptions{})
 	return ignoreNotFound(wrap(err, "delete volume "+name))
