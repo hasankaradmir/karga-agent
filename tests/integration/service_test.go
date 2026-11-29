@@ -73,10 +73,12 @@ func TestGatewayListenAddresses(t *testing.T) {
 	if code, err := get("127.0.0.1"); err != nil || code != http.StatusOK {
 		t.Fatalf("default 127.0.0.1: %d %v", code, err)
 	}
-	if err := s.Gateway.SetListen(ctx, []string{"127.0.0.2"}); err != nil {
+	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.Listen = []string{"127.0.0.2"} }); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Gateway.SetListen(context.Background(), []string{gateway.DefaultListen}) })
+	t.Cleanup(func() {
+		_ = changeGateway(context.Background(), s, func(g *gateway.Settings) { g.Listen = []string{gateway.DefaultListen} })
+	})
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		code, err := get("127.0.0.2")
@@ -90,7 +92,9 @@ func TestGatewayListenAddresses(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	// A listener in use cannot be removed.
-	if err := s.Gateway.RemoveListener(ctx, l); err == nil {
+	if err := changeGateway(ctx, s, func(g *gateway.Settings) {
+		g.Listeners = slices.DeleteFunc(g.Listeners, func(x gateway.Listener) bool { return x.Name == l })
+	}); err == nil {
 		t.Fatal("removed a listener in use")
 	}
 }
@@ -161,10 +165,10 @@ func TestGatewayListenerLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Gateway.SetListenerOptions(ctx, l, gateway.ListenerOptions{Timeout: "2s", MaxBody: "1Ki", RateLimit: "5/s"}); err != nil {
+	if err := changeGateway(ctx, s, listenerOptions(l, gateway.ListenerOptions{Timeout: "2s", MaxBody: "1Ki", RateLimit: "5/s"})); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Gateway.SetListenerOptions(ctx, tl, gateway.ListenerOptions{ProxyProtocol: "v1"}); err != nil {
+	if err := changeGateway(ctx, s, listenerOptions(tl, gateway.ListenerOptions{ProxyProtocol: "v1"})); err != nil {
 		t.Fatal(err)
 	}
 	addr := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -220,8 +224,8 @@ func TestGatewayListenerLimits(t *testing.T) {
 		t.Fatalf("the gateway was recreated or restarted: %+v %v", after, err)
 	}
 	t.Cleanup(func() {
-		_ = s.Gateway.SetListenerOptions(context.Background(), l, gateway.ListenerOptions{})
-		_ = s.Gateway.SetListenerOptions(context.Background(), tl, gateway.ListenerOptions{})
+		_ = changeGateway(context.Background(), s, listenerOptions(l, gateway.ListenerOptions{}))
+		_ = changeGateway(context.Background(), s, listenerOptions(tl, gateway.ListenerOptions{}))
 	})
 }
 
@@ -247,7 +251,7 @@ func TestGatewayHandOffWithoutDowntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Gateway.SetAccessLog(ctx, !orig.AccessLog); err != nil { // a settings change syncs the gateway
+	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.AccessLog = !orig.AccessLog }); err != nil { // a settings change syncs the gateway
 		t.Fatal(err)
 	}
 	after := gatewayName(t, rt)
@@ -265,7 +269,7 @@ func TestGatewayHandOffWithoutDowntime(t *testing.T) {
 	}
 	// Back to the default image for the other tests: another hand-over.
 	_ = os.Unsetenv("KARGA_PROXY_IMAGE")
-	if err := s.Gateway.SetAccessLog(ctx, orig.AccessLog); err != nil {
+	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.AccessLog = orig.AccessLog }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -288,8 +292,8 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = gateway.WriteSettings(sharedHome, orig)
-		_ = s.Gateway.SetAccessLog(context.Background(), !orig.AccessLog) // syncs the gateway
-		_ = s.Gateway.SetAccessLog(context.Background(), orig.AccessLog)
+		_ = changeGateway(context.Background(), s, func(g *gateway.Settings) { g.AccessLog = !orig.AccessLog }) // syncs the gateway
+		_ = changeGateway(context.Background(), s, func(g *gateway.Settings) { g.AccessLog = orig.AccessLog })
 	})
 	doc := func(change func(*gateway.Settings)) []byte {
 		next := orig

@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -299,8 +300,16 @@ func TestRedisLifecycle(t *testing.T) {
 	rel := releaseName("e2e-redis")
 	e.cleanup(rel)
 	port := freePort(t)
-	// The host's administrator opens a tcp listener; the package exposes its Service on it.
-	e.run("gateway", "listener", "add", "redis", "--port", strconv.Itoa(port), "--protocol", "tcp")
+	// The host's administrator opens a tcp listener in the gateway document; the package exposes its
+	// Service on it.
+	addListener := regexp.MustCompile(`(?m)^( *)listeners:( \[\])?$`)
+	withRedis := addListener.ReplaceAllString(e.run("gateway", "get"),
+		"${1}listeners:\n${1}    - {name: redis, port: "+strconv.Itoa(port)+", protocol: tcp}")
+	listenerFile := filepath.Join(t.TempDir(), "listener.yaml")
+	if err := os.WriteFile(listenerFile, []byte(withRedis), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.run("gateway", "apply", "-f", listenerFile, "--yes")
 	portSet := "service.listener=redis"
 
 	// The settings as a document the user keeps (D40): get, edit, diff, apply, history, rollback.
