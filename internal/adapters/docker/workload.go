@@ -349,14 +349,3 @@ func (r *Runtime) ConnectNetwork(ctx context.Context, workload, net string, alia
 	_, err := r.c.NetworkConnect(ctx, net, client.NetworkConnectOptions{Container: workload, EndpointConfig: ep})
 	return wrap(err, fmt.Sprintf("connect workload %s to network %s", workload, net))
 }
-
-// DisconnectNetwork implements ports.Runtime.
-func (r *Runtime) DisconnectNetwork(ctx context.Context, workload, net string) error {
-	ctx, cancel := bounded(ctx, callTimeout)
-	defer cancel()
-	_, err := r.c.NetworkDisconnect(ctx, net, client.NetworkDisconnectOptions{Container: workload})
-	if err != nil && strings.Contains(err.Error(), "is not connected") {
-		return nil
-	}
-	return wrap(err, fmt.Sprintf("disconnect workload %s from network %s", workload, net))
-}

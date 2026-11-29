@@ -496,7 +496,7 @@ func TestEdgeAddresses(t *testing.T) {
 	if err := EnsureEdge(ctx, rt, subnet); err != nil {
 		t.Fatalf("again: %v", err)
 	}
-	if n := rt.Networks[EdgeNetwork]; !n.Internal || n.Subnet != subnet || n.Options["com.docker.network.bridge.enable_icc"] != "false" {
+	if n := rt.Networks[EdgeNetwork]; !n.Internal || n.Subnet != subnet || !n.Isolated {
 		t.Fatalf("edge network: %+v", n)
 	}
 	ip := func(rel, avoid string) string {
