@@ -54,6 +54,9 @@ type Config struct {
 // DefaultReconcileInterval is how often every release is looked at besides runtime events.
 const DefaultReconcileInterval = 30 * time.Second
 
+// unknownPeer is the actor of a request whose user the kernel did not report.
+const unknownPeer = "unknown"
+
 // classify gives karga-server's errors their kind for the client; anything else is internal.
 func classify(err error) error {
 	switch {
