@@ -140,6 +140,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A request whose user the kernel does not report (SO_PEERCRED) is recorded with the actor
+  `unknown`; it was recorded as `karga-server`, as if karga-server had done it on its own.
 - `Gateway.Diff` returns the revision it compares with and `Gateway.Apply` refuses (`ErrConflict`)
   an expected revision that is no longer in force (API 4.2 `ExpectRevision`): a change agreed to on
   one diff no longer lands on settings someone else changed since.
