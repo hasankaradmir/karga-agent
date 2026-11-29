@@ -49,10 +49,7 @@ func TestCanRollback(t *testing.T) {
 }
 
 func TestPrunable(t *testing.T) {
-	revs := make([]Revision, 8)
-	for i := range revs {
-		revs[i].Number = i + 1
-	}
+	revs := []int{1, 2, 3, 4, 5, 6, 7, 8}
 	// Keep the newest 3 (6, 7, 8), the current one (2) and one still applied (4).
 	if got := Prunable(revs, 2, []int{4, 8}, 3); !reflect.DeepEqual(got, []int{1, 3, 5}) {
 		t.Fatalf("prunable: %v", got)

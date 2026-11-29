@@ -26,6 +26,8 @@ type StateStore interface {
 	GetRevision(ctx context.Context, rel string, number int) (release.Revision, error)
 	// ListRevisions returns revisions in ascending order.
 	ListRevisions(ctx context.Context, rel string) ([]release.Revision, error)
+	// RevisionNumbers returns the numbers of rel's revisions, ascending, without reading them.
+	RevisionNumbers(ctx context.Context, rel string) ([]int, error)
 	DeleteRevision(ctx context.Context, rel string, number int) error
 
 	ListResources(ctx context.Context, rel string) ([]release.AppliedResource, error)

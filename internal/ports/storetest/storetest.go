@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,6 +114,9 @@ func revisionRoundTrip(t *testing.T, s ports.StateStore, now time.Time) {
 	revs, err := s.ListRevisions(ctx, "web")
 	if err != nil || len(revs) != 2 || revs[0].Number != 1 || revs[1].Number != 10 {
 		t.Fatalf("revisions in order: %+v %v", revs, err)
+	}
+	if nums, err := s.RevisionNumbers(ctx, "web"); err != nil || !slices.Equal(nums, []int{1, 10}) {
+		t.Fatalf("revision numbers: %v %v", nums, err)
 	}
 	must(t, s.DeleteRevision(ctx, "web", 10))
 	if revs, _ := s.ListRevisions(ctx, "web"); len(revs) != 1 {
@@ -277,6 +281,7 @@ func releaseNames(t *testing.T, s ports.StateStore) {
 			"SaveRelease":      func() error { return s.SaveRelease(ctx, release.Release{Name: name, Status: release.StatusDeployed}) },
 			"DeleteRelease":    func() error { return s.DeleteRelease(ctx, name) },
 			"ListRevisions":    func() error { _, err := s.ListRevisions(ctx, name); return err },
+			"RevisionNumbers":  func() error { _, err := s.RevisionNumbers(ctx, name); return err },
 			"GetRevision":      func() error { _, err := s.GetRevision(ctx, name, 1); return err },
 			"ListResources":    func() error { _, err := s.ListResources(ctx, name); return err },
 			"RunningOperation": func() error { _, err := s.RunningOperation(ctx, name); return err },
