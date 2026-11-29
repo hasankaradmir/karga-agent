@@ -140,6 +140,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- At start karga-server removes the half-written temporary files a crash left anywhere in
+  `$KARGA_HOME` (`.<file>.tmp-<digits>`): gateway settings, proxy configurations and a revision's
+  files, which a container could see in its mounted directory. Only the state's were removed.
 - A release the reconciler skips because a command works on it is looked at again 5 seconds
   later. Its repair waited for the next full pass, and with `--reconcile-interval 0` for the next
   container event. A reconciliation an interrupted operation holds up says so (`an interrupted

@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/fsutil"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
@@ -99,6 +100,12 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	}
 	unlock, err := lockHome(cfg.Home)
 	if err != nil {
+		return nil, err
+	}
+	// Nothing writes in the home yet: what a crash left half written goes (gateway settings,
+	// proxy configurations, a revision's files; the state's own too).
+	if err := fsutil.RemoveTemporary(cfg.Home); err != nil {
+		unlock()
 		return nil, err
 	}
 	store, err := filestore.Open(cfg.Home)
