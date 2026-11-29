@@ -12,6 +12,7 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   of API 4 is refused with a message to upgrade it.
 
 ### Added
+- The operations log names the client that asked (`client=karga/0.2.0`, its User-Agent).
 - A gateway plan has a risk (the user must agree) when a listener starts to serve on an address other
   machines reach: `listener pg opens 192.0.2.1:5432 to other machines`. `karga gateway listener add`
   warned about it.
