@@ -125,6 +125,26 @@ func (r *Release) DeployFailed(previous Status, changedNothing bool) {
 	}
 }
 
+// StartUninstall moves r to uninstalling.
+func (r *Release) StartUninstall() error {
+	if err := Transition(r.Status, StatusUninstalling); err != nil {
+		return err
+	}
+	r.Status = StatusUninstalling
+	return nil
+}
+
+// Uninstalled records that r's objects are gone; its history stays (--keep-history).
+func (r *Release) Uninstalled() { r.Status = StatusUninstalled }
+
+// Broke records that an operation left r neither as it was nor as it was asked to be: the next
+// upgrade or rollback sets it right.
+func (r *Release) Broke() { r.Status = StatusFailed }
+
+// RunsCurrent records that r's current revision runs, as before an interrupted operation that
+// changed nothing.
+func (r *Release) RunsCurrent() { r.Status = StatusDeployed }
+
 // Deployed records that revision of package name and version runs now.
 func (r *Release) Deployed(revision int, name, version string) {
 	r.Status, r.CurrentRevision = StatusDeployed, revision

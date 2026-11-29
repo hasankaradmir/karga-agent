@@ -444,9 +444,9 @@ func (s *Lifecycle) act(ctx context.Context, op *release.Operation, rel release.
 	rt := s.c.rt
 	var errs []error
 	step := func(p planned, err error) {
-		st := release.Step{Kind: p.kind, Name: p.name, Action: p.action, Status: deployment.StepDone}
+		st := release.Step{Kind: p.kind, Name: p.name, Action: p.action, Status: release.StepDone}
 		if err != nil {
-			st.Status, st.Error = deployment.StepFailed, err.Error()
+			st.Status, st.Error = release.StepFailed, err.Error()
 			errs = append(errs, fmt.Errorf("%s %s: %s: %w", p.kind, p.name, p.action, err))
 		}
 		res.Actions = append(res.Actions, st)

@@ -117,15 +117,15 @@ func (s *core) begin(ctx context.Context, rel, typ string, revision int, force b
 	s.recordUnfinished(ctx, rel)
 	op := release.Operation{Release: rel, Type: typ, Revision: revision, Status: release.OperationRunning,
 		PID: s.pid, Hostname: s.hostname, Actor: actorOf(ctx), Options: opts, StartedAt: s.now()}
-	id, err := s.store.BeginOperation(ctx, op, func(running release.Operation) error {
+	id, err := s.store.BeginOperation(ctx, op, func(running *release.Operation) error {
 		// Under the release's lock no operation of this process runs, and only one karga-server runs
 		// on a home (its lock file): an operation left running is an earlier process's, whatever
 		// process has its PID now.
 		if !force {
-			return fmt.Errorf("%w: %s\nInspect with 'karga status %s'; rerun with --force to continue", ErrInterrupted, describe(running), rel)
+			return fmt.Errorf("%w: %s\nInspect with 'karga status %s'; rerun with --force to continue", ErrInterrupted, describe(*running), rel)
 		}
 		s.log.Warn("aborting interrupted operation", "release", rel, "operation", running.ID)
-		return nil
+		return running.Abort("")
 	})
 	op.ID = id
 	if err == nil {
@@ -155,9 +155,14 @@ func actorOf(ctx context.Context) string {
 // the operation is not left running.
 func (s *core) finish(ctx context.Context, op release.Operation, err error) {
 	ctx = context.WithoutCancel(ctx)
-	op.Status = release.OperationSucceeded
+	var end error
 	if err != nil {
-		op.Status, op.Error = release.OperationFailed, err.Error()
+		end = op.Fail(err)
+	} else {
+		end = op.Succeed()
+	}
+	if end != nil {
+		s.log.Error("finish operation", "release", op.Release, "error", end)
 	}
 	attrs := []any{"operation_id", op.ID, "release", op.Release, "type", op.Type, "revision", op.Revision, "status", op.Status,
 		"duration", s.now().Sub(op.StartedAt).Round(time.Millisecond).String()} // "10.8s" in JSON too

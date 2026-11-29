@@ -40,10 +40,10 @@ type run struct {
 
 // report records the outcome of a change's step and wraps its error with the change.
 func (r *run) report(ctx context.Context, c Change, action string, err error) error {
-	st := release.Step{Kind: c.Kind, Name: c.Name, Action: action, Status: StepDone}
+	st := release.Step{Kind: c.Kind, Name: c.Name, Action: action, Status: release.StepDone}
 	switch {
 	case err != nil:
-		st.Status, st.Error = StepFailed, err.Error()
+		st.Status, st.Error = release.StepFailed, err.Error()
 		progress(ctx, c.Kind, c.Name, PhaseFailed, "%s: %v", action, err)
 	case r.pending(c):
 		// A recreated workload is done once it is ready: waitChanged says so.
@@ -310,7 +310,7 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 			touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
 			r.disrupted = r.disrupted || touched
 			if rerr != nil && !touched {
-				_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: StepKept, Error: rerr.Error()})
+				_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: release.StepKept, Error: rerr.Error()})
 				err := fmt.Errorf("%s %q: %w (the previous container is still running)", c.Kind, c.Name, rerr)
 				// Workloads recreated earlier in this plan are waited for like on success: ones that do not
 				// become ready are stopped and reported failed, so the next plan recreates them.

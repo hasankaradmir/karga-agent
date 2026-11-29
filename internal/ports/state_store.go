@@ -36,8 +36,9 @@ type StateStore interface {
 	DeleteResource(ctx context.Context, rel, kind, name string) error
 
 	// BeginOperation atomically records op as running. If another operation of the same release is
-	// still running, onRunning decides: an error aborts BeginOperation, nil marks that operation aborted.
-	BeginOperation(ctx context.Context, op release.Operation, onRunning func(release.Operation) error) (int64, error)
+	// still running, onRunning decides: it ends that operation (Abort), or its error stops
+	// BeginOperation.
+	BeginOperation(ctx context.Context, op release.Operation, onRunning func(*release.Operation) error) (int64, error)
 	// FinishOperation stores the final status, steps and error of an operation.
 	FinishOperation(ctx context.Context, op release.Operation) error
 	// SaveOperationSteps records progress so an interrupted operation shows how far it got.

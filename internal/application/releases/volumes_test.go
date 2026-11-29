@@ -330,7 +330,7 @@ func TestVolumeRestoreResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	op.Steps = []release.Step{{Kind: resource.KindVolume, Name: "data", Action: restorePointStep, Status: deployment.StepDone}}
+	op.Steps = []release.Step{{Kind: resource.KindVolume, Name: "data", Action: restorePointStep, Status: release.StepDone}}
 	if err := e.svc.c.store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps); err != nil {
 		t.Fatal(err)
 	}

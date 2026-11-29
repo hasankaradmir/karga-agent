@@ -326,7 +326,7 @@ func wireRevision(r release.Revision) api.Revision {
 }
 
 func wireStep(s release.Step) api.Step {
-	return api.Step{Kind: s.Kind, Name: s.Name, Action: s.Action, Status: s.Status, Error: s.Error}
+	return api.Step{Kind: s.Kind, Name: s.Name, Action: s.Action, Status: string(s.Status), Error: s.Error}
 }
 
 // wireAllEmpty maps a list that JSON shows as [] when it is empty, never null.

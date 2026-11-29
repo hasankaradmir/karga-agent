@@ -162,11 +162,11 @@ func operations(t *testing.T, s ports.StateStore) {
 	}
 
 	locked := errors.New("locked")
-	if _, err := s.BeginOperation(ctx, op, func(release.Operation) error { return locked }); !errors.Is(err, locked) {
+	if _, err := s.BeginOperation(ctx, op, func(*release.Operation) error { return locked }); !errors.Is(err, locked) {
 		t.Fatalf("second begin: %v", err)
 	}
 	// Accepting the running operation marks it aborted.
-	id2, err := s.BeginOperation(ctx, op, func(release.Operation) error { return nil })
+	id2, err := s.BeginOperation(ctx, op, func(o *release.Operation) error { return o.Abort("") })
 	must(t, err)
 	if id2 <= id {
 		t.Fatalf("ids must grow: %d then %d", id, id2)
@@ -203,7 +203,7 @@ func listOperations(t *testing.T, s ports.StateStore) {
 	ctx := context.Background()
 	var ids []int64
 	for i, rel := range []string{"a", "b", "a", "c", "b"} {
-		id, err := s.BeginOperation(ctx, release.Operation{Release: rel, Type: "install", Revision: i}, func(release.Operation) error { return nil })
+		id, err := s.BeginOperation(ctx, release.Operation{Release: rel, Type: "install", Revision: i}, func(o *release.Operation) error { return o.Abort("") })
 		must(t, err)
 		ids = append(ids, id)
 	}

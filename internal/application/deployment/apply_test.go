@@ -59,10 +59,10 @@ func (tr *tracker) onStep(rev int) func(Change, release.Step) error {
 			rn = "cache-" + c.Name
 		}
 		switch {
-		case st.Status == StepKept:
-		case c.Action == ActionDelete && st.Status == StepDone:
+		case st.Status == release.StepKept:
+		case c.Action == ActionDelete && st.Status == release.StepDone:
 			delete(tr.applied, k)
-		case st.Status == StepDone:
+		case st.Status == release.StepDone:
 			tr.applied[k] = release.AppliedResource{Kind: c.Kind, Name: c.Name, Revision: rev, RuntimeName: rn, Spec: c.Spec, Digest: c.Digest}
 		default:
 			a := tr.applied[k]
@@ -417,7 +417,7 @@ func TestExecuteReplaceFailureKeepsOldRunning(t *testing.T) {
 	if got := r.tr.applied[Key{resource.KindWorkload, "redis"}]; got.Digest != before.Digest {
 		t.Fatal("applied state must keep the previous workload")
 	}
-	if last := r.tr.steps[len(r.tr.steps)-1]; last.Status != StepKept {
+	if last := r.tr.steps[len(r.tr.steps)-1]; last.Status != release.StepKept {
 		t.Fatalf("last step: %+v", last)
 	}
 
