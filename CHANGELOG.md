@@ -149,6 +149,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A Docker daemon that takes the connection but does not answer within a call's deadline (2
+  minutes) is reported as an unavailable runtime, like one that refuses the connection: a resume
+  waits for it instead of failing, and the error says `the Docker daemon did not answer in time`.
+  Docker's own "unavailable" errors are reported the same way.
 - At start karga-server removes the half-written temporary files a crash left anywhere in
   `$KARGA_HOME` (`.<file>.tmp-<digits>`): gateway settings, proxy configurations and a revision's
   files, which a container could see in its mounted directory. Only the state's were removed.
