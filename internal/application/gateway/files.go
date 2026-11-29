@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -139,32 +140,70 @@ func writeFile(path string, data []byte) error {
 	return fsutil.WriteFile(path, data, 0o600)
 }
 
-// Lock serializes gateway updates of releases deployed at once (release locks are per release). It
-// waits until the gateway is free or ctx ends.
-func Lock(ctx context.Context, home string) (func(), error) {
+// Lock serializes gateway updates of releases deployed at once (release locks are per release),
+// in this process (a semaphore per home) and against another (a file lock). It waits until the
+// gateway is free or ctx ends. The returned context carries the lock: a call made with it under the
+// lock (an Expose's undo, a Sync) does not take it again, as it would wait for itself for ever.
+func Lock(ctx context.Context, home string) (context.Context, func(), error) {
+	if held, _ := ctx.Value(heldKey{}).(string); held == home {
+		return ctx, func() {}, nil
+	}
+	sem := semaphore(home)
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
+	}
+	release := func() { <-sem }
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return nil, err
+		release()
+		return nil, nil, err
 	}
 	f, err := os.OpenFile(homedir.Layout(home).GatewayLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		release()
+		return nil, nil, err
 	}
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return func() { _ = f.Close() }, nil // closing releases the lock
+			// Closing the file releases the file lock.
+			return context.WithValue(ctx, heldKey{}, home), func() { _ = f.Close(); release() }, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			_ = f.Close()
-			return nil, fmt.Errorf("lock the gateway: %w", err)
+			release()
+			return nil, nil, fmt.Errorf("lock the gateway: %w", err)
 		}
-		select {
+		select { // another process holds it
 		case <-ctx.Done():
 			_ = f.Close()
-			return nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
+			release()
+			return nil, nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// heldKey marks a context whose caller holds the gateway lock of the home it names.
+type heldKey struct{}
+
+var (
+	semsMu sync.Mutex
+	sems   = map[string]chan struct{}{}
+)
+
+// semaphore is home's in-process gateway lock.
+func semaphore(home string) chan struct{} {
+	if abs, err := filepath.Abs(home); err == nil {
+		home = abs
+	}
+	semsMu.Lock()
+	defer semsMu.Unlock()
+	if sems[home] == nil {
+		sems[home] = make(chan struct{}, 1)
+	}
+	return sems[home]
 }
 
 // The gateway settings are revisions karga keeps (D40): $KARGA_HOME/gateway-settings/<n>.yaml,

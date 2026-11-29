@@ -86,11 +86,12 @@ func containerClash(ctx context.Context, rt ports.Runtime, req ExecRequest) erro
 // bind a gateway port between this one listing the gateway's claims and test-binding the port.
 func (e *Env) preflightLocked(ctx context.Context, rt ports.Runtime, info ports.RuntimeInfo, req ExecRequest) error {
 	if e.host.Supported() {
-		unlock, err := gateway.Lock(ctx, e.home)
+		lctx, unlock, err := gateway.Lock(ctx, e.home)
 		if err != nil {
 			return err
 		}
 		defer unlock()
+		ctx = lctx
 	}
 	warnings, err := e.Preflight(ctx, rt, info, req.Release, req.Supported, req.Resources)
 	err = errors.Join(err, containerClash(ctx, rt, req))

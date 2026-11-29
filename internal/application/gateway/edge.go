@@ -79,7 +79,7 @@ func writeEdge(home string, s edgeState) error {
 // first time: the next two free addresses after the last pair given, so an address left by a
 // release is not given again for long.
 func EdgeIP(ctx context.Context, rt EdgeRuntime, home, subnet, rel, avoid string) (string, error) {
-	unlock, err := Lock(ctx, home)
+	ctx, unlock, err := Lock(ctx, home)
 	if err != nil {
 		return "", err
 	}
@@ -109,7 +109,7 @@ func EdgeIP(ctx context.Context, rt EdgeRuntime, home, subnet, rel, avoid string
 
 // ReleaseEdge forgets the pair of a release that has no proxy any more.
 func ReleaseEdge(ctx context.Context, home, rel string) error {
-	unlock, err := Lock(ctx, home)
+	_, unlock, err := Lock(ctx, home)
 	if err != nil {
 		return err
 	}

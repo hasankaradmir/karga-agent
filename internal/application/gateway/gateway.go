@@ -159,7 +159,7 @@ func (g *Gateway) Sync(ctx context.Context) ([]Target, error) {
 	if exposures, _ := filepath.Glob(exposeFile(g.home, "*")); len(exposures) > 0 {
 		g.PullImage(ctx) // a gateway may be needed
 	}
-	unlock, err := Lock(ctx, g.home)
+	ctx, unlock, err := Lock(ctx, g.home)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 	if len(routes) > 0 {
 		g.PullImage(ctx)
 	}
-	unlock, err := Lock(ctx, g.home)
+	ctx, unlock, err := Lock(ctx, g.home)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -204,7 +204,7 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 		return nil, nil, err
 	}
 	undo = func(ctx context.Context) error {
-		unlock, err := Lock(ctx, g.home)
+		ctx, unlock, err := Lock(ctx, g.home)
 		if err != nil {
 			return err
 		}
