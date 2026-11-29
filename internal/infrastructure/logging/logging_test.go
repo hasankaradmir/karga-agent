@@ -3,6 +3,7 @@ package logging
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -78,5 +79,17 @@ func TestLevel(t *testing.T) {
 func TestInvalidFormat(t *testing.T) {
 	if _, err := New(&bytes.Buffer{}, "xml", slog.LevelInfo, NewRedactor()); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+// Redact runs on every attribute of every record: it must not sort the secrets each time.
+func BenchmarkRedact(b *testing.B) {
+	r := NewRedactor()
+	for i := range 200 {
+		r.Add(fmt.Sprintf("secret-value-%04d", i))
+	}
+	line := "level=INFO msg=reconciled release=cache resource=Workload/redis action=start status=done"
+	for b.Loop() {
+		_ = r.Redact(line)
 	}
 }
