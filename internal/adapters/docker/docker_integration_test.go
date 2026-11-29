@@ -23,5 +23,6 @@ func TestContract(t *testing.T) {
 		ExecCommand:    []string{"sh", "-c", "cat; echo to stderr >&2; exit 3"},
 		VolumeImage:    "redis:7.4-alpine",
 		VolumePath:     "/data",
+		Events:         true,
 	})
 }

@@ -34,6 +34,8 @@ type Config struct {
 	Wait time.Duration
 	// VolumeImage declares VOLUME VolumePath; empty skips the anonymous volume check.
 	VolumeImage, VolumePath string
+	// Events: the runtime reports what happens to containers (a fake that is fed events skips it).
+	Events bool
 }
 
 // Run exercises rt against the Runtime contract.
@@ -53,6 +55,48 @@ func Run(t *testing.T, rt ports.Runtime, cfg Config) {
 	t.Run("remove image", s.removeImage)
 	t.Run("missing workload", s.missingWorkload)
 	t.Run("workload lifecycle", s.workloadLifecycle)
+	t.Run("events", s.events)
+}
+
+// events: starting, stopping and deleting a workload are reported with its release and name, which
+// the reconciler acts on.
+func (s *suite) events(t *testing.T) {
+	if !s.cfg.Events {
+		t.Skip("the runtime does not report events")
+	}
+	rt, cfg, labels, name := s.rt, s.cfg, s.labels, s.name
+	ctx, cancel := context.WithTimeout(s.ctx, s.cfg.Wait)
+	defer cancel()
+	must(t, rt.EnsureImage(ctx, cfg.Image, "if-not-present", nil))
+	events, err := rt.Events(ctx)
+	must(t, err)
+	req := ports.WorkloadRequest{Name: name("events"), Labels: labels("Workload", "events"), Image: cfg.Image,
+		Command: cfg.SleepCommand, StopTimeout: time.Second}
+	must(t, rt.CreateWorkload(ctx, req))
+	t.Cleanup(func() { _ = rt.DeleteWorkload(s.ctx, req.Name) })
+	must(t, rt.StartWorkload(ctx, req.Name))
+	must(t, rt.StopWorkload(ctx, req.Name, 0))
+	must(t, rt.DeleteWorkload(ctx, req.Name))
+	want := []string{"start", "stop", "destroy"}
+	for len(want) > 0 {
+		select {
+		case e, ok := <-events:
+			if !ok || e.Err != nil {
+				t.Fatalf("the event stream ended: %v (still waiting for %v)", e.Err, want)
+			}
+			if e.Container != req.Name {
+				continue // another test's
+			}
+			if e.Release != s.release {
+				t.Fatalf("event %+v: release %q, want %q", e, e.Release, s.release)
+			}
+			if e.Action == want[0] {
+				want = want[1:]
+			}
+		case <-ctx.Done():
+			t.Fatalf("no %v event for %s", want, req.Name)
+		}
+	}
 }
 
 // suite is one run of the contract: the runtime, its configuration and the release its objects
