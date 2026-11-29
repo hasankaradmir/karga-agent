@@ -236,7 +236,7 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 	req, port := s.appRequest(t, netReq.Name)
 	s.createdWorkload(t, req)
 	s.runningWorkload(t, req, netReq.Name, port)
-	s.workloadNetworks(t, req, netReq.Name)
+	s.workloadNetworks(t, req)
 	s.stoppedWorkload(t, req)
 
 	req.Name = name("hostnet")
@@ -341,16 +341,17 @@ func (s *suite) runningWorkload(t *testing.T, req ports.WorkloadRequest, net str
 }
 
 // workloadNetworks: a running workload's networks change, with aliases or a fixed address.
-func (s *suite) workloadNetworks(t *testing.T, req ports.WorkloadRequest, net string) {
+func (s *suite) workloadNetworks(t *testing.T, req ports.WorkloadRequest) {
 	rt, ctx, labels, name := s.rt, s.ctx, s.labels, s.name
-	// Network membership can be changed while the container runs.
-	must(t, rt.DisconnectNetwork(ctx, req.Name, net))
-	must(t, rt.DisconnectNetwork(ctx, req.Name, net))
-	must(t, rt.ConnectNetwork(ctx, req.Name, net, []string{"app"}, ""))
+	// A running workload is connected to one more network, with aliases.
+	more := ports.NetworkRequest{Name: name("more"), Labels: labels("Network", "more"), Driver: "bridge"}
+	must(t, rt.CreateNetwork(ctx, more))
+	t.Cleanup(func() { _ = rt.DeleteNetwork(ctx, more.Name) })
+	must(t, rt.ConnectNetwork(ctx, req.Name, more.Name, []string{"app"}, ""))
 
 	// A network with its own subnet and inter-container traffic off; a fixed address on it.
 	edge := ports.NetworkRequest{Name: name("edge"), Labels: labels("Network", "edge"), Driver: "bridge", Internal: true,
-		Subnet: "10.231." + strconv.Itoa(os.Getpid()%250) + ".0/24", Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"}}
+		Subnet: "10.231." + strconv.Itoa(os.Getpid()%250) + ".0/24", Isolated: true}
 	must(t, rt.CreateNetwork(ctx, edge))
 	t.Cleanup(func() { _ = rt.DeleteNetwork(ctx, edge.Name) })
 	ip := strings.TrimSuffix(edge.Subnet, "0/24") + "9"
@@ -358,7 +359,6 @@ func (s *suite) workloadNetworks(t *testing.T, req ports.WorkloadRequest, net st
 	if st, err := rt.GetWorkload(ctx, req.Name); err != nil || st.IPs[edge.Name] != ip {
 		t.Fatalf("address on %s: %v, %v", edge.Name, st.IPs, err)
 	}
-	must(t, rt.DisconnectNetwork(ctx, req.Name, edge.Name))
 }
 
 // stoppedWorkload: stopped, it exits; deleted, it is gone (twice is no error).

@@ -175,7 +175,10 @@ func (r *Runtime) Info(ctx context.Context) (ports.RuntimeInfo, error) {
 func (r *Runtime) CreateNetwork(ctx context.Context, req ports.NetworkRequest) error {
 	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
-	opts := client.NetworkCreateOptions{Driver: req.Driver, Internal: req.Internal, Labels: ports.WithHome(r.home, req.Labels), Options: req.Options}
+	opts := client.NetworkCreateOptions{Driver: req.Driver, Internal: req.Internal, Labels: ports.WithHome(r.home, req.Labels)}
+	if req.Isolated {
+		opts.Options = map[string]string{"com.docker.network.bridge.enable_icc": "false"}
+	}
 	if req.Subnet != "" {
 		subnet, err := netip.ParsePrefix(req.Subnet)
 		if err != nil {

@@ -34,8 +34,7 @@ type EdgeRuntime interface {
 func EnsureEdge(ctx context.Context, rt EdgeRuntime, subnet string) error {
 	err := rt.CreateNetwork(ctx, ports.NetworkRequest{
 		Name: EdgeNetwork, Driver: "bridge", Internal: true, Subnet: subnet,
-		Labels:  map[string]string{ports.LabelManaged: "true", LabelComponent: "edge"},
-		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
+		Labels: map[string]string{ports.LabelManaged: "true", LabelComponent: "edge"}, Isolated: true,
 	})
 	if errors.Is(err, ports.ErrConflict) {
 		return nil

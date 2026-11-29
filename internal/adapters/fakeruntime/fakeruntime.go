@@ -274,21 +274,6 @@ func (r *Runtime) ConnectNetwork(_ context.Context, workload, network string, al
 	return nil
 }
 
-// DisconnectNetwork implements ports.Runtime.
-func (r *Runtime) DisconnectNetwork(_ context.Context, workload, network string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := r.call("DisconnectNetwork", workload+"@"+network); err != nil {
-		return err
-	}
-	w, ok := r.Workloads[workload]
-	if !ok {
-		return fmt.Errorf("workload %s: %w", workload, ports.ErrNotFound)
-	}
-	delete(w.Aliases, network)
-	return nil
-}
-
 // Events implements ports.Runtime: it streams EventsC (nothing when nil) until ctx is done.
 func (r *Runtime) Events(ctx context.Context) (<-chan ports.RuntimeEvent, error) {
 	out := make(chan ports.RuntimeEvent)
