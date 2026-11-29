@@ -200,3 +200,30 @@ func TestFailedRepairActionIsNotWorkingAgain(t *testing.T) {
 		t.Fatalf("log:\n%s", out)
 	}
 }
+
+// A release skipped because a command works on it is looked at again soon, without an event or
+// a full pass.
+func TestBusyReleaseIsRetried(t *testing.T) {
+	defer func(d time.Duration) { busyRetry = d }(busyRetry)
+	busyRetry = 10 * time.Millisecond
+	q := NewQueue(10 * time.Millisecond)
+	f := &failing{res: &releases.ReconcileResult{Skipped: releases.SkippedBusy}}
+	l := New(q, nil, f, brokenStream{}, Options{})
+	l.one(context.Background(), "cache")
+	select {
+	case <-q.wake:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a busy release was not tried again")
+	}
+	if got := q.take(); !slices.Equal(got, []string{"cache"}) {
+		t.Fatalf("queued %v", got)
+	}
+
+	f.res = &releases.ReconcileResult{Skipped: "paused"}
+	l.one(context.Background(), "cache")
+	select {
+	case <-q.wake:
+		t.Fatalf("a paused release was tried again: %v", q.take())
+	case <-time.After(100 * time.Millisecond):
+	}
+}

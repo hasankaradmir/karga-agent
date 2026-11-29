@@ -252,7 +252,7 @@ func (s *Lifecycle) repair(ctx context.Context, name string, force, emptyVolumes
 	// release is skipped; the command working on it leaves it as it should be.
 	unlock, err := s.c.locks.tryLock(name)
 	if errors.Is(err, ErrLocked) {
-		return &ReconcileResult{Release: name, Skipped: "an operation is running"}, nil
+		return &ReconcileResult{Release: name, Skipped: SkippedBusy}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -287,8 +287,12 @@ func (s *Lifecycle) repair(ctx context.Context, name string, force, emptyVolumes
 	}
 	op, err := s.c.begin(ctx, name, ReconcileOperation, rel.CurrentRevision, false, release.Options{})
 	if err != nil {
-		if errors.Is(err, ErrLocked) || errors.Is(err, ErrInterrupted) {
-			res.Skipped = "an operation is running"
+		if errors.Is(err, ErrLocked) {
+			res.Skipped = SkippedBusy
+			return res, nil
+		}
+		if errors.Is(err, ErrInterrupted) {
+			res.Skipped = "an interrupted operation waits to be resumed"
 			return res, nil
 		}
 		return nil, err

@@ -49,7 +49,8 @@ $ karga version                          # the CLI's and the server's version an
 - **Flags:** `--home` (or `KARGA_HOME`; default `$XDG_DATA_HOME/karga` or `~/.local/share/karga`,
   `/var/lib/karga` for the service), `--socket` (or `KARGA_SOCKET`; default
   `/run/karga/karga.sock`), `--reconcile-interval` (default 30s; `0` repairs only on container
-  events), `--allow-capabilities` (see below), `--shutdown-grace` (default 5m: how long running
+  events; a release a command is working on is looked at again 5 seconds later),
+  `--allow-capabilities` (see below), `--shutdown-grace` (default 5m: how long running
   operations may take to finish on stop; keep the unit's `TimeoutStopSec` above it), `--edge-subnet`
   (or `KARGA_EDGE_SUBNET`; default `10.213.0.0/16`: the range of the `karga-edge` network the
   gateway reaches release proxies on; pick one no other network of the host uses; it cannot change

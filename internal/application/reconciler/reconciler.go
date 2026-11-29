@@ -238,18 +238,29 @@ func (l *Loop) one(ctx context.Context, name string) {
 	for what, why := range res.GaveUp {
 		l.warn("gaveup/"+name+"/"+what, "reconcile gave up", why, "release", name, "resource", what)
 	}
-	// A repair waiting out its backoff is retried when it may run, events or not.
+	// A repair waiting out its backoff is retried when it may run, events or not; a release a
+	// command was working on is looked at again soon, not at the next pass (there may be none).
 	if at := l.repair.NextRepair(name); !at.IsZero() {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		if _, ok := l.retries[name]; !ok {
-			l.retries[name] = time.AfterFunc(time.Until(at), func() {
-				l.mu.Lock()
-				delete(l.retries, name)
-				l.mu.Unlock()
-				l.q.Notify(name)
-			})
-		}
+		l.retry(name, at)
+	} else if res.Skipped == releases.SkippedBusy {
+		l.retry(name, time.Now().Add(busyRetry))
+	}
+}
+
+// busyRetry is how long the loop waits before it looks again at a release it skipped as busy.
+var busyRetry = 5 * time.Second
+
+// retry reconciles name again at at, unless a retry of it is already waiting.
+func (l *Loop) retry(name string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.retries[name]; !ok {
+		l.retries[name] = time.AfterFunc(time.Until(at), func() {
+			l.mu.Lock()
+			delete(l.retries, name)
+			l.mu.Unlock()
+			l.q.Notify(name)
+		})
 	}
 }
 
