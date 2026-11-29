@@ -13,7 +13,7 @@ service:
   enabled: true
   port: 5432
   # Expose it through the host gateway on this tcp listener, which the host's administrator adds
-  # (karga gateway listener add postgres --port 5432 --protocol tcp). Empty: not exposed.
+  # to the gateway document (listeners: - {name: postgres, port: 5432, protocol: tcp}). Empty: not exposed.
   listener: ""
 
 storage:
