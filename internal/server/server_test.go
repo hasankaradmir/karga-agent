@@ -184,10 +184,20 @@ func TestStartRemovesLeftovers(t *testing.T) {
 	if err := os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
+	// A configuration written half when karga-server died (fsutil.WriteFile's temporary file).
+	half := filepath.Join(home, "gateway", ".envoy.yaml.tmp-123")
+	if err := os.MkdirAll(filepath.Dir(half), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(half, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	start(t, home)
 	time.Sleep(200 * time.Millisecond)
-	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("leftover kept: %v", err)
+	for _, p := range []string{old, half} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("leftover %s kept: %v", p, err)
+		}
 	}
 }
 
