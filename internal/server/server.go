@@ -24,6 +24,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
 
 	"github.com/hasankaradmir/karga-sdk/api"
+	apiserver "github.com/hasankaradmir/karga-sdk/api/server"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/application/reconciler"
@@ -216,7 +217,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 	s.removeLeftovers(homedir.Layout(s.cfg.Home).Tmp(), started)
 	streams, endStreams := context.WithCancel(context.Background())
 	defer endStreams()
-	hs := &http.Server{Handler: api.NewServer(NewBackend(s.svc, streams), version.Current().Version, api.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask}), ReadHeaderTimeout: 10 * time.Second,
+	hs := &http.Server{Handler: apiserver.New(NewBackend(s.svc, streams), version.Current().Version, apiserver.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask}), ReadHeaderTimeout: 10 * time.Second,
 		// Operations record the user of the client process.
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return releases.WithActor(ctx, peerUser(c)) }}
 	// Secret values are masked in the log from the start, not only once a release is applied again.
