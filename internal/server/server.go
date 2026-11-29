@@ -18,6 +18,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
+	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
@@ -60,18 +61,33 @@ const DefaultReconcileInterval = 30 * time.Second
 // unknownPeer is the actor of a request whose user the kernel did not report.
 const unknownPeer = "unknown"
 
-// classify gives karga-server's errors their kind for the client; anything else is internal.
+// classify gives karga-server's errors their kind, with its reason, for the client; anything else
+// is internal.
 func classify(err error) error {
+	conflict := func(r api.Reason) error { return api.WithReason(api.ErrConflict, r) }
 	switch {
 	case errors.Is(err, ports.ErrNotFound), errors.Is(err, ports.ErrImageNotFound):
 		return api.ErrNotFound
+	case errors.Is(err, gatewaysettings.ErrNeedsConfirmation):
+		return api.WithReason(api.ErrInvalid, api.ReasonNeedsConfirmation)
 	case errors.Is(err, ports.ErrInvalid):
 		return api.ErrInvalid
-	case errors.Is(err, releases.ErrLocked), errors.Is(err, releases.ErrInterrupted), errors.Is(err, releases.ErrExists),
-		errors.Is(err, ports.ErrPortInUse), errors.Is(err, ports.ErrConflict):
+	case errors.Is(err, releases.ErrLocked):
+		return conflict(api.ReasonLocked)
+	case errors.Is(err, releases.ErrInterrupted):
+		return conflict(api.ReasonInterrupted)
+	case errors.Is(err, releases.ErrExists):
+		return conflict(api.ReasonExists)
+	case errors.Is(err, ports.ErrPortInUse):
+		return conflict(api.ReasonPortInUse)
+	case errors.Is(err, ports.ErrConflict):
 		return api.ErrConflict
 	case errors.Is(err, releases.ErrNotReady):
 		return api.ErrNotReady
+	case errors.Is(err, ports.ErrUnavailable):
+		return api.ErrUnavailable
+	case errors.Is(err, ports.ErrPermission):
+		return api.ErrPermission
 	}
 	return nil
 }

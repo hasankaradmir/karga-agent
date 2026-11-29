@@ -44,6 +44,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   the gateway. `SetGatewayListener` changes them on an existing listener.
 
 ### Changed
+- **API 6.0 (breaking, karga-sdk):** errors reach the client with a reason (`locked`,
+  `interrupted`, `exists`, `port-in-use`, `needs-confirmation`), and a runtime that cannot be
+  reached or refuses karga-server is reported as such (`unavailable`, `permission`) instead of an
+  internal error.
 - The runtime requests are checked against the SDK's restart policies, protocols and port range;
   `sctp`, which a package could not ask for anyway, is refused there too.
 - **State format 2** (D48): every operation is its own file (`state/operations/<release>/<id>.yaml`)

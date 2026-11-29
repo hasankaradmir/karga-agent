@@ -15,6 +15,9 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
+// ErrNeedsConfirmation refuses settings with a risk the user did not agree to.
+var ErrNeedsConfirmation = errors.New("confirmation needed")
+
 // Service holds the host gateway's settings and health.
 type Service struct {
 	gw    *gateway.Gateway
@@ -128,7 +131,7 @@ func (s *Service) applySettings(ctx context.Context, source string, confirmed bo
 	case len(plan.Problems) > 0:
 		return prev, fmt.Errorf("%w: gateway settings: %s", ports.ErrInvalid, strings.Join(plan.Problems, "; "))
 	case plan.Risk != "" && !confirmed:
-		return prev, fmt.Errorf("%w: confirmation needed: %s", ports.ErrInvalid, plan.Risk)
+		return prev, fmt.Errorf("%w: %w: %s", ports.ErrInvalid, ErrNeedsConfirmation, plan.Risk)
 	case len(plan.Changes) == 0:
 		return prev, nil
 	}
