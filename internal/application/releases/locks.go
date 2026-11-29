@@ -133,12 +133,21 @@ func (s *core) begin(ctx context.Context, rel, typ string, revision int, force b
 	})
 	op.ID = id
 	if err == nil {
-		s.log.Info("operation", "operation_id", id, "release", rel, "type", typ, "revision", revision, "user", op.Actor)
+		s.log.Info("operation", "operation_id", id, "release", rel, "type", typ, "revision", revision, "user", op.Actor, "client", agentOf(ctx))
 	}
 	return op, err
 }
 
 type actorKey struct{}
+
+type agentKey struct{}
+
+// WithAgent tells the operations started with ctx what client asked (its User-Agent), for the log.
+func WithAgent(ctx context.Context, agent string) context.Context {
+	return context.WithValue(ctx, agentKey{}, agent)
+}
+
+func agentOf(ctx context.Context) string { a, _ := ctx.Value(agentKey{}).(string); return a }
 
 // WithActor tells the operations started with ctx who asked for them.
 func WithActor(ctx context.Context, user string) context.Context {

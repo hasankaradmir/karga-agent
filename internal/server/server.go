@@ -217,7 +217,12 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 	s.removeLeftovers(homedir.Layout(s.cfg.Home).Tmp(), started)
 	streams, endStreams := context.WithCancel(context.Background())
 	defer endStreams()
-	hs := &http.Server{Handler: apiserver.New(NewBackend(s.svc, streams), version.Current().Version, apiserver.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask}), ReadHeaderTimeout: 10 * time.Second,
+	apiHandler := apiserver.New(NewBackend(s.svc, streams), version.Current().Version, apiserver.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask})
+	// The client is named in the operations log (its User-Agent).
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiHandler.ServeHTTP(w, r.WithContext(releases.WithAgent(r.Context(), r.UserAgent())))
+	})
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 		// Operations record the user of the client process.
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return releases.WithActor(ctx, peerUser(c)) }}
 	// Secret values are masked in the log from the start, not only once a release is applied again.
