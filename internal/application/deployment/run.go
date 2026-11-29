@@ -307,7 +307,7 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 	case *resource.WorkloadSpec:
 		lbl[ports.LabelDigest] = c.Digest
 		if c.Action == ActionUpdate && c.Strategy == resource.StrategyReplace {
-			touched, rerr := r.e.replaceWorkload(ctx, r.rt, r.req, c, r.owned, s, lbl, r.paths, r.svcs, r.proxy())
+			touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
 			r.disrupted = r.disrupted || touched
 			if rerr != nil && !touched {
 				_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: StepKept, Error: rerr.Error()})
@@ -320,7 +320,7 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 			break
 		}
 		r.disrupted = true
-		err = recreateWorkload(ctx, r.rt, c, r.owned, r.req.Release, s, lbl, r.paths)
+		err = r.recreateWorkload(ctx, c, s, lbl)
 		r.changed = append(r.changed, c)
 	}
 	// Config and Secret have no runtime object: they were materialized in prepare.

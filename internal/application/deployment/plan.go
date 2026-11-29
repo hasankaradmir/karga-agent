@@ -235,8 +235,11 @@ func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []re
 	errs := e.unsupported(ordered, svcs)
 	for _, r := range ordered {
 		k := keyOf(r)
-		have, exists := current[k]
-		c, why := e.change(releaseName, r, specs[k], have, exists, strategy, anon)
+		var have *release.AppliedResource
+		if a, ok := current[k]; ok {
+			have = &a
+		}
+		c, why := e.change(releaseName, r, specs[k], have, strategy, anon)
 		if why != "" {
 			errs = append(errs, why)
 		}
@@ -278,20 +281,20 @@ func (e *Env) unsupported(ordered []resource.Resource, svcs services) []string {
 }
 
 // change is what becomes of desired resource r (want: its spec and digest) given what is applied
-// of it (have, if exists); why says a change that is not supported.
-func (e *Env) change(releaseName string, r resource.Resource, want, have release.AppliedResource, exists bool, strategy string, anon Anonymous) (c Change, why string) {
+// of it (have; nil: nothing); why says a change that is not supported.
+func (e *Env) change(releaseName string, r resource.Resource, want release.AppliedResource, have *release.AppliedResource, strategy string, anon Anonymous) (c Change, why string) {
 	k := keyOf(r)
 	c = Change{Summary: Summary{Kind: k.Kind, Name: k.Name}, Resource: &r, Spec: want.Spec, Digest: want.Digest, RuntimeName: proxyops.RuntimeName(releaseName, k.Name)}
 	if k.Kind == resource.KindService {
 		c.RuntimeName = ProxyBase(releaseName) // a Service has no container; the release proxy serves it
 	}
 	switch {
-	case !exists:
+	case have == nil:
 		c.Action = ActionCreate
 	case have.Digest == want.Digest:
 		c.Action = ActionUnchanged
 	default:
-		c.Action, c.Applied = ActionUpdate, &have
+		c.Action, c.Applied = ActionUpdate, have
 		c.Fields = fieldChanges(k.Kind, have.Spec, want.Spec)
 		if w, isWorkload := r.Spec.(*resource.WorkloadSpec); isWorkload {
 			c.Strategy, c.StrategyReason = strategyFor(w, anon[k.Name], strategy)
