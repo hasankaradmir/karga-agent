@@ -44,6 +44,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   the gateway. `SetGatewayListener` changes them on an existing listener.
 
 ### Changed
+- The runtime requests are checked against the SDK's restart policies, protocols and port range;
+  `sctp`, which a package could not ask for anyway, is refused there too.
 - **State format 2** (D48): every operation is its own file (`state/operations/<release>/<id>.yaml`)
   with a marker for the running one, so a step rewrites only its operation instead of the release's
   200; karga-server converts a format 1 state at start (an older karga-server refuses format 2).
