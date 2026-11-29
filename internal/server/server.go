@@ -44,9 +44,10 @@ type Config struct {
 	Redactor *logging.Redactor
 	// AllowedCaps are the Linux capabilities, besides the default set, packages may add.
 	AllowedCaps []string
-	// ReconcileInterval is the time between full reconciliation passes (0: events only); a
-	// negative value turns reconciliation off (tests).
+	// ReconcileInterval is the time between full reconciliation passes (0: events only).
 	ReconcileInterval time.Duration
+	// NoReconcile turns reconciliation off (tests).
+	NoReconcile bool
 	// EdgeSubnet is the address range of the network the gateway reaches release proxies on
 	// (empty: proxyops.DefaultEdgeSubnet).
 	EdgeSubnet string
@@ -123,7 +124,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	// The queue comes first: the service tells it what changed, the loop takes from it.
 	q := reconciler.NewQueue(0)
 	notify := q.Notify
-	if cfg.ReconcileInterval < 0 {
+	if cfg.NoReconcile {
 		notify = nil
 	}
 	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt,
@@ -141,7 +142,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	}
 	host.UseRuntime(info)
 	s := &Server{cfg: cfg, svc: svc, store: store, unlock: unlock}
-	if cfg.ReconcileInterval >= 0 {
+	if !cfg.NoReconcile {
 		s.loop = reconciler.New(q, svc.Reads, svc.Lifecycle, rt, reconciler.Options{Interval: cfg.ReconcileInterval, Log: cfg.Log})
 	}
 	return s, nil

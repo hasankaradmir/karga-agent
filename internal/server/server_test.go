@@ -29,7 +29,7 @@ func start(t *testing.T, home string) *api.Client {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "karga.sock")
-	s, err := New(context.Background(), Config{Home: home, Socket: sock, ReconcileInterval: -1}, fakeruntime.New().WithGateway())
+	s, err := New(context.Background(), Config{Home: home, Socket: sock, NoReconcile: true}, fakeruntime.New().WithGateway())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestServeThroughTheAPI(t *testing.T) {
 func TestOneServerPerHome(t *testing.T) {
 	home := t.TempDir()
 	start(t, home)
-	if _, err := New(context.Background(), Config{Home: home, Socket: filepath.Join(t.TempDir(), "s"), ReconcileInterval: -1}, fakeruntime.New()); err == nil {
+	if _, err := New(context.Background(), Config{Home: home, Socket: filepath.Join(t.TempDir(), "s"), NoReconcile: true}, fakeruntime.New()); err == nil {
 		t.Fatal("a second server on the same home was not refused")
 	}
 }
@@ -143,7 +143,7 @@ func TestShutdownEndsLogStreams(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "karga.sock")
-	s, err := New(context.Background(), Config{Home: home, Socket: sock, ReconcileInterval: -1}, fakeruntime.New().WithGateway())
+	s, err := New(context.Background(), Config{Home: home, Socket: sock, NoReconcile: true}, fakeruntime.New().WithGateway())
 	if err != nil {
 		t.Fatal(err)
 	}
