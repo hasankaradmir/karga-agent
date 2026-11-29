@@ -5,7 +5,16 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Removed
+- **API 5.0 (breaking):** the gateway settings change through documents only (D47).
+  `Gateway.SetAccessLog`, `SetListen`, `AddListener`, `SetListenerOptions` and `RemoveListener` are
+  gone, with their API endpoints (karga-sdk); `Gateway.Diff` and `Gateway.Apply` remain. A karga CLI
+  of API 4 is refused with a message to upgrade it.
+
 ### Added
+- A gateway plan has a risk (the user must agree) when a listener starts to serve on an address other
+  machines reach: `listener pg opens 192.0.2.1:5432 to other machines`. `karga gateway listener add`
+  warned about it.
 - README "Operating karga-server": updating, going back to an older version and removing
   karga-server, watching it, a scheduled backup off the host (systemd timer), recovering a host.
   The backup section says what `$KARGA_HOME` holds and that volume data is not in it.

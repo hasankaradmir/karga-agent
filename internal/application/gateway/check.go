@@ -36,7 +36,7 @@ func (g *Gateway) Check(ctx context.Context, rel string, rs []resource.Resource)
 			where := fmt.Sprintf("%s %q: expose %s on listener %s", resource.KindService, r.Metadata.Name, e.Port, e.Listener)
 			l, ok := listenerOf(settings, e.Listener)
 			if !ok {
-				errs = append(errs, fmt.Errorf("%s: no such gateway listener; the host's administrator adds it with 'karga gateway listener add %s --port <port> --protocol tcp|http|https'", where, e.Listener))
+				errs = append(errs, fmt.Errorf("%s: no such gateway listener; the host's administrator adds it to the gateway document ('karga gateway edit': listeners: - {name: %s, port: <port>, protocol: tcp|http|https})", where, e.Listener))
 				continue
 			}
 			if err := protocolError(where, l, e); err != nil {

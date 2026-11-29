@@ -247,6 +247,31 @@ func listener(t *testing.T, protocol string) (string, int) {
 	return name, port
 }
 
+// changeGateway applies the gateway settings in force as change leaves them, as the host's
+// administrator does with karga gateway edit.
+func changeGateway(ctx context.Context, s *releases.Service, change func(*gateway.Settings)) error {
+	settings, _, err := s.Gateway.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	settings.Listen = slices.Clone(settings.Listen)
+	settings.Listeners = slices.Clone(settings.Listeners)
+	change(&settings)
+	_, err = s.Gateway.Apply(ctx, gateway.Document(settings), "test", true, 0)
+	return err
+}
+
+// listenerOptions sets the options of listener name.
+func listenerOptions(name string, opts gateway.ListenerOptions) func(*gateway.Settings) {
+	return func(g *gateway.Settings) {
+		for i := range g.Listeners {
+			if g.Listeners[i].Name == name {
+				g.Listeners[i].ListenerOptions = opts
+			}
+		}
+	}
+}
+
 func opts() releases.CommonOptions {
 	return releases.CommonOptions{Timeout: 2 * time.Minute}
 }

@@ -297,32 +297,6 @@ func (b Backend) GatewaySettings(ctx context.Context) (api.Settings, map[string]
 		})}, users, err
 }
 
-// SetGatewayAccessLog implements api.Backend.
-func (b Backend) SetGatewayAccessLog(ctx context.Context, req api.GatewayAccessLogRequest) error {
-	return b.gateway.SetAccessLog(ctx, req.Enabled)
-}
-
-// SetGatewayListen implements api.Backend.
-func (b Backend) SetGatewayListen(ctx context.Context, req api.GatewayListenRequest) error {
-	return b.gateway.SetListen(ctx, req.Addresses)
-}
-
-// AddGatewayListener implements api.Backend.
-func (b Backend) AddGatewayListener(ctx context.Context, l api.Listener) error {
-	return b.gateway.AddListener(ctx, gateway.Listener{Name: l.Name, Port: l.Port, Protocol: l.Protocol,
-		ListenerOptions: gateway.ListenerOptions(l.ListenerOptions)})
-}
-
-// SetGatewayListener implements api.Backend.
-func (b Backend) SetGatewayListener(ctx context.Context, req api.GatewayListenerSetRequest) error {
-	return b.gateway.SetListenerOptions(ctx, req.Name, gateway.ListenerOptions(req.ListenerOptions))
-}
-
-// RemoveGatewayListener implements api.Backend.
-func (b Backend) RemoveGatewayListener(ctx context.Context, req api.GatewayListenerRequest) error {
-	return b.gateway.RemoveListener(ctx, req.Name)
-}
-
 func wireResult(r *releases.Result) *api.Result {
 	if r == nil {
 		return nil

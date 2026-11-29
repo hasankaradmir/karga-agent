@@ -135,14 +135,19 @@ left=$(docker ps -aq --filter label=io.karga.release=scn-r --filter label=io.kar
 [ ! -e "$H/restore-points/scn-pg" ] && pass "restore points deleted" || bad "restore points left"
 
 echo "== 9 host gateway (host network) serves an exposed service"
-expect 0 "listener add" k gateway listener add scn --port 18090 --protocol tcp --yes
+# The administrator adds a listener in the gateway document (there is no command for it).
+expect 0 "gateway get before the listener" k gateway get
+printf '%s\n' "$LAST" > "$W/gw-orig.yaml"
+awk '/^ *listeners:( \[\])?$/ { i = substr($0, 1, index($0, "l") - 1); print i "listeners:"; print i "    - {name: scn, port: 18090, protocol: tcp}"; next } { print }' \
+  "$W/gw-orig.yaml" > "$W/gw-scn.yaml"
+expect 0 "listener added by gateway apply" k gateway apply -f "$W/gw-scn.yaml" --yes
 expect 0 "install an exposed redis" k install scn-gw "$EX/redis" --set service.listener=scn
 for _ in $(seq 30); do r=$( (exec 3<>/dev/tcp/127.0.0.1/18090 && printf 'PING\r\n' >&3 && timeout 2 head -c 7 <&3) 2>/dev/null); [ "$r" = "+PONG"$'\r' ] && break; sleep 1; done
 [ "$r" = "+PONG"$'\r' ] && pass "redis answers through the host gateway" || bad "no PONG through the gateway: '$r'"
 gwc=$(docker ps --filter label=io.karga.component=gateway --format '{{.Names}}' | head -1)
 [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$gwc" 2>/dev/null)" = "host" ] && pass "the gateway runs on the host network" || bad "gateway network: $gwc"
 expect 0 "uninstall the exposed redis" k uninstall scn-gw --yes
-expect 0 "listener remove" k gateway listener remove scn --yes
+expect 0 "listener removed by gateway apply" k gateway apply -f "$W/gw-orig.yaml" --yes
 
 echo "== 10 gateway document"
 expect 0 "list -o json with no releases" k list -o json
