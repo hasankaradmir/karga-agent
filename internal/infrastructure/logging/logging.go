@@ -78,6 +78,7 @@ func (r *Redactor) ReplaceAttr(_ []string, a slog.Attr) slog.Attr {
 		if red := r.Redact(s); red != s {
 			a.Value = slog.StringValue(red)
 		}
+	default: // numbers, times and groups hold no secret text (a group's attributes come here one by one)
 	}
 	return a
 }

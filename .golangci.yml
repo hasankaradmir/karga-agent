@@ -7,8 +7,11 @@ run:
 
 linters:
   enable:
+    - exhaustive
     - depguard
   settings:
+    exhaustive:
+      default-signifies-exhaustive: true # a default is a decision, not a gap
     depguard:
       rules:
         # karga-server serves the CLI over the API in karga-sdk; it never imports the CLI.
