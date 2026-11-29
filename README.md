@@ -49,7 +49,8 @@ $ karga version                          # the CLI's and the server's version an
 - **Flags:** `--home` (or `KARGA_HOME`; default `$XDG_DATA_HOME/karga` or `~/.local/share/karga`,
   `/var/lib/karga` for the service), `--socket` (or `KARGA_SOCKET`; default
   `/run/karga/karga.sock`), `--reconcile-interval` (default 30s; `0` repairs only on container
-  events), `--allow-capabilities` (see below), `--shutdown-grace` (default 5m: how long running
+  events; a release a command is working on is looked at again 5 seconds later),
+  `--allow-capabilities` (see below), `--shutdown-grace` (default 5m: how long running
   operations may take to finish on stop; keep the unit's `TimeoutStopSec` above it), `--edge-subnet`
   (or `KARGA_EDGE_SUBNET`; default `10.213.0.0/16`: the range of the `karga-edge` network the
   gateway reaches release proxies on; pick one no other network of the host uses; it cannot change
@@ -160,9 +161,9 @@ interruption. `KARGA_PROXY_IMAGE` overrides the image.
   nothing: the gateway reaches it on the edge network (`karga-edge`, D42) at its release's
   address, on the Service ports themselves.
 - **Gateway** (`karga-gateway-<hash>`, one per host, host network): the host's only entry point. Its
-  settings belong to the host's administrator, not to packages: the addresses it listens on
-  (`karga gateway set listen`, default `127.0.0.1`) and its **listeners** (`karga gateway listener
-  add`): a name, a port and a protocol. A new host has `http` (80, with `redirectHTTPS`) and
+  settings belong to the host's administrator, not to packages, and live in the gateway document
+  (`karga gateway get|diff|apply|edit`): the addresses it listens on (`listen`, default
+  `127.0.0.1`) and its **listeners**: a name, a port and a protocol. A new host has `http` (80, with `redirectHTTPS`) and
   `https` (443). A Service exposes a port on a listener by name; exposing on a listener that does not exist,
   of another protocol, or that another release holds is refused before anything changes. HTTP and
   HTTPS listeners select a Service by `Host` header and path (`pathType` prefix, by segment, or exact; `to`
@@ -171,7 +172,7 @@ interruption. `KARGA_PROXY_IMAGE` overrides the image.
   sends is replaced, so behind a CDN or load balancer it is theirs). A tcp listener belongs to one Service.
   Listeners nobody uses are not opened. karga creates the gateway when a Service is exposed and
   removes it with the last one. `karga gateway status` shows whether it is ready and what it serves.
-  `karga gateway set access-log on` logs every request (see `karga logs --gateway`).
+  `accessLog: true` in the document logs every request (see `karga logs --gateway`).
 
 A replace switches the release proxy, which every client goes through: no request is lost, from
 outside or from other workloads. Notes:

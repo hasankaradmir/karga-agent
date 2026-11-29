@@ -227,7 +227,7 @@ func Document(s Settings) []byte {
 	return data
 }
 
-// SettingsRevision is one applied revision: when, by whom, from what ("apply", "listener add pg").
+// SettingsRevision is one applied revision: when, by whom, from what ("apply", "edit", "rollback 3").
 type SettingsRevision struct {
 	Revision int       `yaml:"revision"`
 	Time     time.Time `yaml:"time"`

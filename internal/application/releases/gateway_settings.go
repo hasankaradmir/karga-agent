@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
@@ -30,77 +29,6 @@ func (s *Gateway) Settings(ctx context.Context) (gateway.Settings, map[string][]
 // Health reports the gateway container and whether its Envoy is ready.
 func (s *Gateway) Health(ctx context.Context) (gateway.State, error) {
 	return s.c.gw.Health(ctx)
-}
-
-// SetAccessLog stores the access log setting and applies it to a running gateway.
-func (s *Gateway) SetAccessLog(ctx context.Context, on bool) error {
-	return s.updateGateway(ctx, "set access-log "+map[bool]string{true: "on", false: "off"}[on], func(g *gateway.Settings, _ map[string][]string) error {
-		g.AccessLog = on
-		return nil
-	})
-}
-
-// SetListen sets the host addresses every gateway listener binds.
-func (s *Gateway) SetListen(ctx context.Context, addrs []string) error {
-	return s.updateGateway(ctx, "set listen "+strings.Join(addrs, ","), func(g *gateway.Settings, _ map[string][]string) error {
-		g.Listen = addrs
-		return nil
-	})
-}
-
-// AddListener defines a listener services can expose ports on.
-func (s *Gateway) AddListener(ctx context.Context, l gateway.Listener) error {
-	return s.updateGateway(ctx, "listener add "+l.Name, func(g *gateway.Settings, _ map[string][]string) error {
-		g.Listeners = append(g.Listeners, l)
-		return nil
-	})
-}
-
-// SetListenerOptions replaces the options of a listener; its port and protocol stay.
-func (s *Gateway) SetListenerOptions(ctx context.Context, name string, opts gateway.ListenerOptions) error {
-	return s.updateGateway(ctx, "listener set "+name, func(g *gateway.Settings, _ map[string][]string) error {
-		i := slices.IndexFunc(g.Listeners, func(l gateway.Listener) bool { return l.Name == name })
-		if i < 0 {
-			return fmt.Errorf("gateway listener %q: %w", name, ports.ErrNotFound)
-		}
-		g.Listeners[i].ListenerOptions = opts
-		return nil
-	})
-}
-
-// RemoveListener removes a listener no service uses.
-func (s *Gateway) RemoveListener(ctx context.Context, name string) error {
-	return s.updateGateway(ctx, "listener remove "+name, func(g *gateway.Settings, users map[string][]string) error {
-		i := slices.IndexFunc(g.Listeners, func(l gateway.Listener) bool { return l.Name == name })
-		switch {
-		case i < 0:
-			return fmt.Errorf("gateway listener %q: %w", name, ports.ErrNotFound)
-		case len(users[name]) > 0:
-			return fmt.Errorf("gateway listener %q is used by %s; remove those exposures first", name, strings.Join(users[name], ", "))
-		}
-		g.Listeners = slices.Delete(g.Listeners, i, i+1)
-		return nil
-	})
-}
-
-// updateGateway changes the settings in force and applies them as a new revision (source says
-// what changed them). The settings are read under the gateway lock, so two changes at once do not
-// lose one another.
-func (s *Gateway) updateGateway(ctx context.Context, source string, change func(*gateway.Settings, map[string][]string) error) error {
-	_, err := s.applySettings(ctx, source, true, func(int) (gateway.Settings, error) {
-		settings, err := gateway.ReadSettings(s.c.home)
-		if err != nil {
-			return settings, err
-		}
-		settings.Listen = slices.Clone(settings.Listen)
-		settings.Listeners = slices.Clone(settings.Listeners)
-		users, err := s.c.gw.Users(ctx)
-		if err != nil {
-			return settings, err
-		}
-		return settings, change(&settings, users)
-	})
-	return err
 }
 
 // Diff compares a gateway document with the settings in force (D40); it changes nothing.

@@ -30,9 +30,28 @@ func must(t *testing.T, err error) {
 }
 
 func releaseRevisionResource(t *testing.T, s ports.StateStore) {
-	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
+	releaseRoundTrip(t, s, now)
+	revisionRoundTrip(t, s, now)
+	resourceRoundTrip(t, s)
 
+	ctx := context.Background()
+	// Deleting a release takes its revisions and resources with it.
+	must(t, s.DeleteRelease(ctx, "web"))
+	if _, err := s.GetRelease(ctx, "web"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("deleted release: %v", err)
+	}
+	if revs, _ := s.ListRevisions(ctx, "web"); len(revs) != 0 {
+		t.Fatalf("revisions left: %v", revs)
+	}
+	if rs, _ := s.ListResources(ctx, "web"); len(rs) != 0 {
+		t.Fatalf("resources left: %v", rs)
+	}
+}
+
+// releaseRoundTrip saves release web twice and reads it back.
+func releaseRoundTrip(t *testing.T, s ports.StateStore, now time.Time) {
+	ctx := context.Background()
 	if _, err := s.GetRelease(ctx, "web"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("missing release: %v", err)
 	}
@@ -52,7 +71,11 @@ func releaseRevisionResource(t *testing.T, s ports.StateStore) {
 	if rels, err := s.ListReleases(ctx); err != nil || len(rels) != 1 || rels[0].Name != "web" {
 		t.Fatalf("list: %+v %v", rels, err)
 	}
+}
 
+// revisionRoundTrip saves revisions of web, updates, lists and deletes one.
+func revisionRoundTrip(t *testing.T, s ports.StateStore, now time.Time) {
+	ctx := context.Background()
 	rev := release.Revision{
 		Release: "web", Number: 1, PackageName: "redis", PackageVersion: "1.0.0", RuntimeSupported: []string{"docker"},
 		PackageDigest: "sha256:p", ValuesDigest: "sha256:v", ManifestDigest: "sha256:m",
@@ -95,7 +118,11 @@ func releaseRevisionResource(t *testing.T, s ports.StateStore) {
 	if revs, _ := s.ListRevisions(ctx, "web"); len(revs) != 1 {
 		t.Fatalf("after delete: %+v", revs)
 	}
+}
 
+// resourceRoundTrip saves applied resources of web, lists and deletes one.
+func resourceRoundTrip(t *testing.T, s ports.StateStore) {
+	ctx := context.Background()
 	res := release.AppliedResource{Kind: "Workload", Name: "redis", Revision: 1, RuntimeName: "web-redis", Spec: json.RawMessage(`{"image":"redis","replicas":2}`), Digest: "sha256:x"}
 	must(t, s.SaveResource(ctx, "web", res))
 	res.Revision = 2
@@ -113,18 +140,6 @@ func releaseRevisionResource(t *testing.T, s ports.StateStore) {
 	must(t, s.DeleteResource(ctx, "web", "Network", "net"))
 	if list, _ := s.ListResources(ctx, "web"); len(list) != 1 {
 		t.Fatalf("after delete: %+v", list)
-	}
-
-	// Deleting a release takes its revisions and resources with it.
-	must(t, s.DeleteRelease(ctx, "web"))
-	if _, err := s.GetRelease(ctx, "web"); !errors.Is(err, ports.ErrNotFound) {
-		t.Fatalf("deleted release: %v", err)
-	}
-	if revs, _ := s.ListRevisions(ctx, "web"); len(revs) != 0 {
-		t.Fatalf("revisions left: %v", revs)
-	}
-	if rs, _ := s.ListResources(ctx, "web"); len(rs) != 0 {
-		t.Fatalf("resources left: %v", rs)
 	}
 }
 

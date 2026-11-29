@@ -16,7 +16,8 @@ import (
 // recreateWorkload recreates a workload: the old container goes first, so ports and names are free.
 // Its anonymous volumes (image VOLUME paths no Volume covers) move to the new container, as docker
 // compose does, so their data survives the update.
-func recreateWorkload(ctx context.Context, rt ports.Runtime, c Change, owned map[string]bool, rel string, s *resource.WorkloadSpec, lbl map[string]string, paths map[Key]string) error {
+func (r *run) recreateWorkload(ctx context.Context, c Change, s *resource.WorkloadSpec, lbl map[string]string) error {
+	rt, owned, rel, paths := r.rt, r.owned, r.req.Release, r.paths
 	name := c.RuntimeName
 	wr, err := workloadRequest(rel, c.Name, name, s, lbl, paths)
 	if err != nil {
@@ -123,8 +124,8 @@ func withAnonymous(st ports.WorkloadStatus, mounts []ports.Mount) []ports.Mount 
 // one is stopped once the new one is healthy.
 //
 // touched reports whether anything that was serving traffic has been changed.
-func (e *Env) replaceWorkload(ctx context.Context, rt ports.Runtime, req ExecRequest, c Change, owned map[string]bool,
-	s *resource.WorkloadSpec, lbl map[string]string, paths map[Key]string, svcs services, proxy string) (touched bool, err error) {
+func (r *run) replaceWorkload(ctx context.Context, c Change, s *resource.WorkloadSpec, lbl map[string]string) (touched bool, err error) {
+	e, rt, req, owned, paths, svcs, proxy := r.e, r.rt, r.req, r.owned, r.paths, r.svcs, r.proxy()
 	next := c.RuntimeName
 	behind := svcs.wl[c.Name] != nil
 	if owned[ports.ObjectWorkload+"/"+next] {

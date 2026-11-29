@@ -5,7 +5,16 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Removed
+- **API 5.0 (breaking):** the gateway settings change through documents only (D47).
+  `Gateway.SetAccessLog`, `SetListen`, `AddListener`, `SetListenerOptions` and `RemoveListener` are
+  gone, with their API endpoints (karga-sdk); `Gateway.Diff` and `Gateway.Apply` remain. A karga CLI
+  of API 4 is refused with a message to upgrade it.
+
 ### Added
+- A gateway plan has a risk (the user must agree) when a listener starts to serve on an address other
+  machines reach: `listener pg opens 192.0.2.1:5432 to other machines`. `karga gateway listener add`
+  warned about it.
 - README "Operating karga-server": updating, going back to an older version and removing
   karga-server, watching it, a scheduled backup off the host (systemd timer), recovering a host.
   The backup section says what `$KARGA_HOME` holds and that volume data is not in it.
@@ -140,6 +149,15 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- At start karga-server removes the half-written temporary files a crash left anywhere in
+  `$KARGA_HOME` (`.<file>.tmp-<digits>`): gateway settings, proxy configurations and a revision's
+  files, which a container could see in its mounted directory. Only the state's were removed.
+- A release the reconciler skips because a command works on it is looked at again 5 seconds
+  later. Its repair waited for the next full pass, and with `--reconcile-interval 0` for the next
+  container event. A reconciliation an interrupted operation holds up says so (`an interrupted
+  operation waits to be resumed`), not `an operation is running`.
+- A request whose user the kernel does not report (SO_PEERCRED) is recorded with the actor
+  `unknown`; it was recorded as `karga-server`, as if karga-server had done it on its own.
 - `Gateway.Diff` returns the revision it compares with and `Gateway.Apply` refuses (`ErrConflict`)
   an expected revision that is no longer in force (API 4.2 `ExpectRevision`): a change agreed to on
   one diff no longer lands on settings someone else changed since.

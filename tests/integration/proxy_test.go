@@ -167,7 +167,7 @@ func TestGatewayHTTPRoutes(t *testing.T) {
 	}
 	// The access log is off by default; turning it on logs requests without recreating the gateway.
 	before, _ := rt.GetWorkload(ctx, gatewayName(t, rt))
-	if err := s.Gateway.SetAccessLog(ctx, true); err != nil {
+	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.AccessLog = true }); err != nil {
 		t.Fatal(err)
 	}
 	var logged strings.Builder

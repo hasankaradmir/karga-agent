@@ -162,10 +162,14 @@ type RevisionDiff struct {
 	Resources       []deployment.ResourceDiff
 }
 
+// SkippedBusy is ReconcileResult.Skipped while a command works on the release: it leaves the
+// release as it should be, and the reconciler looks again once it ended.
+const SkippedBusy = "an operation is running"
+
 // ReconcileResult is what one reconciliation of a release did.
 type ReconcileResult struct {
 	Release string
-	// Skipped says why nothing was looked at.
+	// Skipped says why nothing was looked at (SkippedBusy: try again soon).
 	Skipped string
 	Actions []release.Step
 	// GaveUp lists the resources karga stopped repairing, with their last error.

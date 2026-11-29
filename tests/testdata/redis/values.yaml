@@ -11,7 +11,7 @@ service:
   enabled: true
   port: 6379
   # Expose it through the host gateway on this tcp listener, which the host's administrator adds
-  # (karga gateway listener add redis --port 6379 --protocol tcp). Empty: not exposed.
+  # to the gateway document (listeners: - {name: redis, port: 6379, protocol: tcp}). Empty: not exposed.
   listener: ""
 
 storage:

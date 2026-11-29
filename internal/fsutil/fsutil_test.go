@@ -50,3 +50,33 @@ func TestMkdirAll(t *testing.T) {
 		t.Fatal("a directory below a file")
 	}
 }
+
+func TestRemoveTemporary(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "gateway", "proxy")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	left, err := os.CreateTemp(sub, ".envoy.yaml.tmp-*") // as WriteFile names them
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = left.Close()
+	keep := []string{"envoy.yaml", ".hidden", "x.tmp-1", ".a.tmp-", ".a.tmp-1x", ".tmp-1"}
+	for _, n := range keep {
+		if err := os.WriteFile(filepath.Join(sub, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemoveTemporary(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(left.Name()); !os.IsNotExist(err) {
+		t.Fatalf("%s left: %v", left.Name(), err)
+	}
+	for _, n := range keep {
+		if _, err := os.Stat(filepath.Join(sub, n)); err != nil {
+			t.Fatalf("%s removed: %v", n, err)
+		}
+	}
+}

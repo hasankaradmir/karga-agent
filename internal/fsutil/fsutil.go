@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // WriteFile replaces path with data and mode: written to a temporary file beside it, synced,
@@ -80,4 +81,25 @@ func MkdirAll(path string, perm fs.FileMode) error {
 		}
 	}
 	return nil
+}
+
+// RemoveTemporary removes under root the temporary files WriteFile left when the process died
+// between writing one and renaming it: a reader never looks at them again. Only names in
+// WriteFile's form go (".<name>.tmp-<digits>").
+// shortcut: a file a package names in that form (a Config file ".a.tmp-1") goes too; none should.
+func RemoveTemporary(root string) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !temporary(d.Name()) {
+			return err
+		}
+		return os.Remove(p)
+	})
+}
+
+func temporary(name string) bool {
+	i := strings.LastIndex(name, ".tmp-")
+	if !strings.HasPrefix(name, ".") || i < 2 || i+len(".tmp-") == len(name) {
+		return false
+	}
+	return strings.Trim(name[i+len(".tmp-"):], "0123456789") == ""
 }

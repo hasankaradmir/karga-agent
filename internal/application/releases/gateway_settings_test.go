@@ -3,11 +3,8 @@ package releases
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,7 +34,7 @@ func (f *failingProxies) WaitReady(context.Context, string, map[string]string, t
 }
 
 // TestGatewayDocuments: a gateway document is diffed and applied as a revision; a failed apply
-// drops it and the revision before keeps serving; commands write revisions too.
+// drops it and the revision before keeps serving; the history says who applied what.
 func TestGatewayDocuments(t *testing.T) {
 	ctx := WithActor(context.Background(), "alice")
 	home := t.TempDir()
@@ -144,9 +141,11 @@ func TestGatewayDocuments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A command writes a revision too; the history says who and how; a revision exports as a
-	// document that applies again (a rollback).
-	if err := svc.Gateway.SetAccessLog(ctx, true); err != nil {
+	// The history says who and how; a revision exports as a document that applies again (a
+	// rollback).
+	edited := current()
+	edited.AccessLog = true
+	if _, err := svc.Gateway.Apply(ctx, gateway.Document(edited), "edit", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	revs, err := svc.Gateway.History()
@@ -154,7 +153,7 @@ func TestGatewayDocuments(t *testing.T) {
 	for _, r := range revs {
 		got = append(got, strconv.Itoa(r.Revision)+" "+r.Actor+" "+r.Source)
 	}
-	if err != nil || strings.Join(got, ",") != "1 alice apply,2 alice apply,3 alice apply,4 alice set access-log on" {
+	if err != nil || strings.Join(got, ",") != "1 alice apply,2 alice apply,3 alice apply,4 alice edit" {
 		t.Fatalf("history: %v %v", got, err)
 	}
 	old, err := svc.Gateway.Export(2)
@@ -169,32 +168,6 @@ func TestGatewayDocuments(t *testing.T) {
 	}
 	if h, _ := svc.Gateway.Health(ctx); h.Revision != 5 {
 		t.Fatalf("health revision: %d", h.Revision)
-	}
-}
-
-// Changes to the gateway settings made at once all land: each reads the settings under the
-// gateway lock, so none writes a revision without another's change (SA-08).
-func TestConcurrentGatewayChangesAllLand(t *testing.T) {
-	e := newEnv(t)
-	var wg sync.WaitGroup
-	errs := make([]error, 8)
-	for i := range errs {
-		wg.Go(func() {
-			errs[i] = e.svc.Gateway.AddListener(context.Background(), gateway.Listener{Name: fmt.Sprintf("tcp%d", i), Port: 7000 + i, Protocol: "tcp"})
-		})
-	}
-	wg.Wait()
-	settings, _, err := e.svc.Gateway.Settings(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("listener %d: %v", i, err)
-		}
-		if !slices.ContainsFunc(settings.Listeners, func(l gateway.Listener) bool { return l.Name == fmt.Sprintf("tcp%d", i) }) {
-			t.Fatalf("listener tcp%d was lost: %+v", i, settings.Listeners)
-		}
 	}
 }
 
@@ -298,5 +271,36 @@ func TestApplyAtTheDiffsRevision(t *testing.T) {
 	}
 	if rev, err := svc.Gateway.Apply(ctx, doc(port+1), "", true, 2); err != nil || rev.Revision != 3 {
 		t.Fatalf("apply at the revision in force: %+v %v", rev, err)
+	}
+}
+
+// A listener opened on an address other machines reach needs the user's agreement; one on a
+// loopback address, or one that keeps its port, does not.
+func TestReachableListenerIsARisk(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	port, port2 := strconv.Itoa(runtimetest.FreePort(t)), strconv.Itoa(runtimetest.FreePort(t))
+	doc := func(listen, listeners string) []byte {
+		return []byte("apiVersion: karga.io/v1alpha1\nkind: Gateway\nspec:\n  listen: [" + listen + "]\n  listeners:\n" + listeners)
+	}
+	pg := "    - {name: pg, port: " + port + ", protocol: tcp}\n"
+	pg2 := "    - {name: pg2, port: " + port2 + ", protocol: tcp}\n"
+	if _, err := e.svc.Gateway.Apply(ctx, doc("127.0.0.1", pg), "", true, 0); err != nil { // the defaults go
+		t.Fatal(err)
+	}
+	if plan, err := e.svc.Gateway.Diff(ctx, doc("127.0.0.1", pg+pg2)); err != nil || plan.Risk != "" {
+		t.Errorf("loopback: risk %q %v", plan.Risk, err)
+	}
+	plan, err := e.svc.Gateway.Diff(ctx, doc("127.0.0.1, 192.0.2.1", pg+pg2))
+	if err != nil || !strings.Contains(plan.Risk, "listener pg2 opens 192.0.2.1:"+port2+" to other machines") || strings.Contains(plan.Risk, "listener pg ") {
+		t.Errorf("reachable: risk %q %v", plan.Risk, err)
+	}
+	// Kept with its port, the listener opens nothing new.
+	public := doc("127.0.0.1, 192.0.2.1", pg)
+	if _, err := e.svc.Gateway.Apply(ctx, public, "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := e.svc.Gateway.Diff(ctx, public); err != nil || plan.Risk != "" {
+		t.Fatalf("unchanged listener: risk %q %v", plan.Risk, err)
 	}
 }

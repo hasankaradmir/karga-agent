@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/fsutil"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
@@ -53,6 +54,9 @@ type Config struct {
 
 // DefaultReconcileInterval is how often every release is looked at besides runtime events.
 const DefaultReconcileInterval = 30 * time.Second
+
+// unknownPeer is the actor of a request whose user the kernel did not report.
+const unknownPeer = "unknown"
 
 // classify gives karga-server's errors their kind for the client; anything else is internal.
 func classify(err error) error {
@@ -96,6 +100,12 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	}
 	unlock, err := lockHome(cfg.Home)
 	if err != nil {
+		return nil, err
+	}
+	// Nothing writes in the home yet: what a crash left half written goes (gateway settings,
+	// proxy configurations, a revision's files; the state's own too).
+	if err := fsutil.RemoveTemporary(cfg.Home); err != nil {
+		unlock()
 		return nil, err
 	}
 	store, err := filestore.Open(cfg.Home)
