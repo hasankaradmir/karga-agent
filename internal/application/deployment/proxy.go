@@ -14,6 +14,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 )
 
 // KindProxy is the derived resource for a release's Envoy proxy (ADR-0011). It is not written in
@@ -54,7 +55,7 @@ func BackendAlias(workload string, revision int) string {
 
 // ProxyDir holds a release proxy's configuration and admin socket. It outlives revisions.
 func ProxyDir(home, release string) string {
-	return filepath.Join(home, "proxies", release)
+	return homedir.Layout(home).Proxies(release)
 }
 
 // ProxySpec is the desired proxy container: what forces a recreate or a network reconnect when it

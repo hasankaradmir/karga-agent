@@ -27,6 +27,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/application/reconciler"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/config"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/version"
@@ -96,7 +97,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		return nil, err
 	}
 	// Uploaded packages and volume backups wait here, private to karga-server.
-	if err := os.MkdirAll(filepath.Join(cfg.Home, "tmp"), 0o700); err != nil {
+	if err := os.MkdirAll(homedir.Layout(cfg.Home).Tmp(), 0o700); err != nil {
 		return nil, err
 	}
 	unlock, err := lockHome(cfg.Home)
@@ -150,7 +151,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 
 // lockHome makes sure only one server uses a KARGA_HOME.
 func lockHome(home string) (func(), error) {
-	f, err := os.OpenFile(filepath.Join(home, "server.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(homedir.Layout(home).ServerLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -196,10 +197,10 @@ func (s *Server) mask(v string) string {
 func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration) error {
 	started := time.Now()
 	// Nothing runs yet: what an earlier process left in tmp (uploads, packages, backup copies) goes.
-	s.removeLeftovers(filepath.Join(s.cfg.Home, "tmp"), started)
+	s.removeLeftovers(homedir.Layout(s.cfg.Home).Tmp(), started)
 	streams, endStreams := context.WithCancel(context.Background())
 	defer endStreams()
-	hs := &http.Server{Handler: api.NewServer(NewBackend(s.svc, streams), version.Current().Version, api.Options{TempDir: filepath.Join(s.cfg.Home, "tmp"), Classify: classify, Redact: s.mask}), ReadHeaderTimeout: 10 * time.Second,
+	hs := &http.Server{Handler: api.NewServer(NewBackend(s.svc, streams), version.Current().Version, api.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask}), ReadHeaderTimeout: 10 * time.Second,
 		// Operations record the user of the client process.
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return releases.WithActor(ctx, peerUser(c)) }}
 	// Secret values are masked in the log from the start, not only once a release is applied again.
@@ -221,7 +222,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 			return
 		}
 		// The resumed restores took the backups they kept; the others' are left over.
-		s.removeLeftovers(filepath.Join(s.cfg.Home, "restores"), started)
+		s.removeLeftovers(homedir.Layout(s.cfg.Home).Restores(), started)
 		if s.loop != nil {
 			s.loop.Run(ctx)
 		}

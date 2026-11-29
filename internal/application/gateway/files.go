@@ -17,15 +17,18 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
 // Dir holds the gateway's configuration and admin socket.
-func Dir(home string) string { return filepath.Join(home, "gateway") }
+func Dir(home string) string { return homedir.Layout(home).Gateway() }
 
 // exposeFile lists what a release exposes (exposeData). It lives in the release proxy's directory, so
 // changing a host or path rewrites a file instead of recreating the proxy container.
-func exposeFile(home, rel string) string { return filepath.Join(home, "proxies", rel, "expose.yaml") }
+func exposeFile(home, rel string) string {
+	return filepath.Join(homedir.Layout(home).Proxies(rel), "expose.yaml")
+}
 
 // readExpose reads what a release exposes; a release without the file exposes nothing.
 func readExpose(home, rel string) (string, []Route, error) {
@@ -142,7 +145,7 @@ func Lock(ctx context.Context, home string) (func(), error) {
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(home, "gateway.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(homedir.Layout(home).GatewayLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +170,7 @@ func Lock(ctx context.Context, home string) (func(), error) {
 // The gateway settings are revisions karga keeps (D40): $KARGA_HOME/gateway-settings/<n>.yaml,
 // each a document (kind Gateway), and history.yaml, who applied each and how. The highest is in
 // force; the last keepRevisions are kept.
-func settingsDir(home string) string { return filepath.Join(home, "gateway-settings") }
+func settingsDir(home string) string { return homedir.Layout(home).GatewaySettings() }
 func historyPath(home string) string { return filepath.Join(settingsDir(home), "history.yaml") }
 func revisionPath(home string, n int) string {
 	return filepath.Join(settingsDir(home), strconv.Itoa(n)+".yaml")
