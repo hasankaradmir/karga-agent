@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -62,30 +61,33 @@ var repairTimeout = time.Minute
 // that hangs would hold the loop for as long as the runtime's own limit (30 minutes).
 var repairPullTimeout = 5 * time.Minute
 
+// repairKey names what a repair is for: a release and, in it, "Kind/name", "plan" or "gateway".
+type repairKey struct{ rel, what string }
+
+// repairs are kept per release, then per what.
 type repairs struct {
 	mu sync.Mutex
-	m  map[string]*repair
+	m  map[string]map[string]*repair
 }
 
-func (r *repairs) get(key string) *repair {
+func (r *repairs) get(key repairKey) *repair {
 	if r.m == nil {
-		r.m = map[string]*repair{}
+		r.m = map[string]map[string]*repair{}
 	}
-	if r.m[key] == nil {
-		r.m[key] = &repair{}
+	if r.m[key.rel] == nil {
+		r.m[key.rel] = map[string]*repair{}
 	}
-	return r.m[key]
+	if r.m[key.rel][key.what] == nil {
+		r.m[key.rel][key.what] = &repair{}
+	}
+	return r.m[key.rel][key.what]
 }
 
 // reset forgets the failures of a release (the user acted on it).
 func (r *repairs) reset(rel string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for k := range r.m {
-		if len(k) > len(rel) && k[:len(rel)+1] == rel+"/" {
-			delete(r.m, k)
-		}
-	}
+	delete(r.m, rel)
 }
 
 func (r *repairs) recent(p *repair, now time.Time) int {
@@ -99,7 +101,7 @@ func (r *repairs) recent(p *repair, now time.Time) int {
 }
 
 // allowed says whether key may be repaired now, and whether karga gave up on it.
-func (r *repairs) allowed(key string, now time.Time) (ok, gaveUp bool, lastErr string) {
+func (r *repairs) allowed(key repairKey, now time.Time) (ok, gaveUp bool, lastErr string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.get(key)
@@ -109,7 +111,7 @@ func (r *repairs) allowed(key string, now time.Time) (ok, gaveUp bool, lastErr s
 	return !now.Before(p.next), false, ""
 }
 
-func (r *repairs) done(key string, now time.Time, err error) {
+func (r *repairs) done(key repairKey, now time.Time, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.get(key)
@@ -132,7 +134,7 @@ func (r *repairs) fail(p *repair, now time.Time, why string) {
 // relapsed is called when key needs a repair again: within repairWindow of the last one that
 // succeeded, that one counts as failed (it did not stay up), so a crash loop backs off and is given
 // up on; later, the pause starts over.
-func (r *repairs) relapsed(key string, now time.Time) {
+func (r *repairs) relapsed(key repairKey, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.get(key)
@@ -147,7 +149,7 @@ func (r *repairs) relapsed(key string, now time.Time) {
 }
 
 // probeFailed counts a failed tcp/http check and says whether retries is reached.
-func (r *repairs) probeFailed(key string, retries int) bool {
+func (r *repairs) probeFailed(key repairKey, retries int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.get(key)
@@ -155,7 +157,7 @@ func (r *repairs) probeFailed(key string, retries int) bool {
 	return p.probes >= retries
 }
 
-func (r *repairs) probeOK(key string) {
+func (r *repairs) probeOK(key repairKey) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.get(key).probes = 0
@@ -166,8 +168,8 @@ func (r *repairs) next(rel string, now time.Time) time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var at time.Time
-	for k, p := range r.m {
-		if !strings.HasPrefix(k, rel+"/") || !p.next.After(now) || r.recent(p, now) >= repairMaxFails {
+	for _, p := range r.m[rel] {
+		if !p.next.After(now) || r.recent(p, now) >= repairMaxFails {
 			continue
 		}
 		if at.IsZero() || p.next.Before(at) {
@@ -186,9 +188,9 @@ func (r *repairs) gaveUp(rel string, now time.Time) map[string]string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := map[string]string{}
-	for k, p := range r.m {
-		if len(k) > len(rel) && k[:len(rel)+1] == rel+"/" && r.recent(p, now) >= repairMaxFails {
-			out[k[len(rel)+1:]] = p.lastErr
+	for what, p := range r.m[rel] {
+		if r.recent(p, now) >= repairMaxFails {
+			out[what] = p.lastErr
 		}
 	}
 	if len(out) == 0 {
@@ -200,9 +202,10 @@ func (r *repairs) gaveUp(rel string, now time.Time) map[string]string {
 // planned is one repair the observation found: do makes it, as one step named action. A recreate
 // goes through the plan instead (recreate), which records its own steps.
 type planned struct {
-	key, kind, name, action string
-	do                      func(ctx context.Context) error
-	recreate                bool
+	key                repairKey
+	kind, name, action string
+	do                 func(ctx context.Context) error
+	recreate           bool
 	// failed is the applied state of a workload whose last apply failed (its digest is empty).
 	failed *release.AppliedResource
 	// limit bounds do (repairTimeout when zero): a hung step must not hold up the loop.
@@ -300,11 +303,7 @@ func (s *Lifecycle) repair(ctx context.Context, name string, force, emptyVolumes
 	}
 	op, err := s.c.begin(ctx, name, ReconcileOperation, rel.CurrentRevision, false, release.Options{})
 	if err != nil {
-		if errors.Is(err, ErrLocked) {
-			res.Skipped = SkippedBusy
-			return res, nil
-		}
-		if errors.Is(err, ErrInterrupted) {
+		if errors.Is(err, ErrInterrupted) { // the lock is held (tryLock above): begin cannot be locked out
 			res.Skipped = "an interrupted operation waits to be resumed"
 			return res, nil
 		}
@@ -373,9 +372,9 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 	for _, a := range applied {
 		if !slices.ContainsFunc(present, func(p release.AppliedResource) bool { return p.Kind == a.Kind && p.Name == a.Name }) {
 			if a.Kind == resource.KindVolume && !emptyVolumes {
-				lost = append(lost, planned{key: name + "/" + a.Kind + "/" + a.Name, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
+				lost = append(lost, planned{key: repairKey{name, a.Kind + "/" + a.Name}, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
 			}
-			create = []planned{{key: name + "/plan", action: "create", recreate: true}}
+			create = []planned{{key: repairKey{name, "plan"}, action: "create", recreate: true}}
 		}
 	}
 	if len(lost) > 0 {
@@ -390,7 +389,7 @@ func (s *Lifecycle) workloadRepair(ctx context.Context, name string, a release.A
 	if a.Kind != resource.KindWorkload && a.Kind != deployment.KindProxy {
 		return planned{}, false
 	}
-	key := name + "/" + a.Kind + "/" + a.Name
+	key := repairKey{name, a.Kind + "/" + a.Name}
 	st, err := s.c.rt.GetWorkload(ctx, a.RuntimeName)
 	if err != nil {
 		if !errors.Is(err, ports.ErrNotFound) { // a missing one is recreated by the plan
@@ -434,7 +433,7 @@ func (s *Lifecycle) gatewayRepair(ctx context.Context, name string) (planned, bo
 	}
 	if err != nil {
 		// A sync may pull the gateway's image.
-		return planned{key: name + "/gateway", kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway, limit: repairPullTimeout}, true
+		return planned{key: repairKey{name, "gateway"}, kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway, limit: repairPullTimeout}, true
 	}
 	return planned{}, false
 }

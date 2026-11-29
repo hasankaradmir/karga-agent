@@ -12,6 +12,10 @@ import (
 
 // opLocks serialize the operations of each release inside this process: a user's command waits
 // for a reconciliation in progress instead of failing; a reconciliation skips a busy release.
+//
+// Lock order: a release's lock first, then the gateway's (gateway.Lock, taken by its syncs and
+// exposes). Gateway settings changes take only the gateway's; nothing that holds the gateway's
+// lock may wait for a release's, or it deadlocks against a running deploy.
 type opLocks struct {
 	mu   sync.Mutex
 	busy map[string]*releaseLock // releases someone holds or waits for
