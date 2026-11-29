@@ -104,8 +104,8 @@ func (s *Store) GetRevision(_ context.Context, rel string, number int) (release.
 	return f.revision()
 }
 
-// ListRevisions implements ports.StateStore. Revisions come in ascending order.
-func (s *Store) ListRevisions(ctx context.Context, rel string) ([]release.Revision, error) {
+// RevisionNumbers implements ports.StateStore: the numbers come from the file names.
+func (s *Store) RevisionNumbers(_ context.Context, rel string) ([]int, error) {
 	if err := checkRelease(rel); err != nil {
 		return nil, err
 	}
@@ -120,6 +120,15 @@ func (s *Store) ListRevisions(ctx context.Context, rel string) ([]release.Revisi
 		}
 	}
 	sort.Ints(numbers)
+	return numbers, nil
+}
+
+// ListRevisions implements ports.StateStore. Revisions come in ascending order.
+func (s *Store) ListRevisions(ctx context.Context, rel string) ([]release.Revision, error) {
+	numbers, err := s.RevisionNumbers(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]release.Revision, 0, len(numbers))
 	for _, n := range numbers {
 		r, err := s.GetRevision(ctx, rel, n)

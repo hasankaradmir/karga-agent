@@ -57,16 +57,16 @@ func (r Release) CanRollback() error {
 }
 
 // Prunable returns the revisions (numbers, ascending) to delete so that at most keep remain, never
-// current nor one whose resources are still applied. revs are the release's revisions, ascending;
-// keep 0 keeps them all.
-func Prunable(revs []Revision, current int, applied []int, keep int) []int {
+// current nor one whose resources are still applied. revs are the numbers of the release's
+// revisions, ascending; keep 0 keeps them all.
+func Prunable(revs []int, current int, applied []int, keep int) []int {
 	if keep <= 0 {
 		return nil
 	}
 	var out []int
-	for _, r := range revs[:max(0, len(revs)-keep)] {
-		if r.Number != current && !slices.Contains(applied, r.Number) {
-			out = append(out, r.Number)
+	for _, n := range revs[:max(0, len(revs)-keep)] {
+		if n != current && !slices.Contains(applied, n) {
+			out = append(out, n)
 		}
 	}
 	return out
