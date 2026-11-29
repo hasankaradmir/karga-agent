@@ -62,3 +62,36 @@ type unavailableErr struct{}
 
 func (unavailableErr) Error() string { return "daemon shutting down" }
 func (unavailableErr) Unavailable()  {}
+
+// A pull whose registry stops sending ends after pullStall without a message, long before its
+// overall deadline.
+func TestPullThatStalls(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/images/create") {
+			http.NotFound(w, r) // the inspect: not present
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"Pulling from library/x"}` + "\n"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	c, err := client.New(client.WithHost("tcp://"+strings.TrimPrefix(srv.URL, "http://")), client.WithAPIVersion("1.47"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Runtime{c: c}
+	t.Cleanup(func() { _ = r.Close() })
+	old := pullStall
+	pullStall = 100 * time.Millisecond
+	t.Cleanup(func() { pullStall = old })
+	start := time.Now()
+	err = r.EnsureImage(context.Background(), "x:1", "if-not-present", nil)
+	if err == nil || !strings.Contains(err.Error(), "no progress for 100ms") || time.Since(start) > 5*time.Second {
+		t.Fatalf("stalled pull: %v after %s", err, time.Since(start))
+	}
+}
