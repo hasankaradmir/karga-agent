@@ -78,8 +78,9 @@ func (s Status) InProgress() bool {
 	switch s {
 	case StatusPending, StatusDeploying, StatusUpgrading, StatusUninstalling:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // ClearInterrupted marks r failed when an interrupted operation left it in progress: the operation

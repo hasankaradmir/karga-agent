@@ -135,10 +135,10 @@ func (b Backend) Status(ctx context.Context, req api.ReleaseRequest) (*api.Statu
 	out := &api.StatusReport{Release: wireRelease(rep.Release), Orphans: rep.Orphans, Interrupted: rep.Interrupted,
 		Resources: wireAllEmpty(rep.Resources, func(r releases.ResourceStatus) api.ResourceStatus {
 			return api.ResourceStatus{Kind: r.Kind, Name: r.Name, RuntimeName: r.RuntimeName, Revision: r.Revision,
-				Desired: r.Desired, Actual: r.Actual, Health: r.Health, Backend: r.Backend, Restarts: r.Restarts, OOMKilled: r.OOMKilled}
+				Desired: api.DesiredState(r.Desired), Actual: api.ActualState(r.Actual), Health: api.Health(r.Health), Backend: r.Backend, Restarts: r.Restarts, OOMKilled: r.OOMKilled}
 		})}
 	if rc := rep.Reconcile; rc != nil {
-		out.Reconcile = &api.ReconcileStatus{Last: rc.Last, Status: rc.Status, Error: rc.Error, GaveUp: rc.GaveUp}
+		out.Reconcile = &api.ReconcileStatus{Last: rc.Last, Status: api.OperationStatus(rc.Status), Error: rc.Error, GaveUp: rc.GaveUp}
 	}
 	return out, err
 }
@@ -151,7 +151,7 @@ func (b Backend) Diff(ctx context.Context, req api.DiffRequest) (*api.RevisionDi
 	}
 	return &api.RevisionDiff{Release: d.Release, From: d.From, To: d.To, Package: wireFields(d.Package), Values: wireFields(d.Values),
 		Resources: wireAllEmpty(d.Resources, func(r deployment.ResourceDiff) api.ResourceDiff {
-			return api.ResourceDiff{Kind: r.Kind, Name: r.Name, Action: r.Action, Fields: wireFields(r.Fields)}
+			return api.ResourceDiff{Kind: r.Kind, Name: r.Name, Action: api.Action(r.Action), Fields: wireFields(r.Fields)}
 		})}, err
 }
 
@@ -235,7 +235,7 @@ func (b Backend) Resume(ctx context.Context, req api.ReleaseRequest) error {
 func (b Backend) Events(ctx context.Context, req api.EventsRequest) ([]api.Operation, error) {
 	ops, err := b.reads.Operations(ctx, req.Name, req.AfterID, req.Limit)
 	return wireAll(ops, func(o release.Operation) api.Operation {
-		return api.Operation{ID: o.ID, Release: o.Release, Type: o.Type, Revision: o.Revision, Status: string(o.Status),
+		return api.Operation{ID: o.ID, Release: o.Release, Type: api.OperationType(o.Type), Revision: o.Revision, Status: api.OperationStatus(o.Status),
 			Actor: o.Actor, Steps: wireAll(o.Steps, wireStep), Error: o.Error, Downtime: api.Duration(o.Downtime), StartedAt: o.StartedAt, FinishedAt: o.FinishedAt}
 	}), err
 }
@@ -294,7 +294,7 @@ func (b Backend) GatewaySettings(ctx context.Context) (api.Settings, map[string]
 	g, users, err := b.gateway.Settings(ctx)
 	return api.Settings{Listen: g.Listen, AccessLog: g.AccessLog,
 		Listeners: wireAllEmpty(g.Listeners, func(l gateway.Listener) api.Listener {
-			return api.Listener{Name: l.Name, Port: l.Port, Protocol: l.Protocol, ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
+			return api.Listener{Name: l.Name, Port: l.Port, Protocol: api.Protocol(l.Protocol), ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
 		})}, users, err
 }
 
@@ -302,9 +302,9 @@ func wireResult(r *releases.Result) *api.Result {
 	if r == nil {
 		return nil
 	}
-	return &api.Result{Release: r.Release, Revision: r.Revision, From: r.From, Status: r.Status, DryRun: r.DryRun, NoOp: r.NoOp,
+	return &api.Result{Release: r.Release, Revision: r.Revision, From: r.From, Status: api.ReleaseStatus(r.Status), DryRun: r.DryRun, NoOp: r.NoOp,
 		Warnings: r.Warnings, Notes: r.Notes, Plan: api.Plan{Changes: wireAllEmpty(r.Plan, func(c deployment.Summary) api.Change {
-			return api.Change{Kind: c.Kind, Name: c.Name, Action: c.Action, Fields: wireFields(c.Fields),
+			return api.Change{Kind: c.Kind, Name: c.Name, Action: api.Action(c.Action), Fields: wireFields(c.Fields),
 				Strategy: c.Strategy, StrategyReason: c.StrategyReason, Notice: c.Notice}
 		})}}
 }
@@ -317,17 +317,17 @@ func wireFields(fs []deployment.FieldChange) []api.FieldChange {
 
 func wireRelease(r release.Release) api.Release {
 	return api.Release{Name: r.Name, PackageName: r.PackageName, PackageVersion: r.PackageVersion,
-		CurrentRevision: r.CurrentRevision, Status: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Paused: r.Paused}
+		CurrentRevision: r.CurrentRevision, Status: api.ReleaseStatus(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Paused: r.Paused}
 }
 
 func wireRevision(r release.Revision) api.Revision {
 	return api.Revision{Release: r.Release, Number: r.Number, PackageName: r.PackageName, PackageVersion: r.PackageVersion,
 		PackageDigest: r.PackageDigest, ValuesDigest: r.ValuesDigest, ManifestDigest: r.ManifestDigest,
-		Status: string(r.Status), Description: r.Description, CreatedAt: r.CreatedAt}
+		Status: api.RevisionStatus(r.Status), Description: r.Description, CreatedAt: r.CreatedAt}
 }
 
 func wireStep(s release.Step) api.Step {
-	return api.Step{Kind: s.Kind, Name: s.Name, Action: s.Action, Status: string(s.Status), Error: s.Error}
+	return api.Step{Kind: s.Kind, Name: s.Name, Action: s.Action, Status: api.StepStatus(s.Status), Error: s.Error}
 }
 
 // wireAllEmpty maps a list that JSON shows as [] when it is empty, never null.
