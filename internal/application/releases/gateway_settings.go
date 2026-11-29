@@ -34,7 +34,7 @@ func (s *Gateway) Health(ctx context.Context) (gateway.State, error) {
 // Diff compares a gateway document with the settings in force (D40); it changes nothing.
 func (s *Gateway) Diff(ctx context.Context, content []byte) (gateway.SettingsPlan, error) {
 	s.c.gw.PullImage(ctx)
-	unlock, err := gateway.Lock(ctx, s.c.home)
+	ctx, unlock, err := gateway.Lock(ctx, s.c.home)
 	if err != nil {
 		return gateway.SettingsPlan{}, err
 	}
@@ -90,7 +90,7 @@ func (s *Gateway) History() ([]gateway.SettingsRevision, error) { return gateway
 // It returns the revision in force. All of it, next included, runs under the gateway lock.
 func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bool, next func(prev int) (gateway.Settings, error)) (int, error) {
 	s.c.gw.PullImage(ctx) // validateEnvoy runs Envoy's image under the lock
-	unlock, err := gateway.Lock(ctx, s.c.home)
+	ctx, unlock, err := gateway.Lock(ctx, s.c.home)
 	if err != nil {
 		return 0, err
 	}
@@ -134,7 +134,7 @@ func (s *Gateway) applySettings(ctx context.Context, source string, confirmed bo
 // Recover goes back to the gateway settings in force before an apply a stopped karga-server left
 // unconfirmed (SA-09), and syncs a running gateway with them. It runs when karga-server starts.
 func (s *Gateway) Recover(ctx context.Context) {
-	unlock, err := gateway.Lock(ctx, s.c.home)
+	ctx, unlock, err := gateway.Lock(ctx, s.c.home)
 	if err != nil {
 		s.c.log.Error("gateway recovery", "error", err)
 		return

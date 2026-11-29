@@ -225,7 +225,7 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 // host's administrator would, and returns its name and port. Listeners outlive the test.
 func listener(t *testing.T, protocol string) (string, int) {
 	t.Helper()
-	unlock, err := gateway.Lock(context.Background(), sharedHome)
+	_, unlock, err := gateway.Lock(context.Background(), sharedHome)
 	if err != nil {
 		t.Fatal(err)
 	}
