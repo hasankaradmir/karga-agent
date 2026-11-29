@@ -68,8 +68,12 @@ const (
 	pingTimeout = 30 * time.Second
 )
 
-// callTimeout bounds one Docker call (a var for tests).
-var callTimeout = 2 * time.Minute
+// callTimeout bounds one Docker call, pullStall the time a pull may go without a message (vars
+// for tests).
+var (
+	callTimeout = 2 * time.Minute
+	pullStall   = 2 * time.Minute
+)
 
 // errNoAnswer is why a bounded call ends: the daemon took the connection but did not answer, which
 // the callers take for an unavailable runtime (resume waits for it, the client sees it as such).

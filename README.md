@@ -243,7 +243,8 @@ Secrets (and what mounts them) once more on its next upgrade.
   cannot be used to guess a password. Releases written by an older karga re-apply their Secrets once.
 - TLS keys are copied into `$KARGA_HOME/gateway/certs/` (`0600`, in a `0700` directory) for the
   gateway.
-- Image pulls are anonymous; private registries are not supported yet.
+- Image pulls are anonymous; private registries are not supported yet. A pull that receives nothing
+  from the daemon for 2 minutes ends (`no progress for 2m0s`); a pull takes 30 minutes at most.
 - A variable a workload takes from a Secret (`environmentFrom`) is stored only as a reference, but
   its value is in the container's environment, which `docker inspect` shows; plans warn about it.
 

@@ -149,6 +149,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- An image pull that receives nothing for 2 minutes ends (`no progress for 2m0s`): a registry that
+  stalls held the release, and its lock, for the pull's 30 minutes.
 - A negative `--reconcile-interval` or `--shutdown-grace` is refused (exit 2); a negative
   interval turned the reconciler off without a word.
 - A repair of one step (starting or restarting a container, syncing the gateway) has a deadline (a
