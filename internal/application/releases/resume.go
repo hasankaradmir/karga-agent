@@ -68,13 +68,13 @@ func (s *Lifecycle) Resume(ctx context.Context) <-chan struct{} {
 // after it removed its release had done its work; anything else is aborted. Without it, a new
 // install of the name would take the release for interrupted.
 func (s *Lifecycle) closeOrphans(ctx context.Context, rels []release.Release) {
-	ops, err := s.c.store.ListOperations(ctx, "", 0, 1000)
+	ops, err := s.c.store.RunningOperations(ctx)
 	if err != nil {
 		s.c.log.Error("resume: list operations", "error", err)
 		return
 	}
 	for _, op := range ops {
-		if op.Status != release.OperationRunning || slices.ContainsFunc(rels, func(r release.Release) bool { return r.Name == op.Release }) {
+		if slices.ContainsFunc(rels, func(r release.Release) bool { return r.Name == op.Release }) {
 			continue
 		}
 		var end error

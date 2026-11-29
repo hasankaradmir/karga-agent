@@ -176,6 +176,11 @@ func operations(t *testing.T, s ports.StateStore) {
 	if running.ID != id2 {
 		t.Fatalf("running after force: %+v", running)
 	}
+	all, err := s.RunningOperations(ctx)
+	must(t, err)
+	if len(all) != 1 || all[0].ID != id2 {
+		t.Fatalf("running operations: %+v", all)
+	}
 	ops, err := s.ListOperations(ctx, "web", 0, 10)
 	must(t, err)
 	if len(ops) != 2 || ops[1].Status != release.OperationAborted {
@@ -186,6 +191,9 @@ func operations(t *testing.T, s ports.StateStore) {
 	must(t, s.FinishOperation(ctx, running))
 	if _, err := s.RunningOperation(ctx, "web"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("after finish: %v", err)
+	}
+	if all, err := s.RunningOperations(ctx); err != nil || len(all) != 0 {
+		t.Fatalf("running operations after finish: %+v %v", all, err)
 	}
 	ops, _ = s.ListOperations(ctx, "web", 0, 10)
 	if ops[0].Status != release.OperationFailed || ops[0].Error != "boom" || ops[0].FinishedAt.IsZero() {
