@@ -149,6 +149,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A negative `--reconcile-interval` or `--shutdown-grace` is refused (exit 2); a negative
+  interval turned the reconciler off without a word.
 - A repair of one step (starting or restarting a container, syncing the gateway) has a deadline (a
   minute; a gateway sync the image pull's 5 minutes): the reconciler repairs one release at a time,
   and a step that hangs held up the others. It is tried again later, with growing pauses.
