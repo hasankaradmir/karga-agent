@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -44,7 +44,7 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 	if err := errors.Join(errs...); err != nil || e.home == "" {
 		return err // containers that are left keep the files they mount: a new uninstall finishes
 	}
-	return errors.Join(os.RemoveAll(filepath.Join(e.home, "releases", release)), os.RemoveAll(ProxyDir(e.home, release)),
+	return errors.Join(os.RemoveAll(homedir.Layout(e.home).Release(release)), os.RemoveAll(ProxyDir(e.home, release)),
 		gateway.ReleaseEdge(ctx, e.home, release))
 }
 

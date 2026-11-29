@@ -29,6 +29,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -55,7 +56,7 @@ func Open(home string) (*Store, error) {
 		return nil, fmt.Errorf("%s holds the state database of an earlier karga build, which this one does not read: remove %s to start afresh",
 			filepath.Join(home, "karga.db"), home)
 	}
-	root := filepath.Join(home, "state")
+	root := homedir.Layout(home).State()
 	for _, d := range []string{root, filepath.Join(root, "releases"), filepath.Join(root, "operations")} {
 		if err := fsutil.MkdirAll(d, 0o700); err != nil {
 			return nil, err

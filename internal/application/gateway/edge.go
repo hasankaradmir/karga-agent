@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
 
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -50,7 +50,7 @@ type edgeState struct {
 	Releases map[string][]string `yaml:"releases,omitempty"`
 }
 
-func edgePath(home string) string { return filepath.Join(home, "edge.yaml") }
+func edgePath(home string) string { return homedir.Layout(home).Edge() }
 
 func readEdge(home string) (edgeState, error) {
 	var s edgeState

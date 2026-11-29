@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -15,6 +14,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -195,7 +195,7 @@ func (s *Volumes) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writ
 		s.c.log.Info("volume backup", "release", req.Release, "volume", req.Volume, "user", actorOf(ctx))
 		return res, s.write(ctx, req, ms[0], w)
 	}
-	dir := filepath.Join(s.c.home, "tmp")
+	dir := homedir.Layout(s.c.home).Tmp()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -315,7 +315,7 @@ func (s *Volumes) UndoRestore(ctx context.Context, release, volume string, progr
 
 // keep copies an uploaded backup to KARGA_HOME/restores, so a restore can be finished from it.
 func (s *Volumes) keep(r io.Reader) (string, error) {
-	dir := filepath.Join(s.c.home, "restores")
+	dir := homedir.Layout(s.c.home).Restores()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
