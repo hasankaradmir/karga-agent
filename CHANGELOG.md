@@ -163,6 +163,11 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A Service whose workload was recreated (a repair, a recreate upgrade) was unreachable until the
+  new container passed its health check, and for good when it did not: the release proxy routes to
+  the alias of the revision a container was created from, an upgrade that left the workload as it
+  was kept the proxy on the older one, and the proxy was only pointed at the new container after it
+  got ready. It is pointed there as soon as the container runs (the soak's 11s redis outage).
 - A recreated backend (a repair, a recreate upgrade) could stay unreachable through its release
   proxy for about ten seconds after it was running: while it was gone, Docker's DNS passed its name
   on to the host's resolvers, and a slow one held the proxy's lookup for c-ares' 5 seconds and 4

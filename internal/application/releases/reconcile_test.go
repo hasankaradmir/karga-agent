@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -388,5 +390,48 @@ func TestRepairPullHasATimeout(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the repair waits for the pull")
+	}
+}
+
+// A repaired workload is created from the current revision, whose alias the proxy may not route to
+// yet: an upgrade that left the workload as it was (a Service changed) kept the proxy on the old
+// revision's alias. The proxy is pointed at the new container once it runs, not after its health
+// check: it is the only one, and traffic went nowhere for the whole wait.
+func TestRepairRoutesTheProxyOnceTheWorkloadRuns(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	must[*Result](t)(e.install("service.enabled=true"))
+	must[*Result](t)(e.upgrade("service.enabled=true", "service.port=6380")) // revision 2; redis keeps r1
+	cds := filepath.Join(e.svc.c.home, "proxies", "cache", "cds.yaml")
+	if data, _ := os.ReadFile(cds); !strings.Contains(string(data), "karga-redis-r1") {
+		t.Fatalf("before the repair the proxy routes to: %s", data)
+	}
+	if err := e.rt.DeleteWorkload(ctx, e.rt.Name("cache-redis")); err != nil {
+		t.Fatal(err)
+	}
+	e.rt.Health = ports.HealthStarting // the new container is not ready during the repair
+	defer func(d time.Duration) { repairTimeout = d }(repairTimeout)
+	repairTimeout = time.Second
+	routed := make(chan bool, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(routed)
+		for {
+			if data, _ := os.ReadFile(cds); strings.Contains(string(data), "karga-redis-r2") {
+				routed <- true
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	_, _ = e.svc.Lifecycle.Repair(ctx, "cache", true)
+	close(done)
+	if !<-routed {
+		data, _ := os.ReadFile(cds)
+		t.Fatalf("the proxy did not route to the new container while it got ready: %s", data)
 	}
 }

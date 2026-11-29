@@ -322,9 +322,30 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 		r.disrupted = true
 		err = r.recreateWorkload(ctx, c, s, lbl)
 		r.changed = append(r.changed, c)
+		if err == nil {
+			err = r.routeRecreated(ctx, c)
+		}
 	}
 	// Config and Secret have no runtime object: they were materialized in prepare.
 	return r.report(ctx, c, c.Action, err)
+}
+
+// routeRecreated points the release proxy at a recreated workload as soon as it runs: no other
+// container serves it, and its alias is its revision's, which the proxy may not route to yet (an
+// upgrade that left the workload as it was kept the old one). Waiting for its health check left its
+// Services unreachable all that time, and for good when it did not get ready. A plan that changes the
+// proxy itself routes once it is up (proxyUp).
+func (r *run) routeRecreated(ctx context.Context, c Change) error {
+	used := false
+	for _, s := range r.svcs.svc {
+		used = used || s.Workload == c.Name
+	}
+	if !used || slices.ContainsFunc(r.req.Plan.Changes, func(p Change) bool {
+		return p.Kind == KindProxy && (p.Action == ActionCreate || p.Action == ActionUpdate)
+	}) {
+		return nil
+	}
+	return r.e.writeProxy(ctx, r.rt, r.req, r.svcs, nil)
 }
 
 // routeProxy points the release proxy at what runs now and waits until it routes there.
