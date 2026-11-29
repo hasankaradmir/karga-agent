@@ -29,7 +29,7 @@ func (m maskingStore) steps(steps []release.Step) []release.Step {
 	return out
 }
 
-func (m maskingStore) BeginOperation(ctx context.Context, op release.Operation, onRunning func(release.Operation) error) (int64, error) {
+func (m maskingStore) BeginOperation(ctx context.Context, op release.Operation, onRunning func(*release.Operation) error) (int64, error) {
 	return m.StateStore.BeginOperation(ctx, m.masked(op), onRunning)
 }
 

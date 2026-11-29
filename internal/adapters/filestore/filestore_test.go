@@ -101,7 +101,7 @@ func TestOperationsArePruned(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	for range keepOperations + 5 {
-		id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "reconcile"}, func(release.Operation) error { return nil })
+		id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "reconcile"}, func(o *release.Operation) error { return o.Abort("") })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +170,7 @@ func TestStoresOnOneHome(t *testing.T) {
 			}
 			var ids []int64
 			for range 10 {
-				id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "x"}, func(release.Operation) error { return nil })
+				id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "x"}, func(o *release.Operation) error { return o.Abort("") })
 				if err != nil {
 					t.Error(err)
 				}

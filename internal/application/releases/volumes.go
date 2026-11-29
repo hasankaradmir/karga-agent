@@ -439,7 +439,7 @@ func (s *Volumes) restorePoint(ctx context.Context, in restoreInput, op *release
 		if err != nil {
 			return path, err
 		}
-		op.Steps = append(op.Steps, release.Step{Kind: resource.KindVolume, Name: in.Volume, Action: restorePointStep, Status: deployment.StepDone})
+		op.Steps = append(op.Steps, release.Step{Kind: resource.KindVolume, Name: in.Volume, Action: restorePointStep, Status: release.StepDone})
 		return path, s.c.store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps)
 	case in.pointTaken:
 		return restorePointPath(s.c.home, in.Release, in.Volume), nil

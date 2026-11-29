@@ -11,14 +11,6 @@ import (
 // DefaultTimeout bounds how long Execute waits for workloads to become ready.
 const DefaultTimeout = 5 * time.Minute
 
-// Step statuses reported to ExecRequest.OnStep. StepKept means the change failed before anything
-// running was touched: the previous state is still applied (a replace whose new container failed).
-const (
-	StepDone   = "done"
-	StepFailed = "failed"
-	StepKept   = "kept-previous"
-)
-
 // ExecError is returned by Execute. Disrupted is false when the failure happened before any running
 // workload was stopped, removed or created: what ran before still runs, unchanged.
 type ExecError struct {

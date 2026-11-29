@@ -92,7 +92,7 @@ func TestLifecycleGolden(t *testing.T) {
 	res, err = e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: CommonOptions{DryRun: true}, Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.4.3")}, nil)
 	record("dry-run upgrade", res, err)
 	if _, err := e.svc.c.store.BeginOperation(ctx, release.Operation{Release: "cache", Type: "upgrade", Revision: 5,
-		PID: deadPID(t), Hostname: e.svc.c.hostname, StartedAt: time.Now()}, func(release.Operation) error { return nil }); err != nil {
+		PID: deadPID(t), Hostname: e.svc.c.hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
 		t.Fatal(err)
 	}
 	<-e.svc.Lifecycle.Resume(ctx)

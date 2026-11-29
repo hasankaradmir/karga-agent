@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -225,7 +224,7 @@ func (l *Loop) one(ctx context.Context, name string) {
 		}
 	}
 	// A pass whose repair failed is not the problem gone: each failed action was just logged.
-	if !slices.ContainsFunc(res.Actions, func(a release.Step) bool { return a.Status == deployment.StepFailed }) {
+	if !slices.ContainsFunc(res.Actions, func(a release.Step) bool { return a.Status == release.StepFailed }) {
 		l.clear("release/"+name, "reconcile works again", "release", name)
 	}
 	l.mu.Lock()

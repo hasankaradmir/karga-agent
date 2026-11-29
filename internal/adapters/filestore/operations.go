@@ -149,7 +149,7 @@ func (s *Store) updateOperation(rel string, id int64, fn func(*release.Operation
 }
 
 // BeginOperation implements ports.StateStore.
-func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunning func(release.Operation) error) (int64, error) {
+func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunning func(*release.Operation) error) (int64, error) {
 	if err := checkRelease(op.Release); err != nil {
 		return 0, err
 	}
@@ -169,10 +169,13 @@ func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunnin
 		if onRunning == nil {
 			return 0, fmt.Errorf("release %s has a running %s operation (id %d)", op.Release, ops[i].Type, ops[i].ID)
 		}
-		if err := onRunning(ops[i]); err != nil {
+		if err := onRunning(&ops[i]); err != nil {
 			return 0, err
 		}
-		ops[i].Status, ops[i].FinishedAt = release.OperationAborted, time.Now()
+		if ops[i].Status == release.OperationRunning {
+			return 0, fmt.Errorf("release %s: operation %d left running", op.Release, ops[i].ID)
+		}
+		ops[i].FinishedAt = time.Now()
 		break
 	}
 	var next struct {

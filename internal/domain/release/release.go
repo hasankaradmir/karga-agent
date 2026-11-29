@@ -3,6 +3,7 @@ package release
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -178,6 +179,37 @@ type Step struct {
 	Kind   string
 	Name   string
 	Action string
-	Status string
+	Status StepStatus
 	Error  string
+}
+
+// StepStatus is how a step ended.
+type StepStatus string
+
+// Step statuses. StepKept means the change failed before anything running was touched: the
+// previous state is still applied (a replace whose new container failed).
+const (
+	StepDone   StepStatus = "done"
+	StepFailed StepStatus = "failed"
+	StepKept   StepStatus = "kept-previous"
+)
+
+// ErrFinished is returned when an operation that has ended is ended again.
+var ErrFinished = errors.New("operation already ended")
+
+// Succeed, Fail and Abort end a running operation: running is its only status that changes.
+func (o *Operation) Succeed() error { return o.end(OperationSucceeded, "") }
+
+// Fail ends o with err.
+func (o *Operation) Fail(err error) error { return o.end(OperationFailed, err.Error()) }
+
+// Abort ends o, interrupted, with why.
+func (o *Operation) Abort(why string) error { return o.end(OperationAborted, why) }
+
+func (o *Operation) end(status OperationStatus, msg string) error {
+	if o.Status != OperationRunning {
+		return fmt.Errorf("%w: %s operation %d of %s is %s", ErrFinished, o.Type, o.ID, o.Release, o.Status)
+	}
+	o.Status, o.Error = status, msg
+	return nil
 }

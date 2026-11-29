@@ -142,7 +142,7 @@ func TestInterruptedOperation(t *testing.T) {
 	begin := func(pid int) {
 		t.Helper()
 		if _, err := e.svc.c.store.BeginOperation(ctx, release.Operation{Release: "cache", Type: "upgrade", Revision: 2,
-			PID: pid, Hostname: e.svc.c.hostname, StartedAt: time.Now()}, func(release.Operation) error { return nil }); err != nil {
+			PID: pid, Hostname: e.svc.c.hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
 			t.Fatal(err)
 		}
 	}

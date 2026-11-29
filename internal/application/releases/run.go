@@ -423,9 +423,9 @@ func (s *core) record(ctx context.Context, op *release.Operation, in deployInput
 	applied := release.AppliedResource{Kind: c.Kind, Name: c.Name, Revision: in.Revision,
 		RuntimeName: runtimeName, Spec: c.Spec, Digest: c.Digest}
 	switch {
-	case st.Status == deployment.StepKept:
+	case st.Status == release.StepKept:
 		// The change failed before touching anything; the previous state is still what runs.
-	case st.Status == deployment.StepDone && c.Action == deployment.ActionDelete:
+	case st.Status == release.StepDone && c.Action == deployment.ActionDelete:
 		if c.DeletesVolume() {
 			// The volume's files are gone: a volume of that name added again is not undone to them.
 			if err := os.Remove(restorePointPath(s.home, in.Name, c.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -433,7 +433,7 @@ func (s *core) record(ctx context.Context, op *release.Operation, in deployInput
 			}
 		}
 		return s.store.DeleteResource(ctx, in.Name, c.Kind, c.Name)
-	case st.Status == deployment.StepDone:
+	case st.Status == release.StepDone:
 		return s.store.SaveResource(ctx, in.Name, applied)
 	case (c.Kind == resource.KindWorkload || c.Kind == deployment.KindProxy) && c.Spec != nil:
 		applied.Digest = ""

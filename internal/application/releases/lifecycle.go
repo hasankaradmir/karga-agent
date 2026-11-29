@@ -239,16 +239,16 @@ func (s *Lifecycle) uninstallRelease(ctx context.Context, req UninstallRequest) 
 
 func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release.Release, req UninstallRequest) error {
 	rel.ClearInterrupted()
-	if err := release.Transition(rel.Status, release.StatusUninstalling); err != nil {
+	if err := rel.StartUninstall(); err != nil {
 		return err
 	}
-	rel.Status, rel.UpdatedAt = release.StatusUninstalling, s.c.now()
+	rel.UpdatedAt = s.c.now()
 	if err := s.c.store.SaveRelease(ctx, rel); err != nil {
 		return err
 	}
 	bg := context.WithoutCancel(ctx)
 	if err := s.c.env.Delete(ctx, rt, req.Name, req.DeleteVolumes); err != nil {
-		rel.Status = release.StatusFailed
+		rel.Broke()
 		return errors.Join(err, s.c.store.SaveRelease(bg, rel))
 	}
 	// The release is gone: a gateway that cannot drop its routes now does at its next sync.
@@ -265,7 +265,8 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 	if !req.KeepHistory {
 		return s.c.store.DeleteRelease(bg, req.Name)
 	}
-	rel.Status, rel.UpdatedAt = release.StatusUninstalled, s.c.now()
+	rel.Uninstalled()
+	rel.UpdatedAt = s.c.now()
 	return s.c.store.InTx(bg, func(st ports.StateStore) error {
 		applied, err := st.ListResources(bg, req.Name)
 		if err != nil {
