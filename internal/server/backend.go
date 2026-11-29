@@ -234,6 +234,14 @@ func (b Backend) Resume(ctx context.Context, req api.ReleaseRequest) error {
 	return b.lifecycle.Pause(wait(ctx), req.Name, false)
 }
 
+// WatchEvents implements api.Backend: Events, looked at every half second, in the server.
+func (b Backend) WatchEvents(ctx context.Context, req api.EventsRequest, send func(api.Operation) error) error {
+	return api.PollEvents(ctx, b, req, watchEvery, send)
+}
+
+// watchEvery is how often WatchEvents looks at the operations.
+var watchEvery = 500 * time.Millisecond
+
 // Events implements api.Backend.
 func (b Backend) Events(ctx context.Context, req api.EventsRequest) ([]api.Operation, error) {
 	ops, err := b.reads.Operations(ctx, req.Name, req.AfterID, req.Limit)
