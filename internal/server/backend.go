@@ -240,16 +240,16 @@ func (b Backend) Events(ctx context.Context, req api.EventsRequest) ([]api.Opera
 	}), err
 }
 
-// GatewayRoutes implements api.Backend.
-func (b Backend) GatewayRoutes(ctx context.Context) ([]api.Exposed, error) {
+// ListGatewayRoutes implements api.Backend.
+func (b Backend) ListGatewayRoutes(ctx context.Context) ([]api.Exposed, error) {
 	routes, err := b.gateway.Routes(ctx)
 	return wireAll(routes, func(e gateway.Exposed) api.Exposed {
 		return api.Exposed{Listener: e.Listener, Route: e.Route, Release: e.Release, Service: e.Service, Upstream: e.Upstream}
 	}), err
 }
 
-// GatewayHealth implements api.Backend.
-func (b Backend) GatewayHealth(ctx context.Context) (api.State, error) {
+// GetGatewayHealth implements api.Backend.
+func (b Backend) GetGatewayHealth(ctx context.Context) (api.State, error) {
 	st, err := b.gateway.Health(ctx)
 	return api.State{Container: st.Container, Ready: st.Ready, Version: st.Version, Image: st.Image, Listen: st.Listen,
 		AccessLog: st.AccessLog, Revision: st.Revision, Error: st.Error}, err
@@ -273,14 +273,14 @@ func (b Backend) ApplyGateway(ctx context.Context, req api.GatewayApplyRequest) 
 	return gatewayRevision(rev), nil
 }
 
-// ExportGateway implements api.Backend.
-func (b Backend) ExportGateway(_ context.Context, req api.GatewayExportRequest) (api.GatewayDocument, error) {
+// GetGateway implements api.Backend.
+func (b Backend) GetGateway(_ context.Context, req api.GatewayGetRequest) (api.GatewayDocument, error) {
 	data, err := b.gateway.Export(req.Revision)
 	return api.GatewayDocument{Content: data}, err
 }
 
-// GatewayHistory implements api.Backend.
-func (b Backend) GatewayHistory(context.Context) ([]api.GatewayRevision, error) {
+// ListGatewayHistory implements api.Backend.
+func (b Backend) ListGatewayHistory(context.Context) ([]api.GatewayRevision, error) {
 	revs, err := b.gateway.History()
 	return wireAllEmpty(revs, gatewayRevision), err
 }
@@ -289,13 +289,13 @@ func gatewayRevision(r gateway.SettingsRevision) api.GatewayRevision {
 	return api.GatewayRevision{Revision: r.Revision, Time: r.Time, Actor: r.Actor, Source: r.Source}
 }
 
-// GatewaySettings implements api.Backend.
-func (b Backend) GatewaySettings(ctx context.Context) (api.Settings, map[string][]string, error) {
+// GetGatewaySettings implements api.Backend.
+func (b Backend) GetGatewaySettings(ctx context.Context) (api.GatewaySettings, error) {
 	g, users, err := b.gateway.Settings(ctx)
-	return api.Settings{Listen: g.Listen, AccessLog: g.AccessLog,
+	return api.GatewaySettings{Settings: api.Settings{Listen: g.Listen, AccessLog: g.AccessLog,
 		Listeners: wireAllEmpty(g.Listeners, func(l gateway.Listener) api.Listener {
 			return api.Listener{Name: l.Name, Port: l.Port, Protocol: api.Protocol(l.Protocol), ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
-		})}, users, err
+		})}, Users: users}, err
 }
 
 func wireResult(r *releases.Result) *api.Result {
