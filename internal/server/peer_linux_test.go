@@ -9,8 +9,8 @@ import (
 
 func TestPeerUser(t *testing.T) {
 	a, b := net.Pipe()
-	defer a.Close()
-	defer b.Close()
+	defer func() { _ = a.Close() }()
+	defer func() { _ = b.Close() }()
 	if got := peerUser(a); got != unknownPeer {
 		t.Fatalf("pipe: got %q, want %q", got, unknownPeer)
 	}
@@ -19,10 +19,10 @@ func TestPeerUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	go func() {
 		if c, err := net.Dial("unix", l.Addr().String()); err == nil {
-			defer c.Close()
+			defer func() { _ = c.Close() }()
 			buf := make([]byte, 1)
 			_, _ = c.Read(buf)
 		}
@@ -31,7 +31,7 @@ func TestPeerUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	me, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
