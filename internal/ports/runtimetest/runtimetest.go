@@ -227,12 +227,30 @@ func (s *suite) missingWorkload(t *testing.T) {
 }
 
 func (s *suite) workloadLifecycle(t *testing.T) {
-	rt, cfg, ctx, release, labels, name := s.rt, s.cfg, s.ctx, s.release, s.labels, s.name
+	rt, cfg, ctx, labels, name := s.rt, s.cfg, s.ctx, s.labels, s.name
 	must(t, rt.EnsureImage(ctx, cfg.Image, "if-not-present", nil))
 	netReq := ports.NetworkRequest{Name: name("wnet"), Labels: labels("Network", "wnet"), Driver: "bridge"}
 	must(t, rt.CreateNetwork(ctx, netReq))
 	t.Cleanup(func() { _ = rt.DeleteNetwork(ctx, netReq.Name) })
 
+	req, port := s.appRequest(t, netReq.Name)
+	s.createdWorkload(t, req)
+	s.runningWorkload(t, req, netReq.Name, port)
+	s.workloadNetworks(t, req, netReq.Name)
+	s.stoppedWorkload(t, req)
+
+	req.Name = name("hostnet")
+	hostNetworkCase(t, rt, cfg, req)
+	req.Name = name("copy")
+	copyCase(t, rt, cfg, req)
+	req.Name = name("invalid")
+	invalidCase(t, rt, req)
+}
+
+// appRequest is the contract's workload: every field a WorkloadRequest has, on network net and a
+// free host port.
+func (s *suite) appRequest(t *testing.T, net string) (ports.WorkloadRequest, int) {
+	cfg, labels, name := s.cfg, s.labels, s.name
 	port := freePort(t)
 	req := ports.WorkloadRequest{
 		Name:     name("app"),
@@ -241,7 +259,7 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 		Command:  cfg.SleepCommand,
 		Env:      map[string]string{"KARGA_TEST": "1"},
 		Ports:    []ports.PortBinding{{ContainerPort: 8080, HostPort: port, HostIP: "127.0.0.1", Protocol: "tcp"}},
-		Networks: []string{netReq.Name},
+		Networks: []string{net},
 		Aliases:  []string{"app"},
 		HealthCheck: &ports.HealthCheck{
 			Command: cfg.HealthyCommand, Interval: time.Second, Timeout: time.Second, Retries: 3,
@@ -260,6 +278,12 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 		NoNewPrivileges: true,
 	}
 	req.Labels["io.karga.contract"] = "x"
+	return req, port
+}
+
+// createdWorkload: a created workload is not started, and has the limits asked for.
+func (s *suite) createdWorkload(t *testing.T, req ports.WorkloadRequest) {
+	rt, ctx := s.rt, s.ctx
 	must(t, rt.CreateWorkload(ctx, req))
 	t.Cleanup(func() { _ = rt.DeleteWorkload(ctx, req.Name) })
 	if err := rt.CreateWorkload(ctx, req); !errors.Is(err, ports.ErrConflict) {
@@ -275,16 +299,20 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 		NoNewPrivileges: true, ReadOnlyRootfs: true}); st.Limits != want {
 		t.Fatalf("limits: %+v, want %+v", st.Limits, want)
 	}
+}
 
+// runningWorkload: started, it gets healthy and is listed, logged, exec'd into and published.
+func (s *suite) runningWorkload(t *testing.T, req ports.WorkloadRequest, net string, port int) {
+	rt, cfg, ctx, release := s.rt, s.cfg, s.ctx, s.release
 	must(t, rt.StartWorkload(ctx, req.Name))
-	st = waitFor(t, rt, req.Name, cfg.Wait, func(s ports.WorkloadStatus) bool {
+	st := waitFor(t, rt, req.Name, cfg.Wait, func(s ports.WorkloadStatus) bool {
 		return s.State == ports.StateRunning && s.Health == ports.HealthHealthy
 	})
 	if st.Labels[ports.LabelRelease] != release || st.Labels[ports.LabelName] != "app" {
 		t.Fatalf("labels: %v", st.Labels)
 	}
-	if cfg.ReportsIPs && st.IPs[netReq.Name] == "" {
-		t.Fatalf("no address on %s: %v", netReq.Name, st.IPs)
+	if cfg.ReportsIPs && st.IPs[net] == "" {
+		t.Fatalf("no address on %s: %v", net, st.IPs)
 	}
 	assertListed(t, rt, release, ports.ObjectWorkload, req.Name, true)
 	var logBuf strings.Builder
@@ -310,11 +338,15 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 	}) {
 		t.Fatalf("port %d not reported in %+v", port, pub)
 	}
+}
 
+// workloadNetworks: a running workload's networks change, with aliases or a fixed address.
+func (s *suite) workloadNetworks(t *testing.T, req ports.WorkloadRequest, net string) {
+	rt, ctx, labels, name := s.rt, s.ctx, s.labels, s.name
 	// Network membership can be changed while the container runs.
-	must(t, rt.DisconnectNetwork(ctx, req.Name, netReq.Name))
-	must(t, rt.DisconnectNetwork(ctx, req.Name, netReq.Name))
-	must(t, rt.ConnectNetwork(ctx, req.Name, netReq.Name, []string{"app"}, ""))
+	must(t, rt.DisconnectNetwork(ctx, req.Name, net))
+	must(t, rt.DisconnectNetwork(ctx, req.Name, net))
+	must(t, rt.ConnectNetwork(ctx, req.Name, net, []string{"app"}, ""))
 
 	// A network with its own subnet and inter-container traffic off; a fixed address on it.
 	edge := ports.NetworkRequest{Name: name("edge"), Labels: labels("Network", "edge"), Driver: "bridge", Internal: true,
@@ -327,7 +359,11 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 		t.Fatalf("address on %s: %v, %v", edge.Name, st.IPs, err)
 	}
 	must(t, rt.DisconnectNetwork(ctx, req.Name, edge.Name))
+}
 
+// stoppedWorkload: stopped, it exits; deleted, it is gone (twice is no error).
+func (s *suite) stoppedWorkload(t *testing.T, req ports.WorkloadRequest) {
+	rt, ctx := s.rt, s.ctx
 	must(t, rt.StopWorkload(ctx, req.Name, 5*time.Second))
 	if st, err := rt.GetWorkload(ctx, req.Name); err != nil || st.State != ports.StateExited {
 		t.Fatalf("after stop: %+v, %v", st, err)
@@ -337,13 +373,6 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 		t.Fatalf("after delete: want ErrNotFound, got %v", err)
 	}
 	must(t, rt.DeleteWorkload(ctx, req.Name))
-
-	req.Name = name("hostnet")
-	hostNetworkCase(t, rt, cfg, req)
-	req.Name = name("copy")
-	copyCase(t, rt, cfg, req)
-	req.Name = name("invalid")
-	invalidCase(t, rt, req)
 }
 
 // copyCase imports a file into a stopped workload and exports it again (volume backup's mechanism).
