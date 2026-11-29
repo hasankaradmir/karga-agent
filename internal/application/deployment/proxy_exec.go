@@ -126,13 +126,14 @@ func exposeRoutes(svcs services, paths map[Key]string) []gateway.Route {
 // proxyRequest is the release's Envoy container. It runs as the karga user so it can read its 0700
 // directory and karga can reach its admin socket. It joins its first network at creation; the
 // others are connected with their own aliases (connectProxy).
-func (e *Env) proxyRequest(rel, name string, revision int, spec ProxySpec, dir, user, edgeIP string) (ports.WorkloadRequest, error) {
+func (e *Env) proxyRequest(req ExecRequest, name string, spec ProxySpec, dir, edgeIP string) (ports.WorkloadRequest, error) {
+	rel := req.Release
 	wr := ports.WorkloadRequest{
 		Name:    name,
-		Labels:  labels(rel, revision, KindProxy, ProxyResource),
+		Labels:  labels(rel, req.Revision, KindProxy, ProxyResource),
 		Image:   spec.Image,
 		Command: e.host.Proxies.Command(proxyInstance(rel, name)),
-		User:    user,
+		User:    req.ProxyUser,
 		Sysctls: map[string]string{"net.ipv4.ip_unprivileged_port_start": "0"},
 		// It binds its ports through the sysctl above and needs no capability (SI-13).
 		CapDrop:         []string{"ALL"},
@@ -191,7 +192,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 	if err != nil {
 		return err
 	}
-	wr, err := e.proxyRequest(req.Release, c.RuntimeName, req.Revision, *c.Proxy, dir, req.ProxyUser, ip)
+	wr, err := e.proxyRequest(req, c.RuntimeName, *c.Proxy, dir, ip)
 	if err != nil {
 		return err
 	}

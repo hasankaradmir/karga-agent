@@ -91,15 +91,7 @@ func (g *Gateway) PlanSettings(ctx context.Context, edited Settings) (SettingsPl
 	if len(open) > 0 {
 		risks = append(risks, fmt.Sprintf("every exposed service becomes reachable on %s, from other machines too", strings.Join(open, ", ")))
 	}
-	// A port the gateway starts to serve on an address other machines reach.
-	for _, n := range edited.Listeners {
-		if old, had := listenerOf(applied, n.Name); had && old.Port == n.Port {
-			continue
-		}
-		if addrs := reachable(edited.Listen, n.Port); len(addrs) > 0 {
-			risks = append(risks, fmt.Sprintf("listener %s opens %s to other machines", n.Name, strings.Join(addrs, ", ")))
-		}
-	}
+	risks = append(risks, opened(applied, edited)...)
 	plan.Risk = strings.Join(risks, "; ")
 	// Envoy checks what karga's own checks passed (a certificate it cannot load, a limit it refuses).
 	if len(plan.Problems) == 0 && len(plan.Changes) > 0 && g.host.Supported() {
@@ -186,6 +178,20 @@ func onOff(b bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// opened says which ports the gateway starts to serve on an address other machines reach.
+func opened(applied, edited Settings) []string {
+	var risks []string
+	for _, n := range edited.Listeners {
+		if old, had := listenerOf(applied, n.Name); had && old.Port == n.Port {
+			continue
+		}
+		if addrs := reachable(edited.Listen, n.Port); len(addrs) > 0 {
+			risks = append(risks, fmt.Sprintf("listener %s opens %s to other machines", n.Name, strings.Join(addrs, ", ")))
+		}
+	}
+	return risks
 }
 
 // reachable are the addresses of listen, with port, that other hosts can reach: every one but a
