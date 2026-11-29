@@ -39,6 +39,9 @@ type StateStore interface {
 	// still running, onRunning decides: it ends that operation (Abort), or its error stops
 	// BeginOperation.
 	BeginOperation(ctx context.Context, op release.Operation, onRunning func(*release.Operation) error) (int64, error)
+	// RunningOperations returns the running operation of every release, of releases that are gone
+	// too.
+	RunningOperations(ctx context.Context) ([]release.Operation, error)
 	// FinishOperation stores the final status, steps and error of an operation.
 	FinishOperation(ctx context.Context, op release.Operation) error
 	// SaveOperationSteps records progress so an interrupted operation shows how far it got.

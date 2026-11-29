@@ -44,6 +44,11 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   the gateway. `SetGatewayListener` changes them on an existing listener.
 
 ### Changed
+- **State format 2** (D48): every operation is its own file (`state/operations/<release>/<id>.yaml`)
+  with a marker for the running one, so a step rewrites only its operation instead of the release's
+  200; karga-server converts a format 1 state at start (an older karga-server refuses format 2).
+  Finding the operations a crash left running no longer depends on how many came after them. A
+  release that is gone keeps its operations for 90 days after the newest one ended.
 - A deployment that prunes old revisions removes their images that no kept revision of any release
   uses (`Runtime.RemoveImage`, never forced: Docker keeps an image a container uses). Images with
   `pullPolicy: never` are never removed. Images used to pile up on the host for ever.

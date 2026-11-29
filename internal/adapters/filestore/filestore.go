@@ -5,7 +5,8 @@
 //	state/releases/<release>/release.yaml      the release
 //	state/releases/<release>/revisions/<n>.yaml
 //	state/releases/<release>/resources/<kind>_<name>.yaml
-//	state/operations/<release>.yaml            its operations, one YAML document each, oldest first
+//	state/operations/<release>/<id>.yaml       one of its operations (the newest 200 are kept)
+//	state/operations/<release>/running.yaml    the id of its running operation
 //
 // Every file is replaced atomically (written beside it, synced, renamed). A transaction (InTx) keeps
 // its writes in memory and applies them at the end, the release file last: until it is written a
@@ -23,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -33,8 +35,8 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
-// formatVersion is the layout this package reads and writes.
-const formatVersion = 1
+// formatVersion is the layout this package reads and writes; Open converts older ones (migrate).
+const formatVersion = 2
 
 // keepOperations is how many operations a release keeps; older ones are dropped as new ones finish.
 const keepOperations = 200
@@ -86,6 +88,14 @@ func Open(home string) (*Store, error) {
 	err := fsutil.RemoveTemporary(root)
 	s.mu.Unlock()
 	if err != nil {
+		return nil, err
+	}
+	if v.Version < formatVersion {
+		if err := s.migrate(v.Version); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.pruneGone(time.Now()); err != nil {
 		return nil, err
 	}
 	return s, nil

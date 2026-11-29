@@ -6,12 +6,13 @@
 per release:
 
 ```text
-state/version.yaml                         format version (1)
+state/version.yaml                         format version (2)
 state/next-operation.yaml                  the next operation id
 state/releases/<release>/release.yaml      the release
 state/releases/<release>/revisions/<n>.yaml
 state/releases/<release>/resources/<kind>_<name>.yaml
-state/operations/<release>.yaml            its operations, one YAML document each
+state/operations/<release>/<id>.yaml       one of its operations (format 2; format 1 had them in one file)
+state/operations/<release>/running.yaml    the id of its running operation
 ```
 
 - Every file is replaced atomically: written beside it, synced, renamed, and the directory synced.
