@@ -11,6 +11,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -23,7 +24,7 @@ type Backend struct {
 	reads      *releases.Reads
 	containers *releases.Containers
 	volumes    *releases.Volumes
-	gateway    *releases.Gateway
+	gateway    *gatewaysettings.Service
 	streams    context.Context
 }
 
