@@ -1,7 +1,7 @@
 //go:build e2e
 
-// Package e2e runs the karga binary against a real Docker Engine (tech design §19.4, without the
-// registry steps: packages are installed from local directories).
+// Package e2e runs karga-agent and the karga CLI against a real Docker Engine (docs/design.md §11);
+// packages are installed from local directories.
 package e2e
 
 import (
@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-var karga, kargaServer string
+var karga, kargaAgent string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "karga-e2e-")
@@ -40,8 +40,8 @@ func TestMain(m *testing.M) {
 	}
 	// The CLI comes from KARGA_CLI (a binary) or is built from its repository, KARGA_CLI_SRC
 	// (default: a karga-cli checkout next to this repository).
-	karga, kargaServer = os.Getenv("KARGA_CLI"), filepath.Join(dir, "karga-agent")
-	builds := [][2]string{{kargaServer, "../../cmd/karga-agent"}}
+	karga, kargaAgent = os.Getenv("KARGA_CLI"), filepath.Join(dir, "karga-agent")
+	builds := [][2]string{{kargaAgent, "../../cmd/karga-agent"}}
 	if karga == "" {
 		src := os.Getenv("KARGA_CLI_SRC")
 		if src == "" {
@@ -105,7 +105,7 @@ func newEnv(t *testing.T) *env {
 // start runs karga-agent and waits until it answers.
 func (e *env) start() {
 	e.t.Helper()
-	e.srv = exec.Command(kargaServer, "--home", e.home, "--socket", e.socket)
+	e.srv = exec.Command(kargaAgent, "--home", e.home, "--socket", e.socket)
 	e.srv.Stdout, e.srv.Stderr = e.log, e.log
 	if err := e.srv.Start(); err != nil {
 		e.t.Fatal(err)

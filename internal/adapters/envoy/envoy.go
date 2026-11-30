@@ -1,5 +1,5 @@
 // Package envoy writes the file-based configuration of karga's Envoy proxies and reads their admin
-// API (ADR-0009, ADR-0010). Switching a cluster's endpoint in cds.yaml moves new connections to
+// API (ADR-0010, ADR-0011). Switching a cluster's endpoint in cds.yaml moves new connections to
 // another container while existing ones finish on the old one.
 package envoy
 

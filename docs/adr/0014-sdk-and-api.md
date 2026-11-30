@@ -8,7 +8,8 @@
   packages (`packages`; `karga create` writes a new one in the CLI). The CLI renders offline (`lint`, `template`, `show`); the server
   renders what it deploys. Both must agree, so the code is shared.
 - **The API** (`api`): the request and result types, the `Backend` interface, the unix socket
-  client and the HTTP handler. Each endpoint has its own request type with a `Validate` method; the
+  client and the HTTP handler (`api/server`). Each request type carries only what its endpoints
+  read and has a `Validate` method; the
   handler checks every request (release names included) before the backend sees it, so the
   server's checks of names do not depend on each operation remembering them.
 
@@ -32,7 +33,7 @@ removed.
 incompatible. Streamed responses (logs, backups, exec) keep the kind too. The CLI maps them to exit codes: 1 other failure, 2 usage (and invalid
 requests), 3 server unavailable or incompatible, 4 not found, 5 conflict, 6 `status` unhealthy, 7
 the CLI stopped waiting (Ctrl-C) for an operation that goes on. Scripts may rely on the codes and on
-the shapes of `-o json` and `-o yaml` (the API's views), which only grow within a major.
+the shapes of `-o json` and `-o yaml` (the API's views), which only grow until the first release defines versions (D50).
 
 **Reason:** an SDK that collects whatever is shared couples the CLI and the server through
 internals and makes every refactor an SDK release. Keeping it to the wire and the package format

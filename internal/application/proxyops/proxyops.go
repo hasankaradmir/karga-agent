@@ -1,5 +1,5 @@
 // Package proxyops holds what the deployment executor, the release proxy and the host gateway
-// share: runtime object names and removal, host port checks, and control of karga's Envoys.
+// share: runtime object names and removal, address overlap checks, and control of karga's Envoys.
 package proxyops
 
 import (

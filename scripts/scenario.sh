@@ -166,7 +166,7 @@ expect 0 "gateway history -o json" k gateway history -o json
 has "history lists revisions" '"revision"'
 
 echo "== 11 a missing image is not found"
-# karga-dev has no registry access, so the missing image is a local one with pullPolicy never
+# the test host may have no registry access, so the missing image is a local one with pullPolicy never
 # (the same ports.ErrImageNotFound a registry's "manifest unknown" gives).
 cp -r "$EX/redis" "$W/redis-never"
 sed -i 's/^  restartPolicy:/  pullPolicy: never\n  restartPolicy:/' "$W/redis-never/templates/workload.yaml"

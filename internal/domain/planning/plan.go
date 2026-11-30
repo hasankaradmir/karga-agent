@@ -1,3 +1,5 @@
+// Package planning makes a release's plan: resource digests, the diff against what is applied, the
+// dependency order, the update strategy of each change and the release proxy's spec.
 package planning
 
 import (
