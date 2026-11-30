@@ -1,6 +1,7 @@
 package releases
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,13 +27,19 @@ func (s *core) getRelease(ctx context.Context, name string) (*release.Release, e
 	return &rel, nil
 }
 
-// render loads and renders a package for revision of release name.
-func (s *core) render(ctx context.Context, name, path string, opts packages.Options) (deployInput, error) {
+// render loads and renders a package for revision of release name: the archive a client sent, or
+// else the package at path.
+func (s *core) render(ctx context.Context, name, path string, archive []byte, opts packages.Options) (deployInput, error) {
 	revision, err := s.nextRevision(ctx, name)
 	if err != nil {
 		return deployInput{}, err
 	}
-	p, err := packages.Load(path)
+	var p *packages.Package
+	if archive != nil {
+		p, err = packages.LoadArchive(bytes.NewReader(archive))
+	} else {
+		p, err = packages.Load(path)
+	}
 	if err != nil {
 		return deployInput{}, invalid{err}
 	}
@@ -65,7 +72,7 @@ func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress fu
 	if err != nil {
 		return nil, err
 	}
-	in, err := s.render(ctx, req.Name, req.Package, valuesOptions(req.Values))
+	in, err := s.render(ctx, req.Name, req.Package, req.Archive, valuesOptions(req.Values))
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +148,7 @@ func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress fu
 		}
 		opts.Values.Base = dropValues(cur.Values, hidden)
 	}
-	in, err := s.render(ctx, req.Name, req.Package, opts)
+	in, err := s.render(ctx, req.Name, req.Package, req.Archive, opts)
 	if err != nil {
 		return nil, err
 	}

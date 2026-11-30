@@ -1,8 +1,12 @@
 package releases
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -891,4 +895,55 @@ func TestUpgradeWithoutChangesIsNoRevision(t *testing.T) {
 	if res.NoOp || res.Revision != 3 {
 		t.Fatalf("forced upgrade: %+v", res)
 	}
+}
+
+// A package a client sent is read from memory: the same package as from its directory, so the
+// same digest, and installing it again is a no-op.
+func TestInstallFromArchive(t *testing.T) {
+	e := newEnv(t)
+	tgz := tgzOf(t, redisPkg)
+	req := InstallRequest{CommonOptions: common(), Name: "cache", Archive: tgz, Values: e.opts()}
+	res := must[*Result](t)(e.svc.Lifecycle.Install(context.Background(), req, nil))
+	if res.Revision != 1 || res.NoOp {
+		t.Fatalf("install: %+v", res)
+	}
+	if res := must[*Result](t)(e.install()); !res.NoOp {
+		t.Fatalf("the directory is not the package the archive was: %+v", res)
+	}
+	req.Archive = []byte("not gzip")
+	if _, err := e.svc.Lifecycle.Install(context.Background(), req, nil); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatalf("a broken archive: %v", err)
+	}
+}
+
+// tgzOf packs the package directory dir as a client sends it.
+func tgzOf(t *testing.T, dir string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	// The archive holds the package under one top-level directory, as karga package does.
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		hdr := &tar.Header{Name: "pkg/" + filepath.ToSlash(rel), Mode: 0o644, Size: int64(len(data))}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		_, err = tw.Write(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

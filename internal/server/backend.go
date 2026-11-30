@@ -79,14 +79,14 @@ func events(progress func(api.Event)) func(deployment.Event) {
 
 // Install implements api.Backend.
 func (b Backend) Install(ctx context.Context, req api.InstallRequest, progress func(api.Event)) (*api.Result, error) {
-	res, err := b.lifecycle.Install(wait(ctx), releases.InstallRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Package: req.Package,
+	res, err := b.lifecycle.Install(wait(ctx), releases.InstallRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Archive: req.Archive,
 		Values: values(req.Values)}, events(progress))
 	return wireResult(res), err
 }
 
 // Upgrade implements api.Backend.
 func (b Backend) Upgrade(ctx context.Context, req api.UpgradeRequest, progress func(api.Event)) (*api.Result, error) {
-	res, err := b.lifecycle.Upgrade(wait(ctx), releases.UpgradeRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Package: req.Package,
+	res, err := b.lifecycle.Upgrade(wait(ctx), releases.UpgradeRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Archive: req.Archive,
 		Values: values(req.Values), ReuseValues: req.ReuseValues, Install: req.Install, Strategy: req.Strategy}, events(progress))
 	return wireResult(res), err
 }

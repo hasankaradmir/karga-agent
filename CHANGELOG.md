@@ -5,6 +5,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Changed
+- A package a client sends is read in memory (at most 64 MiB) instead of a file under
+  `$KARGA_HOME/tmp`: a full disk no longer stops a deploy for want of room for the package.
+
 ### Removed
 - **API 5.0 (breaking):** the gateway settings change through documents only (D47).
   `Gateway.SetAccessLog`, `SetListen`, `AddListener`, `SetListenerOptions` and `RemoveListener` are
