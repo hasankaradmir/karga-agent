@@ -22,6 +22,7 @@ import (
 // the service's and the service's answers to the wire's views. Nothing else knows the API.
 type Backend struct {
 	lifecycle  *releases.Lifecycle
+	repairs    *releases.Repairs
 	reads      *releases.Reads
 	containers *releases.Containers
 	volumes    *releases.Volumes
@@ -32,7 +33,7 @@ type Backend struct {
 // NewBackend serves svc. Log streams and exec sessions end when streams does (the server stops):
 // they would hold its shutdown, which waits for running operations, for nothing.
 func NewBackend(svc *releases.Service, streams context.Context) Backend {
-	return Backend{lifecycle: svc.Lifecycle, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams}
+	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams}
 }
 
 // stream is ctx, also canceled when the server stops.
@@ -214,9 +215,9 @@ func (b Backend) Reconcile(ctx context.Context, req api.ReconcileRequest) (*api.
 	var res *releases.ReconcileResult
 	var err error
 	if req.EmptyVolumes {
-		res, err = b.lifecycle.RepairEmptyVolumes(wait(ctx), req.Name)
+		res, err = b.repairs.RepairEmptyVolumes(wait(ctx), req.Name)
 	} else {
-		res, err = b.lifecycle.Repair(wait(ctx), req.Name, req.Force)
+		res, err = b.repairs.Repair(wait(ctx), req.Name, req.Force)
 	}
 	if res == nil {
 		return nil, err
@@ -226,12 +227,12 @@ func (b Backend) Reconcile(ctx context.Context, req api.ReconcileRequest) (*api.
 
 // Pause implements api.Backend.
 func (b Backend) Pause(ctx context.Context, req api.ReleaseRequest) error {
-	return b.lifecycle.Pause(wait(ctx), req.Name, true)
+	return b.repairs.Pause(wait(ctx), req.Name, true)
 }
 
 // Resume implements api.Backend.
 func (b Backend) Resume(ctx context.Context, req api.ReleaseRequest) error {
-	return b.lifecycle.Pause(wait(ctx), req.Name, false)
+	return b.repairs.Pause(wait(ctx), req.Name, false)
 }
 
 // WatchEvents implements api.Backend: Events, looked at every half second, in the server.

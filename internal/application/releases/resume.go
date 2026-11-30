@@ -31,7 +31,7 @@ const resumeRetryMax = 5 * time.Minute
 // the background: a command on one of them waits for its resume; commands on the others run at once.
 // A resume the runtime is unavailable for (karga-server started before Docker) is tried again, with
 // growing pauses, until ctx ends. The channel is closed when every resume has ended.
-func (s *Lifecycle) Resume(ctx context.Context) <-chan struct{} {
+func (s *Recovery) Resume(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	type held struct {
 		name   string
@@ -67,7 +67,7 @@ func (s *Lifecycle) Resume(ctx context.Context) <-chan struct{} {
 // closeOrphans ends the operations left running on releases that are gone: an uninstall stopped
 // after it removed its release had done its work; anything else is aborted. Without it, a new
 // install of the name would take the release for interrupted.
-func (s *Lifecycle) closeOrphans(ctx context.Context, rels []release.Release) {
+func (s *Recovery) closeOrphans(ctx context.Context, rels []release.Release) {
 	ops, err := s.store.RunningOperations(ctx)
 	if err != nil {
 		s.log.Error("resume: list operations", "error", err)
@@ -91,7 +91,7 @@ func (s *Lifecycle) closeOrphans(ctx context.Context, rels []release.Release) {
 
 // resumeHeld resumes release name, whose lock the caller holds, once the runtime answers: a resume
 // started without it would fail and leave the release failed instead of resumed.
-func (s *Lifecycle) resumeHeld(ctx context.Context, name string) {
+func (s *Recovery) resumeHeld(ctx context.Context, name string) {
 	for pause := resumeRetry; ; pause = min(2*pause, resumeRetryMax) {
 		_, err := s.rt.Info(ctx)
 		if !errors.Is(err, ports.ErrUnavailable) {
@@ -112,7 +112,7 @@ func (s *Lifecycle) resumeHeld(ctx context.Context, name string) {
 
 // resumeRelease resumes the operation left running on release name, if any. The caller holds the
 // release's lock, so no operation of this process runs on it: the operation is an earlier process's.
-func (s *Lifecycle) resumeRelease(ctx context.Context, name string) error {
+func (s *Recovery) resumeRelease(ctx context.Context, name string) error {
 	rel, err := s.store.GetRelease(ctx, name)
 	if err != nil {
 		return err
@@ -127,7 +127,7 @@ func (s *Lifecycle) resumeRelease(ctx context.Context, name string) error {
 	return s.resume(ctx, rel, op)
 }
 
-func (s *Lifecycle) resume(ctx context.Context, rel release.Release, op release.Operation) error {
+func (s *Recovery) resume(ctx context.Context, rel release.Release, op release.Operation) error {
 	s.log.Warn("resuming interrupted operation", "release", rel.Name, "operation", op.ID, "type", op.Type, "revision", op.Revision)
 	// Deploys and uninstalls abort the interrupted operation when they begin (Force): if they cannot
 	// begin (no container runtime yet), it stays running and the next start tries again.
@@ -135,7 +135,7 @@ func (s *Lifecycle) resume(ctx context.Context, rel release.Release, op release.
 	case release.OpInstall, release.OpUpgrade, release.OpRollback, ResumeOperation:
 		return s.redeploy(ctx, rel, op)
 	case release.OpUninstall:
-		_, err := s.uninstallRelease(ctx, UninstallRequest{Name: rel.Name, Force: true,
+		_, err := s.life.uninstallRelease(ctx, UninstallRequest{Name: rel.Name, Force: true,
 			KeepHistory: op.Options.KeepHistory, DeleteVolumes: op.Options.DeleteVolumes})
 		return err
 	case release.OpVolumeRestore:
@@ -152,12 +152,12 @@ func (s *Lifecycle) resume(ctx context.Context, rel release.Release, op release.
 // resumeRestore finishes an interrupted volume restore from the backup it kept: stopped before it,
 // the volume may be empty or half written. Without the backup the release is paused, so that the
 // reconciler does not start its workloads on such a volume.
-func (s *Lifecycle) resumeRestore(ctx context.Context, rel release.Release, op release.Operation) error {
+func (s *Recovery) resumeRestore(ctx context.Context, rel release.Release, op release.Operation) error {
 	o := op.Options.Restore
 	if o != nil {
 		if _, err := os.Stat(o.From); err == nil {
 			taken := slices.ContainsFunc(op.Steps, func(st release.Step) bool { return st.Action == restorePointStep })
-			_, err := (&Volumes{s.core}).restore(ctx, restoreInput{Release: rel.Name, Volume: o.Volume, Name: o.Name, From: o.From, Force: true,
+			_, err := s.vols.restore(ctx, restoreInput{Release: rel.Name, Volume: o.Volume, Name: o.Name, From: o.From, Force: true,
 				Merge: o.Merge, NoRestorePoint: o.NoRestorePoint, Undo: o.Undo, pointTaken: taken}, emitter(nil), true)
 			return err
 		}
@@ -174,12 +174,12 @@ func (s *Lifecycle) resumeRestore(ctx context.Context, rel release.Release, op r
 // stopped (SA-19): the reconciler would start them out of order, and not at all on a paused or
 // failed release. The copy is not made again; the operation is aborted. A backup recorded without
 // its volume (an older karga-server's) leaves them to the reconciler, as before.
-func (s *Lifecycle) resumeBackup(ctx context.Context, rel release.Release, op release.Operation) error {
+func (s *Recovery) resumeBackup(ctx context.Context, rel release.Release, op release.Operation) error {
 	if err := op.Abort("interrupted: karga-server stopped"); err != nil {
 		return err
 	}
 	if v := op.Options.BackupVolume; v != "" {
-		vs := &Volumes{s.core}
+		vs := s.vols
 		ms, err := vs.mounters(ctx, rel.Name, v)
 		var sc scope
 		if err == nil {
@@ -206,7 +206,7 @@ func (s *Lifecycle) resumeBackup(ctx context.Context, rel release.Release, op re
 
 // redeploy deploys the revision op was deploying. Without it (stopped before it was recorded) nothing
 // had changed: the release keeps the status it had, recorded with the revision it did not reach.
-func (s *Lifecycle) redeploy(ctx context.Context, rel release.Release, op release.Operation) error {
+func (s *Recovery) redeploy(ctx context.Context, rel release.Release, op release.Operation) error {
 	rev, err := s.store.GetRevision(ctx, rel.Name, op.Revision)
 	if errors.Is(err, ports.ErrNotFound) {
 		if err := errors.Join(op.Abort("interrupted before it changed anything"), s.store.FinishOperation(ctx, op)); err != nil {

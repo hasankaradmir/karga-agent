@@ -50,7 +50,7 @@ func TestEventTriggersRepair(t *testing.T) {
 		Name: "cache", Package: "../../../tests/testdata/redis", Values: releases.Values{Sets: packages.Sets([]string{"service.enabled=false"}...)}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	loop := New(q, svc.Reads, svc.Lifecycle, rt, Options{}) // events only
+	loop := New(q, svc.Reads, svc.Repairs, rt, Options{}) // events only
 	stopped := make(chan struct{})
 	go func() { loop.Run(ctx); close(stopped) }()
 	// The repair records its operation after the container is back: let it finish before the

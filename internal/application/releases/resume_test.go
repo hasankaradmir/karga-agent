@@ -62,7 +62,7 @@ func TestResumeFinishesAnInterruptedUpgrade(t *testing.T) {
 	e.crash("upgrade", 2, release.StatusUpgrading)
 	delete(e.rt.Workloads, e.rt.Name("cache-redis"))
 
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 
 	if r := e.release(); r.Status != release.StatusDeployed || r.CurrentRevision != 2 {
 		t.Fatalf("release: %+v", r)
@@ -95,7 +95,7 @@ func TestResumedUpgradeFailingWithoutChangeKeepsDeployed(t *testing.T) {
 	delete(e.rt.Workloads, e.rt.Name("cache-redis"))
 	e.rt.Fail["EnsureImage:redis:7.2"] = errors.New("registry unreachable")
 
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 
 	r := e.release()
 	if r.Status != release.StatusDeployed || r.CurrentRevision != 1 || r.Unreconcilable() != "" {
@@ -125,7 +125,7 @@ func TestResumedUpgradeOfAFailedReleaseStaysFailed(t *testing.T) {
 	delete(e.rt.Workloads, e.rt.Name("cache-redis"))
 	e.rt.Fail["EnsureImage:redis:7.3"] = errors.New("registry unreachable")
 
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 
 	if r := e.release(); r.Status != release.StatusFailed {
 		t.Fatalf("release: %+v", r)
@@ -136,7 +136,7 @@ func TestResumeBeforeTheRevisionWasRecorded(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
 	e.crash("upgrade", 2, release.StatusUpgrading)
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 	if r := e.release(); r.Status != release.StatusDeployed || r.CurrentRevision != 1 {
 		t.Fatalf("release: %+v", r)
 	}
@@ -151,7 +151,7 @@ func TestResumeKeepsAFailedRelease(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
 	e.crash("upgrade", 2, release.StatusFailed)
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 	if r := e.release(); r.Status != release.StatusFailed {
 		t.Fatalf("release: %+v", r)
 	}
@@ -167,7 +167,7 @@ func TestResumeClosesAnUninstallWhoseReleaseIsGone(t *testing.T) {
 	if err := e.svc.store.DeleteRelease(ctx, "cache"); err != nil {
 		t.Fatal(err)
 	}
-	<-e.svc.Lifecycle.Resume(ctx)
+	<-e.svc.Recovery.Resume(ctx)
 	if ops := e.lastOps(1); ops[0].Type != "uninstall" || ops[0].Status != release.OperationSucceeded {
 		t.Fatalf("operation: %+v", ops[0])
 	}
@@ -184,7 +184,7 @@ func TestResumeKeepsHistoryMax(t *testing.T) {
 	must[*Result](t)(e.upgrade("image.tag=7.2"))
 	keep := 1
 	e.crashWith("upgrade", 3, release.StatusUpgrading, release.Options{HistoryMax: &keep})
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 	// The default (10) would keep all 3; 1 prunes to the current one and what is still in use.
 	if revs := must[[]release.Revision](t)(e.svc.store.ListRevisions(context.Background(), "cache")); len(revs) == 3 {
 		t.Fatalf("kept all %d revisions: the request's --history-max was not used", len(revs))
@@ -195,14 +195,14 @@ func TestResumeAbortsOtherOperationsAndUninstallsAgain(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
 	e.crash("volume-backup", 1, release.StatusDeployed)
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 	if ops := e.lastOps(1); ops[0].Status != release.OperationAborted || e.release().Status != release.StatusDeployed {
 		t.Fatalf("operation: %+v", ops[0])
 	}
 
 	// An uninstall resumes with its own options: --keep-history keeps the release, uninstalled.
 	e.crashWith("uninstall", 1, release.StatusUninstalling, release.Options{KeepHistory: true})
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 	if r := e.release(); r.Status != release.StatusUninstalled {
 		t.Fatalf("release: %+v", r)
 	}
@@ -216,7 +216,7 @@ func TestResumeAbortsOtherOperationsAndUninstallsAgain(t *testing.T) {
 	// Without --keep-history the release goes.
 	must[*Result](t)(e.install())
 	e.crashWith("uninstall", 2, release.StatusUninstalling, release.Options{})
-	<-e.svc.Lifecycle.Resume(context.Background())
+	<-e.svc.Recovery.Resume(context.Background())
 	if _, err := e.svc.store.GetRelease(context.Background(), "cache"); err == nil {
 		t.Fatal("release kept by an uninstall without --keep-history")
 	}
@@ -243,7 +243,7 @@ func TestResumeWaitsForTheRuntime(t *testing.T) {
 	resumeRetry = 20 * time.Millisecond
 	t.Cleanup(func() { resumeRetry = 5 * time.Second })
 
-	done := e.svc.Lifecycle.Resume(context.Background())
+	done := e.svc.Recovery.Resume(context.Background())
 	// The release is held: a command waits for its resume instead of meeting it interrupted.
 	if _, err := e.svc.locks.tryLock("cache"); !errors.Is(err, ErrLocked) {
 		t.Fatalf("the release was not held while it waits to be resumed: %v", err)

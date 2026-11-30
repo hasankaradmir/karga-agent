@@ -862,7 +862,7 @@ func TestContainerNamesFollowTheDigest(t *testing.T) {
 	if err := e.rt.DeleteWorkload(ctx, second[0]); err != nil {
 		t.Fatal(err)
 	}
-	must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", true))
+	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", true))
 	if got := e.rt.Containers("cache", "redis"); !slices.Equal(got, second) {
 		t.Fatalf("the repair named it %v, want %v", got, second)
 	}
