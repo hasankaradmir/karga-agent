@@ -92,6 +92,15 @@ linters:
           deny:
             - pkg: github.com/hasankaradmir/karga-server/internal/application/releases
               desc: volumes and journal sit below the release service
+        # The journal is below every use case: the gateway marks its lock in the journal's context
+        # (journal.WithGatewayLock), not the other way.
+        journal:
+          files:
+            - "**/internal/application/journal/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-server/internal/application/gateway
+              desc: the gateway builds on the journal
 
   exclusions:
     rules:

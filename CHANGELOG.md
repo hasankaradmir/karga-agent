@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: the journal no longer imports the gateway: the gateway marks its lock in the
+  journal's context (`journal.WithGatewayLock`), which the release locks check (lock order).
 - Code layout: the repair policy (backoff, giving up, relapses) and the no-change upgrade rule are
   domain code (`release.RepairHistory`, `release.Unchanged`).
 - Code layout: which workloads a volume backup or restore stops, and in which order, is domain code

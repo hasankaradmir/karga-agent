@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 )
 
 // Locks serialize the operations of each release inside this process: a user's command waits
@@ -23,7 +21,7 @@ type Locks struct {
 // what an operation plans cannot go stale before it runs. It waits until rel is free or the wait's
 // context (WithWait; ctx otherwise) ends. Call the returned function to let go.
 func (o *Locks) Lock(ctx context.Context, rel string) (func(), error) {
-	if gateway.Held(ctx) {
+	if GatewayLock(ctx) != "" {
 		// The lock order is the release's, then the gateway's: waiting here could deadlock.
 		return nil, fmt.Errorf("release %s: its lock taken under the gateway lock (a release's lock comes first)", rel)
 	}
@@ -103,4 +101,19 @@ func (o *Locks) unref(rel string) {
 			delete(o.busy, rel)
 		}
 	}
+}
+
+// gatewayLockKey marks a context whose caller holds the gateway lock of the gateway it names.
+type gatewayLockKey struct{}
+
+// WithGatewayLock is ctx of a caller that holds the gateway lock of gateway (gateway.Lock): a
+// release lock taken with it fails rather than wait (the lock order).
+func WithGatewayLock(ctx context.Context, gateway string) context.Context {
+	return context.WithValue(ctx, gatewayLockKey{}, gateway)
+}
+
+// GatewayLock is the gateway whose lock ctx's caller holds ("": none).
+func GatewayLock(ctx context.Context) string {
+	held, _ := ctx.Value(gatewayLockKey{}).(string)
+	return held
 }

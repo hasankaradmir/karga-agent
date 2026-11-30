@@ -8,6 +8,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -94,21 +95,15 @@ func (g *Gateway) readableCerts(t Target) error {
 // or ctx ends. The returned context carries the lock: a call made with it under the lock (an
 // Expose's undo, a Sync) does not take it again, as it would wait for itself for ever.
 func Lock(ctx context.Context, files ports.GatewayFiles) (context.Context, func(), error) {
-	if held, _ := ctx.Value(heldKey{}).(string); held == files.Dir() {
+	if journal.GatewayLock(ctx) == files.Dir() {
 		return ctx, func() {}, nil
 	}
 	unlock, err := files.Lock(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	return context.WithValue(ctx, heldKey{}, files.Dir()), unlock, nil
+	return journal.WithGatewayLock(ctx, files.Dir()), unlock, nil
 }
-
-// heldKey marks a context whose caller holds the gateway lock of the gateway directory it names.
-type heldKey struct{}
-
-// Held reports whether ctx's caller holds a gateway lock (Lock's context).
-func Held(ctx context.Context) bool { _, ok := ctx.Value(heldKey{}).(string); return ok }
 
 // ReadSettings returns the settings the gateway runs on.
 func ReadSettings(s ports.GatewaySettings) (hostgateway.Settings, error) {
