@@ -210,7 +210,7 @@ guessed offline from the state files.
 
 ## 6. Planning
 
-`deployment.Diff` compares the desired resources with the applied ones by digest. Applied
+`planning.Make` (through `deployment.Env.Diff`) compares the desired resources with the applied ones by digest. Applied
 workloads, networks and volumes that no longer exist in the runtime are left out first, so the plan
 creates them again (removed by hand, or a state restored on another host). A workload's
 digest covers its spec, whether a Service targets it and the content of the Configs and Secrets it
