@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- README: the compatible API major is 6; docs/design.md lists today's packages (journal, volumes,
+  events, reconciler, gatewaysettings) and the release service's faces.
 - A package a client sends is read in memory (at most 64 MiB) instead of a file under
   `$KARGA_HOME/tmp`: a full disk no longer stops a deploy for want of room for the package.
 
