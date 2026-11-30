@@ -98,7 +98,7 @@ type core struct {
 	// notify is told the name of a release an install, upgrade or rollback changed.
 	notify func(name string)
 
-	repairs repairs
+	repairs release.RepairHistory
 }
 
 // Deps are what the release service is made of.

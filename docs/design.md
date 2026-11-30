@@ -52,7 +52,7 @@ resume, the others are served at once.
 
 **Reconciliation.** Desired state is each release's current revision and its applied resources;
 only install, upgrade and rollback change it. karga-server's reconciler (`internal/application/
-reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs) brings the runtime back to it:
+reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs; `release.RepairHistory`, when one may run again) brings the runtime back to it:
 
 - *Triggers:* Docker events of karga's containers (die, stop, destroy, oom, unhealthy; 2 s debounce),
   a pass over every release every 30 s (`--reconcile-interval`), the server's start, and every
@@ -97,7 +97,8 @@ internal/application/deployment executes a plan: what the host supports, materia
 internal/application/gateway    the host gateway: its settings' files and revisions, exposures, its Envoy
 internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
 internal/application/proxyops   what both share: runtime names and removal, the proxy Host
-internal/domain/release         releases, revisions, operations, their lifecycle rules and runtime names
+internal/domain/release         releases, revisions, operations, their lifecycle rules, runtime names and
+                                the repair policy (RepairHistory: backoff, giving up)
 internal/domain/hostgateway     the gateway settings: document, validation, listener limits, what a
                                 change is and which addresses it opens to other machines
 internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid)
