@@ -21,6 +21,6 @@ write packages) and release cadences. One repository made the CLI's tests start 
 it import server internals; the split makes the boundary the API.
 
 **Constraints:** A change to the API is made in karga-sdk first, then required by the server and
-the CLI (Go pseudo-versions until karga-sdk is tagged). The server's e2e tests build the CLI from a
+the CLI (v0.0.1, then pseudo-versions of later commits until a new tag; D50). The server's e2e tests build the CLI from a
 checkout of its repository (`KARGA_CLI_SRC`, default `../karga-cli`) or take a binary (`KARGA_CLI`).
 The history of each repository is the history of the original one for its files.
