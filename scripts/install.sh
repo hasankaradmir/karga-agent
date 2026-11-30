@@ -59,12 +59,6 @@ if [ "${KARGA_SYSTEMD:-1}" = 1 ]; then
   else
     as_root useradd --system --gid karga --groups docker --home-dir /var/lib/karga --shell /usr/sbin/nologin karga
   fi
-  # karga-agent was called karga-server: its unit goes (same state and socket), and so does its binary.
-  if [ -f /etc/systemd/system/karga-server.service ]; then
-    as_root systemctl disable --now karga-server || true
-    as_root rm -f /etc/systemd/system/karga-server.service "$bin_dir/karga-server"
-    changed=1
-  fi
   sed "s#/usr/local/bin/karga-agent#$bin_dir/karga-agent#" "$tmp/deploy/systemd/karga-agent.service" > "$tmp/karga-agent.service"
   cmp -s "$tmp/karga-agent.service" /etc/systemd/system/karga-agent.service || changed=1
   as_root install -m 0644 "$tmp/karga-agent.service" /etc/systemd/system/karga-agent.service

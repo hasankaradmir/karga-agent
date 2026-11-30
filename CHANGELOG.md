@@ -6,8 +6,7 @@ The history before it is in git.
 
 ## [Unreleased]
 
-karga-agent before its first release: the per-host server of karga (it was called karga-server,
-D49).
+karga-agent before its first release: the per-host server of karga (D49).
 
 - **Releases:** install, upgrade, rollback and uninstall of packages rendered with karga-sdk; every
   change is an immutable revision; plans with `recreate` and `replace` strategies; dry runs.
@@ -22,5 +21,5 @@ D49).
 - **The API** of karga-sdk on a local unix socket, without a version: build karga and karga-agent
   with the same karga-sdk.
 - **Install:** `make dist` and `scripts/install.sh` (checksums, a `karga` system user, the
-  `karga-agent` systemd unit; a host's old `karga-server` unit is replaced).
+  `karga-agent` systemd unit).
 - **Code layout:** domain, application, ports and adapters (ADR-0020).
