@@ -34,6 +34,8 @@ type Config struct {
 	Wait time.Duration
 	// VolumeImage declares VOLUME VolumePath; empty skips the anonymous volume check.
 	VolumeImage, VolumePath string
+	// Events: the runtime reports what happens to containers (a fake that is fed events skips it).
+	Events bool
 }
 
 // Run exercises rt against the Runtime contract.
@@ -53,6 +55,48 @@ func Run(t *testing.T, rt ports.Runtime, cfg Config) {
 	t.Run("remove image", s.removeImage)
 	t.Run("missing workload", s.missingWorkload)
 	t.Run("workload lifecycle", s.workloadLifecycle)
+	t.Run("events", s.events)
+}
+
+// events: starting, stopping and deleting a workload are reported with its release and name, which
+// the reconciler acts on.
+func (s *suite) events(t *testing.T) {
+	if !s.cfg.Events {
+		t.Skip("the runtime does not report events")
+	}
+	rt, cfg, labels, name := s.rt, s.cfg, s.labels, s.name
+	ctx, cancel := context.WithTimeout(s.ctx, s.cfg.Wait)
+	defer cancel()
+	must(t, rt.EnsureImage(ctx, cfg.Image, "if-not-present", nil))
+	events, err := rt.Events(ctx)
+	must(t, err)
+	req := ports.WorkloadRequest{Name: name("events"), Labels: labels("Workload", "events"), Image: cfg.Image,
+		Command: cfg.SleepCommand, StopTimeout: time.Second}
+	must(t, rt.CreateWorkload(ctx, req))
+	t.Cleanup(func() { _ = rt.DeleteWorkload(s.ctx, req.Name) })
+	must(t, rt.StartWorkload(ctx, req.Name))
+	must(t, rt.StopWorkload(ctx, req.Name, 0))
+	must(t, rt.DeleteWorkload(ctx, req.Name))
+	want := []string{"start", "stop", "destroy"}
+	for len(want) > 0 {
+		select {
+		case e, ok := <-events:
+			if !ok || e.Err != nil {
+				t.Fatalf("the event stream ended: %v (still waiting for %v)", e.Err, want)
+			}
+			if e.Container != req.Name {
+				continue // another test's
+			}
+			if e.Release != s.release {
+				t.Fatalf("event %+v: release %q, want %q", e, e.Release, s.release)
+			}
+			if e.Action == want[0] {
+				want = want[1:]
+			}
+		case <-ctx.Done():
+			t.Fatalf("no %v event for %s", want, req.Name)
+		}
+	}
 }
 
 // suite is one run of the contract: the runtime, its configuration and the release its objects
@@ -236,7 +280,7 @@ func (s *suite) workloadLifecycle(t *testing.T) {
 	req, port := s.appRequest(t, netReq.Name)
 	s.createdWorkload(t, req)
 	s.runningWorkload(t, req, netReq.Name, port)
-	s.workloadNetworks(t, req, netReq.Name)
+	s.workloadNetworks(t, req)
 	s.stoppedWorkload(t, req)
 
 	req.Name = name("hostnet")
@@ -341,16 +385,17 @@ func (s *suite) runningWorkload(t *testing.T, req ports.WorkloadRequest, net str
 }
 
 // workloadNetworks: a running workload's networks change, with aliases or a fixed address.
-func (s *suite) workloadNetworks(t *testing.T, req ports.WorkloadRequest, net string) {
+func (s *suite) workloadNetworks(t *testing.T, req ports.WorkloadRequest) {
 	rt, ctx, labels, name := s.rt, s.ctx, s.labels, s.name
-	// Network membership can be changed while the container runs.
-	must(t, rt.DisconnectNetwork(ctx, req.Name, net))
-	must(t, rt.DisconnectNetwork(ctx, req.Name, net))
-	must(t, rt.ConnectNetwork(ctx, req.Name, net, []string{"app"}, ""))
+	// A running workload is connected to one more network, with aliases.
+	more := ports.NetworkRequest{Name: name("more"), Labels: labels("Network", "more"), Driver: "bridge"}
+	must(t, rt.CreateNetwork(ctx, more))
+	t.Cleanup(func() { _ = rt.DeleteNetwork(ctx, more.Name) })
+	must(t, rt.ConnectNetwork(ctx, req.Name, more.Name, []string{"app"}, ""))
 
 	// A network with its own subnet and inter-container traffic off; a fixed address on it.
 	edge := ports.NetworkRequest{Name: name("edge"), Labels: labels("Network", "edge"), Driver: "bridge", Internal: true,
-		Subnet: "10.231." + strconv.Itoa(os.Getpid()%250) + ".0/24", Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"}}
+		Subnet: "10.231." + strconv.Itoa(os.Getpid()%250) + ".0/24", Isolated: true}
 	must(t, rt.CreateNetwork(ctx, edge))
 	t.Cleanup(func() { _ = rt.DeleteNetwork(ctx, edge.Name) })
 	ip := strings.TrimSuffix(edge.Subnet, "0/24") + "9"
@@ -358,7 +403,6 @@ func (s *suite) workloadNetworks(t *testing.T, req ports.WorkloadRequest, net st
 	if st, err := rt.GetWorkload(ctx, req.Name); err != nil || st.IPs[edge.Name] != ip {
 		t.Fatalf("address on %s: %v, %v", edge.Name, st.IPs, err)
 	}
-	must(t, rt.DisconnectNetwork(ctx, req.Name, edge.Name))
 }
 
 // stoppedWorkload: stopped, it exits; deleted, it is gone (twice is no error).

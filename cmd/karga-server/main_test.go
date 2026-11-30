@@ -20,6 +20,11 @@ func TestRun(t *testing.T) {
 	if err := run([]string{"-h"}, &out, &errOut); !errors.Is(err, flag.ErrHelp) || !strings.Contains(errOut.String(), "-home") {
 		t.Fatalf("-h: %v", err)
 	}
+	for _, args := range []string{"--reconcile-interval=-1s", "--shutdown-grace=-1s"} {
+		if err := run([]string{args}, &out, &errOut); !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "negative") {
+			t.Errorf("%s: %v, want a usage error", args, err)
+		}
+	}
 	home := t.TempDir()
 	for args, want := range map[string]string{
 		"--edge-subnet 10.0.0.0/8": "edge",

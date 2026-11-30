@@ -40,10 +40,10 @@ type run struct {
 
 // report records the outcome of a change's step and wraps its error with the change.
 func (r *run) report(ctx context.Context, c Change, action string, err error) error {
-	st := release.Step{Kind: c.Kind, Name: c.Name, Action: action, Status: StepDone}
+	st := release.Step{Kind: c.Kind, Name: c.Name, Action: action, Status: release.StepDone}
 	switch {
 	case err != nil:
-		st.Status, st.Error = StepFailed, err.Error()
+		st.Status, st.Error = release.StepFailed, err.Error()
 		progress(ctx, c.Kind, c.Name, PhaseFailed, "%s: %v", action, err)
 	case r.pending(c):
 		// A recreated workload is done once it is ready: waitChanged says so.
@@ -310,7 +310,7 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 			touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
 			r.disrupted = r.disrupted || touched
 			if rerr != nil && !touched {
-				_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: StepKept, Error: rerr.Error()})
+				_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: release.StepKept, Error: rerr.Error()})
 				err := fmt.Errorf("%s %q: %w (the previous container is still running)", c.Kind, c.Name, rerr)
 				// Workloads recreated earlier in this plan are waited for like on success: ones that do not
 				// become ready are stopped and reported failed, so the next plan recreates them.
@@ -322,9 +322,30 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 		r.disrupted = true
 		err = r.recreateWorkload(ctx, c, s, lbl)
 		r.changed = append(r.changed, c)
+		if err == nil {
+			err = r.routeRecreated(ctx, c)
+		}
 	}
 	// Config and Secret have no runtime object: they were materialized in prepare.
 	return r.report(ctx, c, c.Action, err)
+}
+
+// routeRecreated points the release proxy at a recreated workload as soon as it runs: no other
+// container serves it, and its alias is its revision's, which the proxy may not route to yet (an
+// upgrade that left the workload as it was kept the old one). Waiting for its health check left its
+// Services unreachable all that time, and for good when it did not get ready. A plan that changes the
+// proxy itself routes once it is up (proxyUp).
+func (r *run) routeRecreated(ctx context.Context, c Change) error {
+	used := false
+	for _, s := range r.svcs.svc {
+		used = used || s.Workload == c.Name
+	}
+	if !used || slices.ContainsFunc(r.req.Plan.Changes, func(p Change) bool {
+		return p.Kind == KindProxy && (p.Action == ActionCreate || p.Action == ActionUpdate)
+	}) {
+		return nil
+	}
+	return r.e.writeProxy(ctx, r.rt, r.req, r.svcs, nil)
 }
 
 // routeProxy points the release proxy at what runs now and waits until it routes there.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,15 +18,18 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
 // Dir holds the gateway's configuration and admin socket.
-func Dir(home string) string { return filepath.Join(home, "gateway") }
+func Dir(home string) string { return homedir.Layout(home).Gateway() }
 
 // exposeFile lists what a release exposes (exposeData). It lives in the release proxy's directory, so
 // changing a host or path rewrites a file instead of recreating the proxy container.
-func exposeFile(home, rel string) string { return filepath.Join(home, "proxies", rel, "expose.yaml") }
+func exposeFile(home, rel string) string {
+	return filepath.Join(homedir.Layout(home).Proxies(rel), "expose.yaml")
+}
 
 // readExpose reads what a release exposes; a release without the file exposes nothing.
 func readExpose(home, rel string) (string, []Route, error) {
@@ -136,38 +140,76 @@ func writeFile(path string, data []byte) error {
 	return fsutil.WriteFile(path, data, 0o600)
 }
 
-// Lock serializes gateway updates of releases deployed at once (release locks are per release). It
-// waits until the gateway is free or ctx ends.
-func Lock(ctx context.Context, home string) (func(), error) {
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return nil, err
+// Lock serializes gateway updates of releases deployed at once (release locks are per release),
+// in this process (a semaphore per home) and against another (a file lock). It waits until the
+// gateway is free or ctx ends. The returned context carries the lock: a call made with it under the
+// lock (an Expose's undo, a Sync) does not take it again, as it would wait for itself for ever.
+func Lock(ctx context.Context, home string) (context.Context, func(), error) {
+	if held, _ := ctx.Value(heldKey{}).(string); held == home {
+		return ctx, func() {}, nil
 	}
-	f, err := os.OpenFile(filepath.Join(home, "gateway.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	sem := semaphore(home)
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
+	}
+	release := func() { <-sem }
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		release()
+		return nil, nil, err
+	}
+	f, err := os.OpenFile(homedir.Layout(home).GatewayLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		release()
+		return nil, nil, err
 	}
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return func() { _ = f.Close() }, nil // closing releases the lock
+			// Closing the file releases the file lock.
+			return context.WithValue(ctx, heldKey{}, home), func() { _ = f.Close(); release() }, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			_ = f.Close()
-			return nil, fmt.Errorf("lock the gateway: %w", err)
+			release()
+			return nil, nil, fmt.Errorf("lock the gateway: %w", err)
 		}
-		select {
+		select { // another process holds it
 		case <-ctx.Done():
 			_ = f.Close()
-			return nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
+			release()
+			return nil, nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
 
+// heldKey marks a context whose caller holds the gateway lock of the home it names.
+type heldKey struct{}
+
+var (
+	semsMu sync.Mutex
+	sems   = map[string]chan struct{}{}
+)
+
+// semaphore is home's in-process gateway lock.
+func semaphore(home string) chan struct{} {
+	if abs, err := filepath.Abs(home); err == nil {
+		home = abs
+	}
+	semsMu.Lock()
+	defer semsMu.Unlock()
+	if sems[home] == nil {
+		sems[home] = make(chan struct{}, 1)
+	}
+	return sems[home]
+}
+
 // The gateway settings are revisions karga keeps (D40): $KARGA_HOME/gateway-settings/<n>.yaml,
 // each a document (kind Gateway), and history.yaml, who applied each and how. The highest is in
 // force; the last keepRevisions are kept.
-func settingsDir(home string) string { return filepath.Join(home, "gateway-settings") }
+func settingsDir(home string) string { return homedir.Layout(home).GatewaySettings() }
 func historyPath(home string) string { return filepath.Join(settingsDir(home), "history.yaml") }
 func revisionPath(home string, n int) string {
 	return filepath.Join(settingsDir(home), strconv.Itoa(n)+".yaml")

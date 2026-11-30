@@ -1,17 +1,15 @@
 package filestore
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -83,48 +81,69 @@ func (f operationFile) operation() release.Operation {
 		PID: f.PID, Hostname: f.Hostname, Actor: f.Actor, Options: f.Options.options(), Steps: f.Steps, Error: f.Error, Downtime: f.Downtime, StartedAt: f.StartedAt, FinishedAt: f.FinishedAt}
 }
 
-func operationsPath(rel string) string { return "operations/" + rel + ".yaml" }
+// Operations are kept one file each, with a marker naming the one running:
+//
+//	operations/<release>/<id>.yaml    one operation
+//	operations/<release>/running.yaml the id of the running one (a hint: the operation's file decides)
+//
+// BeginOperation writes the marker before the operation, so an operation is never running without
+// it; a marker left by a crash names a missing or finished operation and means nothing runs.
+func opDir(rel string) string { return "operations/" + rel }
+func opPath(rel string, id int64) string {
+	return opDir(rel) + "/" + strconv.FormatInt(id, 10) + ".yaml"
+}
+func runningPath(rel string) string { return opDir(rel) + "/running.yaml" }
 
-// operations reads a release's operations, oldest first.
-func (s *Store) operations(rel string) ([]release.Operation, error) {
-	data, err := s.read(operationsPath(rel))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+type runningFile struct {
+	ID int64 `yaml:"id"`
+}
+
+func (s *Store) readOp(rel string, id int64) (release.Operation, error) {
+	var f operationFile
+	if err := s.readYAML(opPath(rel, id), &f); err != nil {
+		return release.Operation{}, err
 	}
+	return f.operation(), nil
+}
+
+func (s *Store) writeOp(op release.Operation) error {
+	data, err := encode(toFile(op))
+	if err != nil {
+		return err
+	}
+	return s.commit(opPath(op.Release, op.ID), data)
+}
+
+// ids returns the ids of rel's operations, ascending.
+func (s *Store) ids(rel string) ([]int64, error) {
+	names, err := s.list(opDir(rel))
 	if err != nil {
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var out []release.Operation
-	for {
-		var f operationFile
-		if err := dec.Decode(&f); errors.Is(err, io.EOF) {
-			return out, nil
-		} else if err != nil {
-			return nil, fmt.Errorf("%s: %w", s.path(operationsPath(rel)), err)
+	var out []int64
+	for _, n := range names {
+		if id, err := strconv.ParseInt(strings.TrimSuffix(n, ".yaml"), 10, 64); err == nil && strings.HasSuffix(n, ".yaml") {
+			out = append(out, id)
 		}
-		out = append(out, f.operation())
 	}
+	slices.Sort(out)
+	return out, nil
 }
 
-// saveOperations replaces a release's operations, keeping the newest keepOperations.
-func (s *Store) saveOperations(rel string, ops []release.Operation) error {
-	if len(ops) > keepOperations {
-		ops = ops[len(ops)-keepOperations:]
+// running returns rel's running operation, or fs.ErrNotExist.
+func (s *Store) running(rel string) (release.Operation, error) {
+	var m runningFile
+	if err := s.readYAML(runningPath(rel), &m); err != nil {
+		return release.Operation{}, err
 	}
-	var buf bytes.Buffer
-	for _, op := range ops {
-		data, err := encode(toFile(op))
-		if err != nil {
-			return err
-		}
-		buf.WriteString("---\n")
-		buf.Write(data)
+	op, err := s.readOp(rel, m.ID)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && op.Status != release.OperationRunning {
+		return release.Operation{}, fs.ErrNotExist
 	}
-	return s.commit(operationsPath(rel), buf.Bytes())
+	return op, err
 }
 
-// updateOperation changes the operation id of rel with fn. Only rel's file is read: another
+// updateOperation changes the operation id of rel with fn. Only rel's files are read: another
 // release's, even unreadable, does not stand in the way.
 func (s *Store) updateOperation(rel string, id int64, fn func(*release.Operation)) error {
 	if err := checkRelease(rel); err != nil {
@@ -135,21 +154,29 @@ func (s *Store) updateOperation(rel string, id int64, fn func(*release.Operation
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ops, err := s.operations(rel)
+	op, err := s.readOp(rel, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("operation %d of %s: %w", id, rel, ports.ErrNotFound)
+	}
 	if err != nil {
 		return err
 	}
-	for i := range ops {
-		if ops[i].ID == id {
-			fn(&ops[i])
-			return s.saveOperations(rel, ops)
-		}
+	fn(&op)
+	if err := s.writeOp(op); err != nil {
+		return err
 	}
-	return fmt.Errorf("operation %d of %s: %w", id, rel, ports.ErrNotFound)
+	if op.Status == release.OperationRunning {
+		return nil
+	}
+	var m runningFile
+	if err := s.readYAML(runningPath(rel), &m); err == nil && m.ID == id {
+		return s.commit(runningPath(rel), nil)
+	}
+	return nil
 }
 
 // BeginOperation implements ports.StateStore.
-func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunning func(release.Operation) error) (int64, error) {
+func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunning func(*release.Operation) error) (int64, error) {
 	if err := checkRelease(op.Release); err != nil {
 		return 0, err
 	}
@@ -158,22 +185,23 @@ func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunnin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ops, err := s.operations(op.Release)
-	if err != nil {
+	switch running, err := s.running(op.Release); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
 		return 0, err
-	}
-	for i := len(ops) - 1; i >= 0; i-- {
-		if ops[i].Status != release.OperationRunning {
-			continue
-		}
-		if onRunning == nil {
-			return 0, fmt.Errorf("release %s has a running %s operation (id %d)", op.Release, ops[i].Type, ops[i].ID)
-		}
-		if err := onRunning(ops[i]); err != nil {
+	case onRunning == nil:
+		return 0, fmt.Errorf("release %s has a running %s operation (id %d)", op.Release, running.Type, running.ID)
+	default:
+		if err := onRunning(&running); err != nil {
 			return 0, err
 		}
-		ops[i].Status, ops[i].FinishedAt = release.OperationAborted, time.Now()
-		break
+		if running.Status == release.OperationRunning {
+			return 0, fmt.Errorf("release %s: operation %d left running", op.Release, running.ID)
+		}
+		running.FinishedAt = time.Now()
+		if err := s.writeOp(running); err != nil {
+			return 0, err
+		}
 	}
 	var next struct {
 		ID int64 `yaml:"id"`
@@ -190,11 +218,34 @@ func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunnin
 	if err != nil {
 		return 0, err
 	}
-	// The counter goes first: a crash before the operation is written only skips an id.
+	// The counter goes first (a crash only skips an id), then the marker (a crash leaves it naming
+	// nothing), then the operation.
 	if err := s.commit("next-operation.yaml", data); err != nil {
 		return 0, err
 	}
-	return op.ID, s.saveOperations(op.Release, append(ops, op))
+	if data, err = encode(runningFile{ID: op.ID}); err != nil {
+		return 0, err
+	}
+	if err := s.commit(runningPath(op.Release), data); err != nil {
+		return 0, err
+	}
+	if err := s.writeOp(op); err != nil {
+		return 0, err
+	}
+	return op.ID, s.prune(op.Release)
+}
+
+// prune removes rel's oldest operations beyond keepOperations.
+func (s *Store) prune(rel string) error {
+	ids, err := s.ids(rel)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids[:max(0, len(ids)-keepOperations)] {
+		errs = append(errs, s.commit(opPath(rel, id), nil))
+	}
+	return errors.Join(errs...)
 }
 
 // FinishOperation implements ports.StateStore.
@@ -204,7 +255,7 @@ func (s *Store) FinishOperation(_ context.Context, op release.Operation) error {
 	})
 }
 
-// SaveOperationSteps implements ports.StateStore.
+// SaveOperationSteps implements ports.StateStore: only the operation's own file is written.
 func (s *Store) SaveOperationSteps(_ context.Context, rel string, id int64, steps []release.Step) error {
 	return s.updateOperation(rel, id, func(o *release.Operation) { o.Steps = steps })
 }
@@ -214,20 +265,31 @@ func (s *Store) RunningOperation(_ context.Context, rel string) (release.Operati
 	if err := checkRelease(rel); err != nil {
 		return release.Operation{}, err
 	}
-	ops, err := s.operations(rel)
-	if err != nil {
-		return release.Operation{}, err
+	op, err := s.running(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return release.Operation{}, fmt.Errorf("running operation of %s: %w", rel, ports.ErrNotFound)
 	}
-	for i := len(ops) - 1; i >= 0; i-- {
-		if ops[i].Status == release.OperationRunning {
-			return ops[i], nil
+	return op, err
+}
+
+// RunningOperations implements ports.StateStore: of every release, gone ones included. A release
+// whose files cannot be read is left out.
+func (s *Store) RunningOperations(context.Context) ([]release.Operation, error) {
+	rels, err := s.dirs("operations")
+	if err != nil {
+		return nil, err
+	}
+	var out []release.Operation
+	for _, rel := range rels {
+		if op, err := s.running(rel); err == nil {
+			out = append(out, op)
 		}
 	}
-	return release.Operation{}, fmt.Errorf("running operation of %s: %w", rel, ports.ErrNotFound)
+	return out, nil
 }
 
 // ListOperations implements ports.StateStore: newest first, at most limit (default 100), only those
-// with an id above afterID, of release rel or of every release ("").
+// with an id above afterID, of release rel or of every release (""). Only those listed are read.
 func (s *Store) ListOperations(_ context.Context, rel string, afterID int64, limit int) ([]release.Operation, error) {
 	if rel != "" {
 		if err := checkRelease(rel); err != nil {
@@ -237,31 +299,43 @@ func (s *Store) ListOperations(_ context.Context, rel string, afterID int64, lim
 	if limit <= 0 {
 		limit = 100
 	}
-	files := []string{rel + ".yaml"}
+	rels := []string{rel}
 	if rel == "" {
 		var err error
-		if files, err = s.list("operations"); err != nil {
+		if rels, err = s.dirs("operations"); err != nil {
 			return nil, err
 		}
 	}
+	type ref struct {
+		rel string
+		id  int64
+	}
+	var refs []ref
+	for _, r := range rels {
+		ids, err := s.ids(r)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if id > afterID {
+				refs = append(refs, ref{r, id})
+			}
+		}
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].id > refs[j].id })
 	var out []release.Operation
-	for _, f := range files {
-		ops, err := s.operations(strings.TrimSuffix(f, ".yaml"))
+	for _, r := range refs {
+		if len(out) == limit {
+			break
+		}
+		op, err := s.readOp(r.rel, r.id)
 		if err != nil && rel == "" {
 			continue // every release's: an unreadable file hides its own only ('karga events <release>' says why)
 		}
 		if err != nil {
 			return nil, err
 		}
-		for _, op := range ops {
-			if op.ID > afterID {
-				out = append(out, op)
-			}
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
-	if len(out) > limit {
-		out = out[:limit]
+		out = append(out, op)
 	}
 	return out, nil
 }

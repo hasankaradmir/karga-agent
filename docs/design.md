@@ -161,10 +161,12 @@ The state is YAML files under `$KARGA_HOME/state` (ADR-0017), mode 0600 in 0700 
 | `releases/<r>/release.yaml` | name, package, status, current revision |
 | `releases/<r>/revisions/<n>.yaml` | immutable: package digest, values (writeOnly redacted), rendered manifest (secret values as digests), notes, status |
 | `releases/<r>/resources/<kind>_<name>.yaml` | what is applied now: runtime name, spec, digest |
-| `operations/<r>.yaml` | the release's newest 200 operations with their steps, PID, hostname and user; kept after an uninstall (an audit record), so a release installed again lists the earlier ones too, while its status counts repairs since it was created |
+| `operations/<r>/<id>.yaml` | one of the release's newest 200 operations with its steps, PID, hostname and user; kept after an uninstall (an audit record) for 90 days after the newest ended, so a release installed again lists the earlier ones too, while its status counts repairs since it was created |
+| `operations/<r>/running.yaml` | the id of the release's running operation (a hint: the operation's own file says whether it runs) |
 
 Files are replaced atomically; a transaction writes the release file last, so a crash leaves at
-most unreferenced files. `version.yaml` holds the format version; a newer one is refused. A release
+most unreferenced files. `version.yaml` holds the format version; a newer one is refused, an older one converted at start
+(format 1 kept a release's operations in one file). A release
 file that cannot be read, or lacks its name or status (cut short by a disk error or a hand edit),
 stops only its release: it is listed as `unreadable` (its status says why), the reconciler leaves
 it alone, and an operation reads and writes only its own release's file.

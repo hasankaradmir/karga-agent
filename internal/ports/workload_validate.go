@@ -6,10 +6,13 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/hasankaradmir/karga-sdk/resource"
 )
 
-// RestartPolicies are the restart policies a WorkloadRequest may ask for; "" is "never".
-var RestartPolicies = []string{"", "always", "on-failure", "unless-stopped", "never"}
+// RestartPolicies are the restart policies a WorkloadRequest may ask for: a Workload's, and ""
+// ("never").
+var RestartPolicies = append([]string{""}, resource.RestartPolicies...)
 
 // Validate checks r as every Runtime does before it creates anything, so that a fake runtime
 // refuses what Docker refuses: the error wraps ErrInvalid.
@@ -22,16 +25,16 @@ func (r WorkloadRequest) Validate() error {
 		errs = append(errs, errors.New("a workload on the host network has no networks or ports"))
 	}
 	for _, p := range r.Ports {
-		if p.ContainerPort < 1 || p.ContainerPort > 65535 {
+		if !resource.ValidPort(p.ContainerPort) {
 			errs = append(errs, fmt.Errorf("invalid port %d", p.ContainerPort))
 		}
-		if !slices.Contains([]string{"tcp", "udp", "sctp"}, strings.ToLower(p.Protocol)) {
+		if !slices.Contains(resource.Protocols, strings.ToLower(p.Protocol)) {
 			errs = append(errs, fmt.Errorf("port %d: invalid protocol %q", p.ContainerPort, p.Protocol))
 		}
 		if p.HostPort == 0 {
 			continue
 		}
-		if p.HostPort < 1 || p.HostPort > 65535 {
+		if !resource.ValidPort(p.HostPort) {
 			errs = append(errs, fmt.Errorf("invalid host port %d", p.HostPort))
 		}
 		if _, err := netip.ParseAddr(p.HostIP); err != nil {

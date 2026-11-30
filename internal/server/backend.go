@@ -6,11 +6,13 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-sdk/api"
+	apiserver "github.com/hasankaradmir/karga-sdk/api/server"
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -23,7 +25,7 @@ type Backend struct {
 	reads      *releases.Reads
 	containers *releases.Containers
 	volumes    *releases.Volumes
-	gateway    *releases.Gateway
+	gateway    *gatewaysettings.Service
 	streams    context.Context
 }
 
@@ -47,7 +49,9 @@ var _ api.Backend = Backend{}
 
 // wait lets the service stop waiting for a busy release when the client goes away: the API runs
 // mutations on a context that is not canceled then, and gives the client's with ClientContext.
-func wait(ctx context.Context) context.Context { return releases.WithWait(ctx, api.ClientContext(ctx)) }
+func wait(ctx context.Context) context.Context {
+	return releases.WithWait(ctx, apiserver.ClientContext(ctx))
+}
 
 func common(o api.CommonOptions) releases.CommonOptions {
 	return releases.CommonOptions{DryRun: o.DryRun, Timeout: time.Duration(o.Timeout), HistoryMax: o.HistoryMax, Force: o.Force, DeleteVolumes: o.DeleteVolumes}
@@ -134,10 +138,10 @@ func (b Backend) Status(ctx context.Context, req api.ReleaseRequest) (*api.Statu
 	out := &api.StatusReport{Release: wireRelease(rep.Release), Orphans: rep.Orphans, Interrupted: rep.Interrupted,
 		Resources: wireAllEmpty(rep.Resources, func(r releases.ResourceStatus) api.ResourceStatus {
 			return api.ResourceStatus{Kind: r.Kind, Name: r.Name, RuntimeName: r.RuntimeName, Revision: r.Revision,
-				Desired: r.Desired, Actual: r.Actual, Health: r.Health, Backend: r.Backend, Restarts: r.Restarts, OOMKilled: r.OOMKilled}
+				Desired: api.DesiredState(r.Desired), Actual: api.ActualState(r.Actual), Health: api.Health(r.Health), Backend: r.Backend, Restarts: r.Restarts, OOMKilled: r.OOMKilled}
 		})}
 	if rc := rep.Reconcile; rc != nil {
-		out.Reconcile = &api.ReconcileStatus{Last: rc.Last, Status: rc.Status, Error: rc.Error, GaveUp: rc.GaveUp}
+		out.Reconcile = &api.ReconcileStatus{Last: rc.Last, Status: api.OperationStatus(rc.Status), Error: rc.Error, GaveUp: rc.GaveUp}
 	}
 	return out, err
 }
@@ -150,7 +154,7 @@ func (b Backend) Diff(ctx context.Context, req api.DiffRequest) (*api.RevisionDi
 	}
 	return &api.RevisionDiff{Release: d.Release, From: d.From, To: d.To, Package: wireFields(d.Package), Values: wireFields(d.Values),
 		Resources: wireAllEmpty(d.Resources, func(r deployment.ResourceDiff) api.ResourceDiff {
-			return api.ResourceDiff{Kind: r.Kind, Name: r.Name, Action: r.Action, Fields: wireFields(r.Fields)}
+			return api.ResourceDiff{Kind: r.Kind, Name: r.Name, Action: api.Action(r.Action), Fields: wireFields(r.Fields)}
 		})}, err
 }
 
@@ -230,25 +234,33 @@ func (b Backend) Resume(ctx context.Context, req api.ReleaseRequest) error {
 	return b.lifecycle.Pause(wait(ctx), req.Name, false)
 }
 
+// WatchEvents implements api.Backend: Events, looked at every half second, in the server.
+func (b Backend) WatchEvents(ctx context.Context, req api.EventsRequest, send func(api.Operation) error) error {
+	return api.PollEvents(ctx, b, req, watchEvery, send)
+}
+
+// watchEvery is how often WatchEvents looks at the operations.
+var watchEvery = 500 * time.Millisecond
+
 // Events implements api.Backend.
 func (b Backend) Events(ctx context.Context, req api.EventsRequest) ([]api.Operation, error) {
 	ops, err := b.reads.Operations(ctx, req.Name, req.AfterID, req.Limit)
 	return wireAll(ops, func(o release.Operation) api.Operation {
-		return api.Operation{ID: o.ID, Release: o.Release, Type: o.Type, Revision: o.Revision, Status: string(o.Status),
+		return api.Operation{ID: o.ID, Release: o.Release, Type: api.OperationType(o.Type), Revision: o.Revision, Status: api.OperationStatus(o.Status),
 			Actor: o.Actor, Steps: wireAll(o.Steps, wireStep), Error: o.Error, Downtime: api.Duration(o.Downtime), StartedAt: o.StartedAt, FinishedAt: o.FinishedAt}
 	}), err
 }
 
-// GatewayRoutes implements api.Backend.
-func (b Backend) GatewayRoutes(ctx context.Context) ([]api.Exposed, error) {
+// ListGatewayRoutes implements api.Backend.
+func (b Backend) ListGatewayRoutes(ctx context.Context) ([]api.Exposed, error) {
 	routes, err := b.gateway.Routes(ctx)
 	return wireAll(routes, func(e gateway.Exposed) api.Exposed {
 		return api.Exposed{Listener: e.Listener, Route: e.Route, Release: e.Release, Service: e.Service, Upstream: e.Upstream}
 	}), err
 }
 
-// GatewayHealth implements api.Backend.
-func (b Backend) GatewayHealth(ctx context.Context) (api.State, error) {
+// GetGatewayHealth implements api.Backend.
+func (b Backend) GetGatewayHealth(ctx context.Context) (api.State, error) {
 	st, err := b.gateway.Health(ctx)
 	return api.State{Container: st.Container, Ready: st.Ready, Version: st.Version, Image: st.Image, Listen: st.Listen,
 		AccessLog: st.AccessLog, Revision: st.Revision, Error: st.Error}, err
@@ -272,14 +284,14 @@ func (b Backend) ApplyGateway(ctx context.Context, req api.GatewayApplyRequest) 
 	return gatewayRevision(rev), nil
 }
 
-// ExportGateway implements api.Backend.
-func (b Backend) ExportGateway(_ context.Context, req api.GatewayExportRequest) (api.GatewayDocument, error) {
+// GetGateway implements api.Backend.
+func (b Backend) GetGateway(_ context.Context, req api.GatewayGetRequest) (api.GatewayDocument, error) {
 	data, err := b.gateway.Export(req.Revision)
 	return api.GatewayDocument{Content: data}, err
 }
 
-// GatewayHistory implements api.Backend.
-func (b Backend) GatewayHistory(context.Context) ([]api.GatewayRevision, error) {
+// ListGatewayHistory implements api.Backend.
+func (b Backend) ListGatewayHistory(context.Context) ([]api.GatewayRevision, error) {
 	revs, err := b.gateway.History()
 	return wireAllEmpty(revs, gatewayRevision), err
 }
@@ -288,22 +300,22 @@ func gatewayRevision(r gateway.SettingsRevision) api.GatewayRevision {
 	return api.GatewayRevision{Revision: r.Revision, Time: r.Time, Actor: r.Actor, Source: r.Source}
 }
 
-// GatewaySettings implements api.Backend.
-func (b Backend) GatewaySettings(ctx context.Context) (api.Settings, map[string][]string, error) {
+// GetGatewaySettings implements api.Backend.
+func (b Backend) GetGatewaySettings(ctx context.Context) (api.GatewaySettings, error) {
 	g, users, err := b.gateway.Settings(ctx)
-	return api.Settings{Listen: g.Listen, AccessLog: g.AccessLog,
+	return api.GatewaySettings{Settings: api.Settings{Listen: g.Listen, AccessLog: g.AccessLog,
 		Listeners: wireAllEmpty(g.Listeners, func(l gateway.Listener) api.Listener {
-			return api.Listener{Name: l.Name, Port: l.Port, Protocol: l.Protocol, ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
-		})}, users, err
+			return api.Listener{Name: l.Name, Port: l.Port, Protocol: api.Protocol(l.Protocol), ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
+		})}, Users: users}, err
 }
 
 func wireResult(r *releases.Result) *api.Result {
 	if r == nil {
 		return nil
 	}
-	return &api.Result{Release: r.Release, Revision: r.Revision, From: r.From, Status: r.Status, DryRun: r.DryRun, NoOp: r.NoOp,
+	return &api.Result{Release: r.Release, Revision: r.Revision, From: r.From, Status: api.ReleaseStatus(r.Status), DryRun: r.DryRun, NoOp: r.NoOp,
 		Warnings: r.Warnings, Notes: r.Notes, Plan: api.Plan{Changes: wireAllEmpty(r.Plan, func(c deployment.Summary) api.Change {
-			return api.Change{Kind: c.Kind, Name: c.Name, Action: c.Action, Fields: wireFields(c.Fields),
+			return api.Change{Kind: c.Kind, Name: c.Name, Action: api.Action(c.Action), Fields: wireFields(c.Fields),
 				Strategy: c.Strategy, StrategyReason: c.StrategyReason, Notice: c.Notice}
 		})}}
 }
@@ -316,17 +328,17 @@ func wireFields(fs []deployment.FieldChange) []api.FieldChange {
 
 func wireRelease(r release.Release) api.Release {
 	return api.Release{Name: r.Name, PackageName: r.PackageName, PackageVersion: r.PackageVersion,
-		CurrentRevision: r.CurrentRevision, Status: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Paused: r.Paused}
+		CurrentRevision: r.CurrentRevision, Status: api.ReleaseStatus(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Paused: r.Paused}
 }
 
 func wireRevision(r release.Revision) api.Revision {
 	return api.Revision{Release: r.Release, Number: r.Number, PackageName: r.PackageName, PackageVersion: r.PackageVersion,
 		PackageDigest: r.PackageDigest, ValuesDigest: r.ValuesDigest, ManifestDigest: r.ManifestDigest,
-		Status: string(r.Status), Description: r.Description, CreatedAt: r.CreatedAt}
+		Status: api.RevisionStatus(r.Status), Description: r.Description, CreatedAt: r.CreatedAt}
 }
 
 func wireStep(s release.Step) api.Step {
-	return api.Step{Kind: s.Kind, Name: s.Name, Action: s.Action, Status: s.Status, Error: s.Error}
+	return api.Step{Kind: s.Kind, Name: s.Name, Action: s.Action, Status: api.StepStatus(s.Status), Error: s.Error}
 }
 
 // wireAllEmpty maps a list that JSON shows as [] when it is empty, never null.

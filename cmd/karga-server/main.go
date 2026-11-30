@@ -63,6 +63,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return usageError{err}
 	}
+	if *interval < 0 {
+		return usageError{fmt.Errorf("--reconcile-interval %s: must not be negative (0: only on container events)", *interval)}
+	}
+	if *grace < 0 {
+		return usageError{fmt.Errorf("--shutdown-grace %s: must not be negative", *grace)}
+	}
 	if *showVersion {
 		v := version.Current()
 		_, err := fmt.Fprintf(stdout, "karga-server %s (commit %s, %s)\n", v.Version, v.Commit, v.GoVersion)

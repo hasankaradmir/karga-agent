@@ -14,6 +14,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/api"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -29,7 +30,7 @@ func start(t *testing.T, home string) *api.Client {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "karga.sock")
-	s, err := New(context.Background(), Config{Home: home, Socket: sock, ReconcileInterval: -1}, fakeruntime.New().WithGateway())
+	s, err := New(context.Background(), Config{Home: home, Socket: sock, NoReconcile: true}, fakeruntime.New().WithGateway())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,28 +108,33 @@ func TestServeThroughTheAPI(t *testing.T) {
 func TestOneServerPerHome(t *testing.T) {
 	home := t.TempDir()
 	start(t, home)
-	if _, err := New(context.Background(), Config{Home: home, Socket: filepath.Join(t.TempDir(), "s"), ReconcileInterval: -1}, fakeruntime.New()); err == nil {
+	if _, err := New(context.Background(), Config{Home: home, Socket: filepath.Join(t.TempDir(), "s"), NoReconcile: true}, fakeruntime.New()); err == nil {
 		t.Fatal("a second server on the same home was not refused")
 	}
 }
 
 func TestClassify(t *testing.T) {
 	for _, tc := range []struct {
-		err  error
-		want error
+		err    error
+		want   error
+		reason api.Reason
 	}{
-		{fmt.Errorf("x: %w", ports.ErrNotFound), api.ErrNotFound},
-		{fmt.Errorf("x: %w", ports.ErrInvalid), api.ErrInvalid},
-		{fmt.Errorf("pull: %w", ports.ErrImageNotFound), api.ErrNotFound},
-		{releases.ErrLocked, api.ErrConflict},
-		{releases.ErrInterrupted, api.ErrConflict},
-		{releases.ErrExists, api.ErrConflict},
-		{ports.ErrPortInUse, api.ErrConflict},
-		{ports.ErrConflict, api.ErrConflict},
-		{errors.New("anything else"), nil},
+		{fmt.Errorf("x: %w", ports.ErrNotFound), api.ErrNotFound, ""},
+		{fmt.Errorf("x: %w", ports.ErrInvalid), api.ErrInvalid, ""},
+		{fmt.Errorf("x: %w: %w: risk", ports.ErrInvalid, gatewaysettings.ErrNeedsConfirmation), api.ErrInvalid, api.ReasonNeedsConfirmation},
+		{fmt.Errorf("pull: %w", ports.ErrImageNotFound), api.ErrNotFound, ""},
+		{releases.ErrLocked, api.ErrConflict, api.ReasonLocked},
+		{releases.ErrInterrupted, api.ErrConflict, api.ReasonInterrupted},
+		{releases.ErrExists, api.ErrConflict, api.ReasonExists},
+		{ports.ErrPortInUse, api.ErrConflict, api.ReasonPortInUse},
+		{ports.ErrConflict, api.ErrConflict, ""},
+		{fmt.Errorf("list: %w", ports.ErrUnavailable), api.ErrUnavailable, ""},
+		{fmt.Errorf("create: %w", ports.ErrPermission), api.ErrPermission, ""},
+		{errors.New("anything else"), nil, ""},
 	} {
-		if got := classify(tc.err); !errors.Is(got, tc.want) || (tc.want == nil && got != nil) {
-			t.Errorf("classify(%v) = %v, want %v", tc.err, got, tc.want)
+		got := classify(tc.err)
+		if !errors.Is(got, tc.want) || (tc.want == nil && got != nil) || api.ReasonOf(got) != tc.reason {
+			t.Errorf("classify(%v) = %v %q, want %v %q", tc.err, got, api.ReasonOf(got), tc.want, tc.reason)
 		}
 	}
 }
@@ -143,7 +149,7 @@ func TestShutdownEndsLogStreams(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "karga.sock")
-	s, err := New(context.Background(), Config{Home: home, Socket: sock, ReconcileInterval: -1}, fakeruntime.New().WithGateway())
+	s, err := New(context.Background(), Config{Home: home, Socket: sock, NoReconcile: true}, fakeruntime.New().WithGateway())
 	if err != nil {
 		t.Fatal(err)
 	}

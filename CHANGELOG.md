@@ -12,6 +12,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   of API 4 is refused with a message to upgrade it.
 
 ### Added
+- `WatchEvents` streams the operations (`karga events -f`): karga-server looks at them every half
+  second itself, instead of the client asking for up to 10000 every 2 seconds.
+- The operations log names the client that asked (`client=karga/0.2.0`, its User-Agent).
 - A gateway plan has a risk (the user must agree) when a listener starts to serve on an address other
   machines reach: `listener pg opens 192.0.2.1:5432 to other machines`. `karga gateway listener add`
   warned about it.
@@ -44,6 +47,17 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   the gateway. `SetGatewayListener` changes them on an existing listener.
 
 ### Changed
+- **API 6.0 (breaking, karga-sdk):** errors reach the client with a reason (`locked`,
+  `interrupted`, `exists`, `port-in-use`, `needs-confirmation`), and a runtime that cannot be
+  reached or refuses karga-server is reported as such (`unavailable`, `permission`) instead of an
+  internal error.
+- The runtime requests are checked against the SDK's restart policies, protocols and port range;
+  `sctp`, which a package could not ask for anyway, is refused there too.
+- **State format 2** (D48): every operation is its own file (`state/operations/<release>/<id>.yaml`)
+  with a marker for the running one, so a step rewrites only its operation instead of the release's
+  200; karga-server converts a format 1 state at start (an older karga-server refuses format 2).
+  Finding the operations a crash left running no longer depends on how many came after them. A
+  release that is gone keeps its operations for 90 days after the newest one ended.
 - A deployment that prunes old revisions removes their images that no kept revision of any release
   uses (`Runtime.RemoveImage`, never forced: Docker keeps an image a container uses). Images with
   `pullPolicy: never` are never removed. Images used to pile up on the host for ever.
@@ -149,6 +163,30 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A Service whose workload was recreated (a repair, a recreate upgrade) was unreachable until the
+  new container passed its health check, and for good when it did not: the release proxy routes to
+  the alias of the revision a container was created from, an upgrade that left the workload as it
+  was kept the proxy on the older one, and the proxy was only pointed at the new container after it
+  got ready. It is pointed there as soon as the container runs (the soak's 11s redis outage).
+- A recreated backend (a repair, a recreate upgrade) could stay unreachable through its release
+  proxy for about ten seconds after it was running: while it was gone, Docker's DNS passed its name
+  on to the host's resolvers, and a slow one held the proxy's lookup for c-ares' 5 seconds and 4
+  tries. A lookup now gives up after a second, and a failed one is tried again after a second.
+- An install or upgrade whose gateway update failed (the gateway container could not be created,
+  say) hung for good, holding the release and the gateway: undoing the exposure waited for the
+  gateway lock the deploy itself held. The gateway lock is now taken once per caller (its context
+  carries it), and waiting for it in the process no longer polls.
+- An image pull that receives nothing for 2 minutes ends (`no progress for 2m0s`): a registry that
+  stalls held the release, and its lock, for the pull's 30 minutes.
+- A negative `--reconcile-interval` or `--shutdown-grace` is refused (exit 2); a negative
+  interval turned the reconciler off without a word.
+- A repair of one step (starting or restarting a container, syncing the gateway) has a deadline (a
+  minute; a gateway sync the image pull's 5 minutes): the reconciler repairs one release at a time,
+  and a step that hangs held up the others. It is tried again later, with growing pauses.
+- A Docker daemon that takes the connection but does not answer within a call's deadline (2
+  minutes) is reported as an unavailable runtime, like one that refuses the connection: a resume
+  waits for it instead of failing, and the error says `the Docker daemon did not answer in time`.
+  Docker's own "unavailable" errors are reported the same way.
 - At start karga-server removes the half-written temporary files a crash left anywhere in
   `$KARGA_HOME` (`.<file>.tmp-<digits>`): gateway settings, proxy configurations and a revision's
   files, which a container could see in its mounted directory. Only the state's were removed.

@@ -31,7 +31,7 @@ var restartModes = map[string]container.RestartPolicyMode{
 
 // CreateWorkload implements ports.Runtime.
 func (r *Runtime) CreateWorkload(ctx context.Context, req ports.WorkloadRequest) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	if err := req.Validate(); err != nil {
 		return err
@@ -151,7 +151,7 @@ func envList(env map[string]string) []string {
 
 // StartWorkload implements ports.Runtime.
 func (r *Runtime) StartWorkload(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	_, err := r.c.ContainerStart(ctx, name, client.ContainerStartOptions{})
 	err = wrap(err, "start workload "+name)
@@ -163,7 +163,7 @@ func (r *Runtime) StartWorkload(ctx context.Context, name string) error {
 
 // StopWorkload implements ports.Runtime.
 func (r *Runtime) StopWorkload(ctx context.Context, name string, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout+callTimeout)
+	ctx, cancel := bounded(ctx, timeout+callTimeout)
 	defer cancel()
 	var opts client.ContainerStopOptions
 	if timeout > 0 {
@@ -176,7 +176,7 @@ func (r *Runtime) StopWorkload(ctx context.Context, name string, timeout time.Du
 
 // DeleteWorkload implements ports.Runtime.
 func (r *Runtime) DeleteWorkload(ctx context.Context, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	// Anonymous volumes stay too: a recreate moves them to the new container.
 	_, err := r.c.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
@@ -185,7 +185,7 @@ func (r *Runtime) DeleteWorkload(ctx context.Context, name string) error {
 
 // GetWorkload implements ports.Runtime.
 func (r *Runtime) GetWorkload(ctx context.Context, name string) (ports.WorkloadStatus, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	res, err := r.c.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 	if err != nil {
@@ -336,7 +336,7 @@ func (r *Runtime) ImportPath(ctx context.Context, workload, dir string, rd io.Re
 
 // ConnectNetwork implements ports.Runtime.
 func (r *Runtime) ConnectNetwork(ctx context.Context, workload, net string, aliases []string, ip string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := bounded(ctx, callTimeout)
 	defer cancel()
 	ep := &network.EndpointSettings{Aliases: aliases}
 	if ip != "" {
@@ -348,15 +348,4 @@ func (r *Runtime) ConnectNetwork(ctx context.Context, workload, net string, alia
 	}
 	_, err := r.c.NetworkConnect(ctx, net, client.NetworkConnectOptions{Container: workload, EndpointConfig: ep})
 	return wrap(err, fmt.Sprintf("connect workload %s to network %s", workload, net))
-}
-
-// DisconnectNetwork implements ports.Runtime.
-func (r *Runtime) DisconnectNetwork(ctx context.Context, workload, net string) error {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	_, err := r.c.NetworkDisconnect(ctx, net, client.NetworkDisconnectOptions{Container: workload})
-	if err != nil && strings.Contains(err.Error(), "is not connected") {
-		return nil
-	}
-	return wrap(err, fmt.Sprintf("disconnect workload %s from network %s", workload, net))
 }

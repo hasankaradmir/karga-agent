@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
 
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -34,8 +34,7 @@ type EdgeRuntime interface {
 func EnsureEdge(ctx context.Context, rt EdgeRuntime, subnet string) error {
 	err := rt.CreateNetwork(ctx, ports.NetworkRequest{
 		Name: EdgeNetwork, Driver: "bridge", Internal: true, Subnet: subnet,
-		Labels:  map[string]string{ports.LabelManaged: "true", LabelComponent: "edge"},
-		Options: map[string]string{"com.docker.network.bridge.enable_icc": "false"},
+		Labels: map[string]string{ports.LabelManaged: "true", LabelComponent: "edge"}, Isolated: true,
 	})
 	if errors.Is(err, ports.ErrConflict) {
 		return nil
@@ -50,7 +49,7 @@ type edgeState struct {
 	Releases map[string][]string `yaml:"releases,omitempty"`
 }
 
-func edgePath(home string) string { return filepath.Join(home, "edge.yaml") }
+func edgePath(home string) string { return homedir.Layout(home).Edge() }
 
 func readEdge(home string) (edgeState, error) {
 	var s edgeState
@@ -80,7 +79,7 @@ func writeEdge(home string, s edgeState) error {
 // first time: the next two free addresses after the last pair given, so an address left by a
 // release is not given again for long.
 func EdgeIP(ctx context.Context, rt EdgeRuntime, home, subnet, rel, avoid string) (string, error) {
-	unlock, err := Lock(ctx, home)
+	ctx, unlock, err := Lock(ctx, home)
 	if err != nil {
 		return "", err
 	}
@@ -110,7 +109,7 @@ func EdgeIP(ctx context.Context, rt EdgeRuntime, home, subnet, rel, avoid string
 
 // ReleaseEdge forgets the pair of a release that has no proxy any more.
 func ReleaseEdge(ctx context.Context, home, rel string) error {
-	unlock, err := Lock(ctx, home)
+	_, unlock, err := Lock(ctx, home)
 	if err != nil {
 		return err
 	}

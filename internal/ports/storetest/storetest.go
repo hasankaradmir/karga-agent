@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -114,6 +115,9 @@ func revisionRoundTrip(t *testing.T, s ports.StateStore, now time.Time) {
 	if err != nil || len(revs) != 2 || revs[0].Number != 1 || revs[1].Number != 10 {
 		t.Fatalf("revisions in order: %+v %v", revs, err)
 	}
+	if nums, err := s.RevisionNumbers(ctx, "web"); err != nil || !slices.Equal(nums, []int{1, 10}) {
+		t.Fatalf("revision numbers: %v %v", nums, err)
+	}
 	must(t, s.DeleteRevision(ctx, "web", 10))
 	if revs, _ := s.ListRevisions(ctx, "web"); len(revs) != 1 {
 		t.Fatalf("after delete: %+v", revs)
@@ -158,11 +162,11 @@ func operations(t *testing.T, s ports.StateStore) {
 	}
 
 	locked := errors.New("locked")
-	if _, err := s.BeginOperation(ctx, op, func(release.Operation) error { return locked }); !errors.Is(err, locked) {
+	if _, err := s.BeginOperation(ctx, op, func(*release.Operation) error { return locked }); !errors.Is(err, locked) {
 		t.Fatalf("second begin: %v", err)
 	}
 	// Accepting the running operation marks it aborted.
-	id2, err := s.BeginOperation(ctx, op, func(release.Operation) error { return nil })
+	id2, err := s.BeginOperation(ctx, op, func(o *release.Operation) error { return o.Abort("") })
 	must(t, err)
 	if id2 <= id {
 		t.Fatalf("ids must grow: %d then %d", id, id2)
@@ -171,6 +175,11 @@ func operations(t *testing.T, s ports.StateStore) {
 	must(t, err)
 	if running.ID != id2 {
 		t.Fatalf("running after force: %+v", running)
+	}
+	all, err := s.RunningOperations(ctx)
+	must(t, err)
+	if len(all) != 1 || all[0].ID != id2 {
+		t.Fatalf("running operations: %+v", all)
 	}
 	ops, err := s.ListOperations(ctx, "web", 0, 10)
 	must(t, err)
@@ -182,6 +191,9 @@ func operations(t *testing.T, s ports.StateStore) {
 	must(t, s.FinishOperation(ctx, running))
 	if _, err := s.RunningOperation(ctx, "web"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("after finish: %v", err)
+	}
+	if all, err := s.RunningOperations(ctx); err != nil || len(all) != 0 {
+		t.Fatalf("running operations after finish: %+v %v", all, err)
 	}
 	ops, _ = s.ListOperations(ctx, "web", 0, 10)
 	if ops[0].Status != release.OperationFailed || ops[0].Error != "boom" || ops[0].FinishedAt.IsZero() {
@@ -199,7 +211,7 @@ func listOperations(t *testing.T, s ports.StateStore) {
 	ctx := context.Background()
 	var ids []int64
 	for i, rel := range []string{"a", "b", "a", "c", "b"} {
-		id, err := s.BeginOperation(ctx, release.Operation{Release: rel, Type: "install", Revision: i}, func(release.Operation) error { return nil })
+		id, err := s.BeginOperation(ctx, release.Operation{Release: rel, Type: "install", Revision: i}, func(o *release.Operation) error { return o.Abort("") })
 		must(t, err)
 		ids = append(ids, id)
 	}
@@ -277,6 +289,7 @@ func releaseNames(t *testing.T, s ports.StateStore) {
 			"SaveRelease":      func() error { return s.SaveRelease(ctx, release.Release{Name: name, Status: release.StatusDeployed}) },
 			"DeleteRelease":    func() error { return s.DeleteRelease(ctx, name) },
 			"ListRevisions":    func() error { _, err := s.ListRevisions(ctx, name); return err },
+			"RevisionNumbers":  func() error { _, err := s.RevisionNumbers(ctx, name); return err },
 			"GetRevision":      func() error { _, err := s.GetRevision(ctx, name, 1); return err },
 			"ListResources":    func() error { _, err := s.ListResources(ctx, name); return err },
 			"RunningOperation": func() error { _, err := s.RunningOperation(ctx, name); return err },

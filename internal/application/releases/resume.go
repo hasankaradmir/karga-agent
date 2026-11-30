@@ -68,20 +68,22 @@ func (s *Lifecycle) Resume(ctx context.Context) <-chan struct{} {
 // after it removed its release had done its work; anything else is aborted. Without it, a new
 // install of the name would take the release for interrupted.
 func (s *Lifecycle) closeOrphans(ctx context.Context, rels []release.Release) {
-	ops, err := s.c.store.ListOperations(ctx, "", 0, 1000)
+	ops, err := s.c.store.RunningOperations(ctx)
 	if err != nil {
 		s.c.log.Error("resume: list operations", "error", err)
 		return
 	}
 	for _, op := range ops {
-		if op.Status != release.OperationRunning || slices.ContainsFunc(rels, func(r release.Release) bool { return r.Name == op.Release }) {
+		if slices.ContainsFunc(rels, func(r release.Release) bool { return r.Name == op.Release }) {
 			continue
 		}
-		op.Status, op.Error = release.OperationAborted, "interrupted: karga-server stopped, and the release is gone"
+		var end error
 		if op.Type == release.OpUninstall {
-			op.Status, op.Error = release.OperationSucceeded, ""
+			end = op.Succeed() // it removed its release: its work is done
+		} else {
+			end = op.Abort("interrupted: karga-server stopped, and the release is gone")
 		}
-		if err := s.c.store.FinishOperation(ctx, op); err != nil {
+		if err := errors.Join(end, s.c.store.FinishOperation(ctx, op)); err != nil {
 			s.c.log.Error("resume: close the operation of a release that is gone", "release", op.Release, "error", err)
 		}
 	}
@@ -141,7 +143,9 @@ func (s *Lifecycle) resume(ctx context.Context, rel release.Release, op release.
 	case release.OpVolumeBackup:
 		return s.resumeBackup(ctx, rel, op)
 	}
-	op.Status, op.Error = release.OperationAborted, "interrupted: karga-server stopped"
+	if err := op.Abort("interrupted: karga-server stopped"); err != nil {
+		return err
+	}
 	return s.c.store.FinishOperation(ctx, op)
 }
 
@@ -159,8 +163,10 @@ func (s *Lifecycle) resumeRestore(ctx context.Context, rel release.Release, op r
 		}
 	}
 	rel.Paused, rel.UpdatedAt = true, s.c.now()
-	op.Status, op.Error = release.OperationAborted, "interrupted, and its backup is gone: the release is paused. "+
-		"Restore the volume again (or 'karga volume undo-restore'), then 'karga resume'"
+	if err := op.Abort("interrupted, and its backup is gone: the release is paused. " +
+		"Restore the volume again (or 'karga volume undo-restore'), then 'karga resume'"); err != nil {
+		return err
+	}
 	return errors.Join(s.c.store.FinishOperation(ctx, op), s.c.store.SaveRelease(ctx, rel))
 }
 
@@ -169,7 +175,9 @@ func (s *Lifecycle) resumeRestore(ctx context.Context, rel release.Release, op r
 // failed release. The copy is not made again; the operation is aborted. A backup recorded without
 // its volume (an older karga-server's) leaves them to the reconciler, as before.
 func (s *Lifecycle) resumeBackup(ctx context.Context, rel release.Release, op release.Operation) error {
-	op.Status, op.Error = release.OperationAborted, "interrupted: karga-server stopped"
+	if err := op.Abort("interrupted: karga-server stopped"); err != nil {
+		return err
+	}
 	if v := op.Options.BackupVolume; v != "" {
 		vs := &Volumes{s.c}
 		ms, err := vs.mounters(ctx, rel.Name, v)
@@ -201,8 +209,7 @@ func (s *Lifecycle) resumeBackup(ctx context.Context, rel release.Release, op re
 func (s *Lifecycle) redeploy(ctx context.Context, rel release.Release, op release.Operation) error {
 	rev, err := s.c.store.GetRevision(ctx, rel.Name, op.Revision)
 	if errors.Is(err, ports.ErrNotFound) {
-		op.Status, op.Error = release.OperationAborted, "interrupted before it changed anything"
-		if err := s.c.store.FinishOperation(ctx, op); err != nil {
+		if err := errors.Join(op.Abort("interrupted before it changed anything"), s.c.store.FinishOperation(ctx, op)); err != nil {
 			return err
 		}
 		if rel.CurrentRevision == 0 {
@@ -212,7 +219,8 @@ func (s *Lifecycle) redeploy(ctx context.Context, rel release.Release, op releas
 		if !rel.Status.InProgress() {
 			return nil // a failed release stays failed: the reconciler leaves it to the user
 		}
-		rel.Status, rel.UpdatedAt = release.StatusDeployed, s.c.now() // its current revision runs
+		rel.RunsCurrent()
+		rel.UpdatedAt = s.c.now()
 		return s.c.store.SaveRelease(ctx, rel)
 	}
 	if err != nil {
@@ -224,9 +232,9 @@ func (s *Lifecycle) redeploy(ctx context.Context, rel release.Release, op releas
 	}
 	if err != nil {
 		// Cannot deploy it again: the release is left failed, for the next upgrade or rollback.
-		rel.Status, rel.UpdatedAt = release.StatusFailed, s.c.now()
-		op.Status, op.Error = release.OperationAborted, "interrupted; cannot resume: "+err.Error()
-		return errors.Join(err, s.c.store.FinishOperation(ctx, op), s.c.store.UpdateRevisionStatus(ctx, rel.Name, rev.Number, release.RevisionFailed, "Interrupted: "+err.Error()),
+		rel.Broke()
+		rel.UpdatedAt = s.c.now()
+		return errors.Join(err, op.Abort("interrupted; cannot resume: "+err.Error()), s.c.store.FinishOperation(ctx, op), s.c.store.UpdateRevisionStatus(ctx, rel.Name, rev.Number, release.RevisionFailed, "Interrupted: "+err.Error()),
 			s.c.store.SaveRelease(ctx, rel))
 	}
 	if rel.CurrentRevision > 0 && rel.Status.InProgress() {

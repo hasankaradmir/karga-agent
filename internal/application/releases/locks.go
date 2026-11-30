@@ -12,6 +12,10 @@ import (
 
 // opLocks serialize the operations of each release inside this process: a user's command waits
 // for a reconciliation in progress instead of failing; a reconciliation skips a busy release.
+//
+// Lock order: a release's lock first, then the gateway's (gateway.Lock, taken by its syncs and
+// exposes). Gateway settings changes take only the gateway's; nothing that holds the gateway's
+// lock may wait for a release's, or it deadlocks against a running deploy.
 type opLocks struct {
 	mu   sync.Mutex
 	busy map[string]*releaseLock // releases someone holds or waits for
@@ -117,24 +121,33 @@ func (s *core) begin(ctx context.Context, rel, typ string, revision int, force b
 	s.recordUnfinished(ctx, rel)
 	op := release.Operation{Release: rel, Type: typ, Revision: revision, Status: release.OperationRunning,
 		PID: s.pid, Hostname: s.hostname, Actor: actorOf(ctx), Options: opts, StartedAt: s.now()}
-	id, err := s.store.BeginOperation(ctx, op, func(running release.Operation) error {
+	id, err := s.store.BeginOperation(ctx, op, func(running *release.Operation) error {
 		// Under the release's lock no operation of this process runs, and only one karga-server runs
 		// on a home (its lock file): an operation left running is an earlier process's, whatever
 		// process has its PID now.
 		if !force {
-			return fmt.Errorf("%w: %s\nInspect with 'karga status %s'; rerun with --force to continue", ErrInterrupted, describe(running), rel)
+			return fmt.Errorf("%w: %s\nInspect with 'karga status %s'; rerun with --force to continue", ErrInterrupted, describe(*running), rel)
 		}
 		s.log.Warn("aborting interrupted operation", "release", rel, "operation", running.ID)
-		return nil
+		return running.Abort("")
 	})
 	op.ID = id
 	if err == nil {
-		s.log.Info("operation", "operation_id", id, "release", rel, "type", typ, "revision", revision, "user", op.Actor)
+		s.log.Info("operation", "operation_id", id, "release", rel, "type", typ, "revision", revision, "user", op.Actor, "client", agentOf(ctx))
 	}
 	return op, err
 }
 
 type actorKey struct{}
+
+type agentKey struct{}
+
+// WithAgent tells the operations started with ctx what client asked (its User-Agent), for the log.
+func WithAgent(ctx context.Context, agent string) context.Context {
+	return context.WithValue(ctx, agentKey{}, agent)
+}
+
+func agentOf(ctx context.Context) string { a, _ := ctx.Value(agentKey{}).(string); return a }
 
 // WithActor tells the operations started with ctx who asked for them.
 func WithActor(ctx context.Context, user string) context.Context {
@@ -155,9 +168,14 @@ func actorOf(ctx context.Context) string {
 // the operation is not left running.
 func (s *core) finish(ctx context.Context, op release.Operation, err error) {
 	ctx = context.WithoutCancel(ctx)
-	op.Status = release.OperationSucceeded
+	var end error
 	if err != nil {
-		op.Status, op.Error = release.OperationFailed, err.Error()
+		end = op.Fail(err)
+	} else {
+		end = op.Succeed()
+	}
+	if end != nil {
+		s.log.Error("finish operation", "release", op.Release, "error", end)
 	}
 	attrs := []any{"operation_id", op.ID, "release", op.Release, "type", op.Type, "revision", op.Revision, "status", op.Status,
 		"duration", s.now().Sub(op.StartedAt).Round(time.Millisecond).String()} // "10.8s" in JSON too

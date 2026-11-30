@@ -238,14 +238,14 @@ func TestExposeChecksUnderTheLock(t *testing.T) {
 // Waiting for the gateway's lock ends with the context.
 func TestLockHonoursContext(t *testing.T) {
 	home := t.TempDir()
-	unlock, err := Lock(context.Background(), home)
+	_, unlock, err := Lock(context.Background(), home)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := Lock(ctx, home); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := Lock(ctx, home); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want the wait to end with ctx, got %v", err)
 	}
 }
@@ -496,7 +496,7 @@ func TestEdgeAddresses(t *testing.T) {
 	if err := EnsureEdge(ctx, rt, subnet); err != nil {
 		t.Fatalf("again: %v", err)
 	}
-	if n := rt.Networks[EdgeNetwork]; !n.Internal || n.Subnet != subnet || n.Options["com.docker.network.bridge.enable_icc"] != "false" {
+	if n := rt.Networks[EdgeNetwork]; !n.Internal || n.Subnet != subnet || !n.Isolated {
 		t.Fatalf("edge network: %+v", n)
 	}
 	ip := func(rel, avoid string) string {
@@ -605,7 +605,7 @@ func TestPullHoldsNoGatewayLock(t *testing.T) {
 	<-rt.pulling
 	lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	unlock, err := Lock(lctx, home)
+	_, unlock, err := Lock(lctx, home)
 	if err != nil {
 		t.Fatalf("the gateway lock is held during the pull: %v", err)
 	}
@@ -614,4 +614,57 @@ func TestPullHoldsNoGatewayLock(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// An exposure the gateway does not route with is undone under the lock Expose holds: the undo must
+// not wait for that lock (it would never get it).
+func TestExposeUndoesWhenTheGatewayFails(t *testing.T) {
+	h := testHost(true)
+	ctx := context.Background()
+	home := t.TempDir()
+	rt := fakeruntime.New("img")
+	rt.Fail["CreateWorkload:karga-gateway"] = errors.New("boom")
+	proxyOf(t, rt, home, "mine", []Port{{Service: "s", Port: 80}}, nil)
+	svc := resource.Resource{Kind: resource.KindService, Metadata: resource.Metadata{Name: "s"}, Spec: &resource.ServiceSpec{
+		Workload: "w", Ports: []resource.ServicePort{{Name: "p", Port: 80, TargetPort: "p"}},
+		Expose: []resource.Exposure{{Port: "p", Listener: "http", Host: "a.example", Path: "/"}}}}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := New(rt, h, home).Expose(ctx, "mine", "", []resource.Resource{svc},
+			[]Route{{Service: "s", Port: 80, Listener: "http", Host: "a.example", Path: "/"}})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("Expose: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Expose waits for its own lock to undo")
+	}
+	if _, routes, _ := readExpose(home, "mine"); routes != nil {
+		t.Fatalf("the exposure was not undone: %+v", routes)
+	}
+}
+
+// The context Lock returns holds the lock: taking it again with that context does not wait.
+func TestLockAgainWithItsContext(t *testing.T) {
+	home := t.TempDir()
+	lctx, unlock, err := Lock(context.Background(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(lctx, time.Second)
+	defer cancel()
+	_, again, err := Lock(ctx, home)
+	if err != nil {
+		t.Fatalf("again with the lock's context: %v", err)
+	}
+	again()
+	unlock()
+	_, unlock, err = Lock(context.Background(), home) // free again
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
 }

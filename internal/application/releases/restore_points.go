@@ -11,12 +11,13 @@ import (
 	"syscall"
 
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
 // restorePointsDir holds the restore points of release rel's volumes.
 func restorePointsDir(home, rel string) string {
-	return filepath.Join(home, "restore-points", rel)
+	return homedir.Layout(home).RestorePoints(rel)
 }
 
 // restorePointPath is where a restore keeps a volume's previous files.

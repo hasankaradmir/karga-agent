@@ -26,6 +26,8 @@ type StateStore interface {
 	GetRevision(ctx context.Context, rel string, number int) (release.Revision, error)
 	// ListRevisions returns revisions in ascending order.
 	ListRevisions(ctx context.Context, rel string) ([]release.Revision, error)
+	// RevisionNumbers returns the numbers of rel's revisions, ascending, without reading them.
+	RevisionNumbers(ctx context.Context, rel string) ([]int, error)
 	DeleteRevision(ctx context.Context, rel string, number int) error
 
 	ListResources(ctx context.Context, rel string) ([]release.AppliedResource, error)
@@ -34,8 +36,12 @@ type StateStore interface {
 	DeleteResource(ctx context.Context, rel, kind, name string) error
 
 	// BeginOperation atomically records op as running. If another operation of the same release is
-	// still running, onRunning decides: an error aborts BeginOperation, nil marks that operation aborted.
-	BeginOperation(ctx context.Context, op release.Operation, onRunning func(release.Operation) error) (int64, error)
+	// still running, onRunning decides: it ends that operation (Abort), or its error stops
+	// BeginOperation.
+	BeginOperation(ctx context.Context, op release.Operation, onRunning func(*release.Operation) error) (int64, error)
+	// RunningOperations returns the running operation of every release, of releases that are gone
+	// too.
+	RunningOperations(ctx context.Context) ([]release.Operation, error)
 	// FinishOperation stores the final status, steps and error of an operation.
 	FinishOperation(ctx context.Context, op release.Operation) error
 	// SaveOperationSteps records progress so an interrupted operation shows how far it got.

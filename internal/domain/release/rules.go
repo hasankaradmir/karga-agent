@@ -57,16 +57,16 @@ func (r Release) CanRollback() error {
 }
 
 // Prunable returns the revisions (numbers, ascending) to delete so that at most keep remain, never
-// current nor one whose resources are still applied. revs are the release's revisions, ascending;
-// keep 0 keeps them all.
-func Prunable(revs []Revision, current int, applied []int, keep int) []int {
+// current nor one whose resources are still applied. revs are the numbers of the release's
+// revisions, ascending; keep 0 keeps them all.
+func Prunable(revs []int, current int, applied []int, keep int) []int {
 	if keep <= 0 {
 		return nil
 	}
 	var out []int
-	for _, r := range revs[:max(0, len(revs)-keep)] {
-		if r.Number != current && !slices.Contains(applied, r.Number) {
-			out = append(out, r.Number)
+	for _, n := range revs[:max(0, len(revs)-keep)] {
+		if n != current && !slices.Contains(applied, n) {
+			out = append(out, n)
 		}
 	}
 	return out
@@ -78,8 +78,9 @@ func (s Status) InProgress() bool {
 	switch s {
 	case StatusPending, StatusDeploying, StatusUpgrading, StatusUninstalling:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // ClearInterrupted marks r failed when an interrupted operation left it in progress: the operation
@@ -124,6 +125,26 @@ func (r *Release) DeployFailed(previous Status, changedNothing bool) {
 		r.Status = previous
 	}
 }
+
+// StartUninstall moves r to uninstalling.
+func (r *Release) StartUninstall() error {
+	if err := Transition(r.Status, StatusUninstalling); err != nil {
+		return err
+	}
+	r.Status = StatusUninstalling
+	return nil
+}
+
+// Uninstalled records that r's objects are gone; its history stays (--keep-history).
+func (r *Release) Uninstalled() { r.Status = StatusUninstalled }
+
+// Broke records that an operation left r neither as it was nor as it was asked to be: the next
+// upgrade or rollback sets it right.
+func (r *Release) Broke() { r.Status = StatusFailed }
+
+// RunsCurrent records that r's current revision runs, as before an interrupted operation that
+// changed nothing.
+func (r *Release) RunsCurrent() { r.Status = StatusDeployed }
 
 // Deployed records that revision of package name and version runs now.
 func (r *Release) Deployed(revision int, name, version string) {

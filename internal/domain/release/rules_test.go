@@ -49,10 +49,7 @@ func TestCanRollback(t *testing.T) {
 }
 
 func TestPrunable(t *testing.T) {
-	revs := make([]Revision, 8)
-	for i := range revs {
-		revs[i].Number = i + 1
-	}
+	revs := []int{1, 2, 3, 4, 5, 6, 7, 8}
 	// Keep the newest 3 (6, 7, 8), the current one (2) and one still applied (4).
 	if got := Prunable(revs, 2, []int{4, 8}, 3); !reflect.DeepEqual(got, []int{1, 3, 5}) {
 		t.Fatalf("prunable: %v", got)
@@ -177,5 +174,54 @@ func TestUnreconcilable(t *testing.T) {
 		if got := tc.rel.Unreconcilable(); got != tc.want {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+}
+
+// An operation ends once: running is the only status that changes.
+func TestOperationEnds(t *testing.T) {
+	for name, end := range map[string]func(*Operation) error{
+		"succeed": (*Operation).Succeed,
+		"fail":    func(o *Operation) error { return o.Fail(errors.New("boom")) },
+		"abort":   func(o *Operation) error { return o.Abort("stopped") },
+	} {
+		o := Operation{Status: OperationRunning}
+		if err := end(&o); err != nil || o.Status == OperationRunning {
+			t.Fatalf("%s: %v, status %s", name, err, o.Status)
+		}
+		before := o
+		for _, again := range []error{o.Succeed(), o.Fail(errors.New("x")), o.Abort("y")} {
+			if !errors.Is(again, ErrFinished) {
+				t.Fatalf("%s then again: %v", name, again)
+			}
+		}
+		if o.Status != before.Status || o.Error != before.Error {
+			t.Fatalf("%s: an ended operation changed: %+v", name, o)
+		}
+	}
+	o := Operation{Status: OperationRunning}
+	if err := o.Fail(errors.New("boom")); err != nil || o.Status != OperationFailed || o.Error != "boom" {
+		t.Fatalf("fail: %+v", o)
+	}
+}
+
+func TestUninstallStatuses(t *testing.T) {
+	r := Release{Status: StatusDeployed}
+	if err := r.StartUninstall(); err != nil || r.Status != StatusUninstalling {
+		t.Fatalf("start uninstall: %v %s", err, r.Status)
+	}
+	r.Uninstalled()
+	if r.Status != StatusUninstalled {
+		t.Fatalf("uninstalled: %s", r.Status)
+	}
+	if err := (&Release{Status: StatusUninstalled}).StartUninstall(); err == nil {
+		t.Fatal("an uninstalled release uninstalls again")
+	}
+	r.Broke()
+	if r.Status != StatusFailed {
+		t.Fatalf("broke: %s", r.Status)
+	}
+	r.RunsCurrent()
+	if r.Status != StatusDeployed {
+		t.Fatalf("runs current: %s", r.Status)
 	}
 }

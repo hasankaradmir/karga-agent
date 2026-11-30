@@ -21,7 +21,10 @@ only `internal/server/backend.go` knows the API and maps between them (`depguard
 
 - A client and a server work together when the major is the same, whatever their release
   versions. Another major is refused on every request with a message naming the side to upgrade;
-  `/v1/version` answers any client.
+  `/v1/server/version` answers any client.
+- Paths are `/v1/<noun>/<verb>` (`/v1/release/install`, `/v1/gateway/get`, `/v1/volume/backup`),
+  each verb the CLI command's; the `/v1` prefix is the scheme of the paths, not the API version,
+  and stays as the major changes (API 6 moved the paths under it).
 - A minor adds fields or endpoints. A server refuses a request with a field or an endpoint it does
   not know as incompatible ("upgrade karga-server"), instead of ignoring it: a newer CLI never has
   an option silently dropped. A client ignores result fields it does not know.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 )
 
 // digestJSON is the keyed digest of v's JSON: values and manifests may hold secret material.
@@ -22,13 +23,10 @@ func (s *core) digestJSON(v any) (string, []byte, error) {
 	return s.env.Digest(js), js, nil
 }
 
-// keyFile holds the key of the state's digests of secret material.
-const keyFile = "state.key"
-
 // loadKey reads home/state.key, the digest key, creating it (32 random bytes, 0600) on first use.
 // Losing it only means secrets are re-applied once.
 func loadKey(home string) ([]byte, error) {
-	path := filepath.Join(home, keyFile)
+	path := homedir.Layout(home).StateKey()
 	key, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		key = make([]byte, 32)

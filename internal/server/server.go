@@ -18,15 +18,18 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
+	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
 
 	"github.com/hasankaradmir/karga-sdk/api"
+	apiserver "github.com/hasankaradmir/karga-sdk/api/server"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/application/reconciler"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/config"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/version"
@@ -44,9 +47,10 @@ type Config struct {
 	Redactor *logging.Redactor
 	// AllowedCaps are the Linux capabilities, besides the default set, packages may add.
 	AllowedCaps []string
-	// ReconcileInterval is the time between full reconciliation passes (0: events only); a
-	// negative value turns reconciliation off (tests).
+	// ReconcileInterval is the time between full reconciliation passes (0: events only).
 	ReconcileInterval time.Duration
+	// NoReconcile turns reconciliation off (tests).
+	NoReconcile bool
 	// EdgeSubnet is the address range of the network the gateway reaches release proxies on
 	// (empty: proxyops.DefaultEdgeSubnet).
 	EdgeSubnet string
@@ -58,18 +62,33 @@ const DefaultReconcileInterval = 30 * time.Second
 // unknownPeer is the actor of a request whose user the kernel did not report.
 const unknownPeer = "unknown"
 
-// classify gives karga-server's errors their kind for the client; anything else is internal.
+// classify gives karga-server's errors their kind, with its reason, for the client; anything else
+// is internal.
 func classify(err error) error {
+	conflict := func(r api.Reason) error { return api.WithReason(api.ErrConflict, r) }
 	switch {
 	case errors.Is(err, ports.ErrNotFound), errors.Is(err, ports.ErrImageNotFound):
 		return api.ErrNotFound
+	case errors.Is(err, gatewaysettings.ErrNeedsConfirmation):
+		return api.WithReason(api.ErrInvalid, api.ReasonNeedsConfirmation)
 	case errors.Is(err, ports.ErrInvalid):
 		return api.ErrInvalid
-	case errors.Is(err, releases.ErrLocked), errors.Is(err, releases.ErrInterrupted), errors.Is(err, releases.ErrExists),
-		errors.Is(err, ports.ErrPortInUse), errors.Is(err, ports.ErrConflict):
+	case errors.Is(err, releases.ErrLocked):
+		return conflict(api.ReasonLocked)
+	case errors.Is(err, releases.ErrInterrupted):
+		return conflict(api.ReasonInterrupted)
+	case errors.Is(err, releases.ErrExists):
+		return conflict(api.ReasonExists)
+	case errors.Is(err, ports.ErrPortInUse):
+		return conflict(api.ReasonPortInUse)
+	case errors.Is(err, ports.ErrConflict):
 		return api.ErrConflict
 	case errors.Is(err, releases.ErrNotReady):
 		return api.ErrNotReady
+	case errors.Is(err, ports.ErrUnavailable):
+		return api.ErrUnavailable
+	case errors.Is(err, ports.ErrPermission):
+		return api.ErrPermission
 	}
 	return nil
 }
@@ -95,7 +114,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		return nil, err
 	}
 	// Uploaded packages and volume backups wait here, private to karga-server.
-	if err := os.MkdirAll(filepath.Join(cfg.Home, "tmp"), 0o700); err != nil {
+	if err := os.MkdirAll(homedir.Layout(cfg.Home).Tmp(), 0o700); err != nil {
 		return nil, err
 	}
 	unlock, err := lockHome(cfg.Home)
@@ -123,7 +142,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	// The queue comes first: the service tells it what changed, the loop takes from it.
 	q := reconciler.NewQueue(0)
 	notify := q.Notify
-	if cfg.ReconcileInterval < 0 {
+	if cfg.NoReconcile {
 		notify = nil
 	}
 	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt,
@@ -141,7 +160,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	}
 	host.UseRuntime(info)
 	s := &Server{cfg: cfg, svc: svc, store: store, unlock: unlock}
-	if cfg.ReconcileInterval >= 0 {
+	if !cfg.NoReconcile {
 		s.loop = reconciler.New(q, svc.Reads, svc.Lifecycle, rt, reconciler.Options{Interval: cfg.ReconcileInterval, Log: cfg.Log})
 	}
 	return s, nil
@@ -149,7 +168,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 
 // lockHome makes sure only one server uses a KARGA_HOME.
 func lockHome(home string) (func(), error) {
-	f, err := os.OpenFile(filepath.Join(home, "server.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(homedir.Layout(home).ServerLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -195,10 +214,15 @@ func (s *Server) mask(v string) string {
 func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration) error {
 	started := time.Now()
 	// Nothing runs yet: what an earlier process left in tmp (uploads, packages, backup copies) goes.
-	s.removeLeftovers(filepath.Join(s.cfg.Home, "tmp"), started)
+	s.removeLeftovers(homedir.Layout(s.cfg.Home).Tmp(), started)
 	streams, endStreams := context.WithCancel(context.Background())
 	defer endStreams()
-	hs := &http.Server{Handler: api.NewServer(NewBackend(s.svc, streams), version.Current().Version, api.Options{TempDir: filepath.Join(s.cfg.Home, "tmp"), Classify: classify, Redact: s.mask}), ReadHeaderTimeout: 10 * time.Second,
+	apiHandler := apiserver.New(NewBackend(s.svc, streams), version.Current().Version, apiserver.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask})
+	// The client is named in the operations log (its User-Agent).
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiHandler.ServeHTTP(w, r.WithContext(releases.WithAgent(r.Context(), r.UserAgent())))
+	})
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 		// Operations record the user of the client process.
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return releases.WithActor(ctx, peerUser(c)) }}
 	// Secret values are masked in the log from the start, not only once a release is applied again.
@@ -220,7 +244,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 			return
 		}
 		// The resumed restores took the backups they kept; the others' are left over.
-		s.removeLeftovers(filepath.Join(s.cfg.Home, "restores"), started)
+		s.removeLeftovers(homedir.Layout(s.cfg.Home).Restores(), started)
 		if s.loop != nil {
 			s.loop.Run(ctx)
 		}

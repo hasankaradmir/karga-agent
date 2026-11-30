@@ -32,7 +32,7 @@ func TestReadPullProgress(t *testing.T) {
 		jsonstream.Message{ID: "a", Status: "Download complete"},
 		jsonstream.Message{ID: "a", Status: "Extracting", Progress: &jsonstream.Progress{Current: 90, Total: 100}}, // not downloading
 		dl("b", 50, 50),
-	), func(c, total int64) { got = append(got, [2]int64{c, total}) })
+	), nil, func(c, total int64) { got = append(got, [2]int64{c, total}) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,19 +46,19 @@ func TestReadPullProgress(t *testing.T) {
 		}
 	}
 	// Without a callback the messages are only read.
-	if err := readPull(messages(dl("a", 1, 2)), nil); err != nil {
+	if err := readPull(messages(dl("a", 1, 2)), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestReadPullError(t *testing.T) {
-	err := readPull(messages(jsonstream.Message{Error: &jsonstream.Error{Code: 404, Message: "manifest unknown"}}), nil)
+	err := readPull(messages(jsonstream.Message{Error: &jsonstream.Error{Code: 404, Message: "manifest unknown"}}), nil, nil)
 	if err == nil || err.Error() != "manifest unknown" || !cerrdefs.IsNotFound(err) {
 		t.Fatalf("got %v (not found %v)", err, cerrdefs.IsNotFound(err))
 	}
 	boom := errors.New("connection reset")
 	stream := func(yield func(jsonstream.Message, error) bool) { yield(jsonstream.Message{}, boom) }
-	if err := readPull(stream, nil); !errors.Is(err, boom) {
+	if err := readPull(stream, nil, nil); !errors.Is(err, boom) {
 		t.Fatalf("got %v", err)
 	}
 }

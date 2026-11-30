@@ -10,6 +10,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -55,7 +56,7 @@ type Service struct {
 	// Volumes backs up and restores a release's volumes.
 	Volumes *Volumes
 	// Gateway reads and changes the host gateway.
-	Gateway *Gateway
+	Gateway *gatewaysettings.Service
 
 	c *core
 }
@@ -71,9 +72,6 @@ type Containers struct{ c *core }
 
 // Volumes copies volume data in and out.
 type Volumes struct{ c *core }
-
-// Gateway holds the host gateway's settings and health.
-type Gateway struct{ c *core }
 
 // core is what the faces share. It is set up by New and does not change after.
 type core struct {
@@ -146,5 +144,6 @@ func New(d Deps) (*Service, error) {
 	}
 	c := &core{store: d.Store, env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact, log: d.Log, now: time.Now,
 		freeSpace: freeSpace, pid: os.Getpid(), hostname: hostname, notify: d.Notify}
-	return &Service{Lifecycle: &Lifecycle{c}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: &Volumes{c}, Gateway: &Gateway{c}, c: c}, nil
+	return &Service{Lifecycle: &Lifecycle{c}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: &Volumes{c},
+		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), c: c}, nil
 }

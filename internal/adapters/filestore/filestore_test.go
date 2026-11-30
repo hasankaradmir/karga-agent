@@ -101,7 +101,7 @@ func TestOperationsArePruned(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
 	for range keepOperations + 5 {
-		id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "reconcile"}, func(release.Operation) error { return nil })
+		id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "reconcile"}, func(o *release.Operation) error { return o.Abort("") })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -170,7 +170,7 @@ func TestStoresOnOneHome(t *testing.T) {
 			}
 			var ids []int64
 			for range 10 {
-				id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "x"}, func(release.Operation) error { return nil })
+				id, err := s.BeginOperation(ctx, release.Operation{Release: "web", Type: "x"}, func(o *release.Operation) error { return o.Abort("") })
 				if err != nil {
 					t.Error(err)
 				}
@@ -238,7 +238,7 @@ func TestUnreadableReleaseStopsOnlyItself(t *testing.T) {
 	}
 	write("releases/aaa/release.yaml", "id: [\nbad: {\n")        // not YAML
 	write("releases/ccc/release.yaml", "name: ccc\npackage: re") // cut short: parses, fields empty
-	write("operations/aaa.yaml", "id: [\nbad: {\n")
+	write("operations/aaa/1.yaml", "id: [\nbad: {\n")
 
 	rels, err := s.ListReleases(ctx)
 	if err != nil || len(rels) != 3 || rels[0].Status != release.StatusUnreadable || rels[1].Status != release.StatusDeployed ||
@@ -267,7 +267,7 @@ func TestUnreadableReleaseStopsOnlyItself(t *testing.T) {
 	if err != nil || len(all) != 2 || all[1].Release != "bbb" || all[1].Status != release.OperationSucceeded {
 		t.Fatalf("every release's operations: %+v %v", all, err)
 	}
-	if _, err := s.ListOperations(ctx, "aaa", 0, 0); err == nil || !strings.Contains(err.Error(), "operations/aaa.yaml") {
+	if _, err := s.ListOperations(ctx, "aaa", 0, 0); err == nil || !strings.Contains(err.Error(), "operations/aaa/1.yaml") {
 		t.Fatalf("aaa's operations: %v", err)
 	}
 }

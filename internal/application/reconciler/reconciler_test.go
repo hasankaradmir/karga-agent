@@ -16,7 +16,6 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
@@ -189,7 +188,7 @@ func TestFailedRepairActionIsNotWorkingAgain(t *testing.T) {
 	ctx := context.Background()
 	l.one(ctx, "cache")
 	f.err = nil
-	f.res = &releases.ReconcileResult{Actions: []release.Step{{Kind: "Workload", Name: "redis", Action: "start", Status: deployment.StepFailed, Error: "boom"}}}
+	f.res = &releases.ReconcileResult{Actions: []release.Step{{Kind: "Workload", Name: "redis", Action: "start", Status: release.StepFailed, Error: "boom"}}}
 	l.one(ctx, "cache")
 	if out := buf.String(); strings.Contains(out, "works again") {
 		t.Fatalf("a failed repair logged as working again:\n%s", out)

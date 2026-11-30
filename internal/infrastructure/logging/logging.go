@@ -19,6 +19,7 @@ const redacted = "[REDACTED]"
 type Redactor struct {
 	mu      sync.RWMutex
 	secrets map[string]struct{}
+	rep     *strings.Replacer // of secrets, longest first; rebuilt when one is added
 }
 
 // NewRedactor returns an empty Redactor.
@@ -37,24 +38,34 @@ func (r *Redactor) Add(secret string) {
 		return
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.secrets[secret]; ok {
+		return
+	}
 	r.secrets[secret] = struct{}{}
-	r.mu.Unlock()
+	// Longest first: at one position the Replacer takes the first pair that matches, so a secret
+	// that contains another one is not left half-masked.
+	list := make([]string, 0, len(r.secrets))
+	for k := range r.secrets {
+		list = append(list, k)
+	}
+	sort.Slice(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
+	pairs := make([]string, 0, 2*len(list))
+	for _, sec := range list {
+		pairs = append(pairs, sec, redacted)
+	}
+	r.rep = strings.NewReplacer(pairs...)
 }
 
 // Redact replaces every registered secret in s.
 func (r *Redactor) Redact(s string) string {
 	r.mu.RLock()
-	list := make([]string, 0, len(r.secrets))
-	for k := range r.secrets {
-		list = append(list, k)
-	}
+	rep := r.rep
 	r.mu.RUnlock()
-	// Longest first, so a secret that contains another one is not left half-masked.
-	sort.Slice(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
-	for _, sec := range list {
-		s = strings.ReplaceAll(s, sec, redacted)
+	if rep == nil {
+		return s
 	}
-	return s
+	return rep.Replace(s)
 }
 
 // ReplaceAttr is a slog.HandlerOptions.ReplaceAttr hook. It also sees the message attribute.
@@ -67,6 +78,7 @@ func (r *Redactor) ReplaceAttr(_ []string, a slog.Attr) slog.Attr {
 		if red := r.Redact(s); red != s {
 			a.Value = slog.StringValue(red)
 		}
+	default: // numbers, times and groups hold no secret text (a group's attributes come here one by one)
 	}
 	return a
 }

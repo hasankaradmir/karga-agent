@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-server/internal/home"
 )
 
 // Key identifies a resource inside a release.
@@ -31,7 +31,7 @@ const (
 
 // RevisionDir is where a revision's Config and Secret files live.
 func RevisionDir(home, release string, revision int) string {
-	return filepath.Join(home, "releases", release, strconv.Itoa(revision))
+	return homedir.Layout(home).Revision(release, revision)
 }
 
 // Materialize writes Config and Secret resources to host directories and returns the directory per
@@ -43,7 +43,7 @@ func RevisionDir(home, release string, revision int) string {
 // no longer has are removed.
 func Materialize(home, release string, revision int, rs []resource.Resource, redact func(string)) (map[Key]string, error) {
 	base := RevisionDir(home, release, revision)
-	for _, d := range []string{filepath.Join(home, "releases"), filepath.Dir(base), base} {
+	for _, d := range []string{homedir.Layout(home).Releases(), filepath.Dir(base), base} {
 		if err := mkdirMode(d, privateDirMode); err != nil {
 			return nil, err
 		}
