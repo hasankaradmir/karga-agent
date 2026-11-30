@@ -252,8 +252,11 @@ func (s *Store) prune(rel string) error {
 
 // FinishOperation implements ports.StateStore.
 func (s *Store) FinishOperation(_ context.Context, op release.Operation) error {
+	if op.FinishedAt.IsZero() {
+		op.FinishedAt = time.Now()
+	}
 	return s.updateOperation(op.Release, op.ID, func(o *release.Operation) {
-		o.Status, o.Steps, o.Error, o.Revision, o.Downtime, o.FinishedAt = op.Status, op.Steps, op.Error, op.Revision, op.Downtime, time.Now()
+		o.Status, o.Steps, o.Error, o.Revision, o.Downtime, o.FinishedAt = op.Status, op.Steps, op.Error, op.Revision, op.Downtime, op.FinishedAt
 	})
 }
 

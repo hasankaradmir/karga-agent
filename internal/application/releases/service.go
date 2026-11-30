@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/application/events"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
@@ -61,6 +62,7 @@ type Service struct {
 	Gateway *gatewaysettings.Service
 
 	*core
+	events *events.Broker
 }
 
 // Lifecycle changes releases.
@@ -136,6 +138,9 @@ func New(d Deps) (*Service, error) {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	env := deployment.NewEnv(d.Host, deployment.EnvConfig{Home: d.Home, DigestKey: key, Redact: d.Redact, AllowedCaps: d.AllowedCaps, Log: d.Log})
+	// Watchers get operations as stored: published below the masking, never with a secret in them.
+	broker := &events.Broker{}
+	d.Store = events.Publishing(d.Store, broker)
 	if d.Mask != nil {
 		d.Store = maskingStore{d.Store, d.Mask}
 	}
@@ -148,5 +153,5 @@ func New(d Deps) (*Service, error) {
 	life := &Lifecycle{c}
 	vols := volumes.New(volumes.Deps{Journal: c.Journal, Runtime: c.rt, Env: c.env, Home: c.home, Redact: c.redact, Secrets: c})
 	return &Service{Lifecycle: life, Repairs: &Repairs{c}, Recovery: &Recovery{c, life, vols}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: vols,
-		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.Log, journal.ActorOf), core: c}, nil
+		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.Log, journal.ActorOf), core: c, events: broker}, nil
 }

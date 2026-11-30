@@ -30,12 +30,13 @@ type Backend struct {
 	volumes    *volumes.Service
 	gateway    *gatewaysettings.Service
 	streams    context.Context
+	watch      func(ctx context.Context, name string, limit int, send func(release.Operation) error) error
 }
 
 // NewBackend serves svc. Log streams and exec sessions end when streams does (the server stops):
 // they would hold its shutdown, which waits for running operations, for nothing.
 func NewBackend(svc *releases.Service, streams context.Context) Backend {
-	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams}
+	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams, watch: svc.Watch}
 }
 
 // stream is ctx, also canceled when the server stops.
@@ -237,21 +238,26 @@ func (b Backend) Resume(ctx context.Context, req api.ReleaseRequest) error {
 	return b.repairs.Pause(wait(ctx), req.Name, false)
 }
 
-// WatchEvents implements api.Backend: Events, looked at every half second, in the server.
+// WatchEvents implements api.Backend: the operations as karga-server records them. It ends when the
+// server stops too.
 func (b Backend) WatchEvents(ctx context.Context, req api.EventsRequest, send func(api.Operation) error) error {
-	return api.PollEvents(ctx, b, req, watchEvery, send)
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	ctx, stop := b.stream(ctx)
+	defer stop()
+	return b.watch(ctx, req.Name, req.Limit, func(o release.Operation) error { return send(wireOperation(o)) })
 }
-
-// watchEvery is how often WatchEvents looks at the operations.
-var watchEvery = 500 * time.Millisecond
 
 // Events implements api.Backend.
 func (b Backend) Events(ctx context.Context, req api.EventsRequest) ([]api.Operation, error) {
 	ops, err := b.reads.Operations(ctx, req.Name, req.AfterID, req.Limit)
-	return wireAll(ops, func(o release.Operation) api.Operation {
-		return api.Operation{ID: o.ID, Release: o.Release, Type: api.OperationType(o.Type), Revision: o.Revision, Status: api.OperationStatus(o.Status),
-			Actor: o.Actor, Steps: wireAll(o.Steps, wireStep), Error: o.Error, Downtime: api.Duration(o.Downtime), StartedAt: o.StartedAt, FinishedAt: o.FinishedAt}
-	}), err
+	return wireAll(ops, wireOperation), err
+}
+
+func wireOperation(o release.Operation) api.Operation {
+	return api.Operation{ID: o.ID, Release: o.Release, Type: api.OperationType(o.Type), Revision: o.Revision, Status: api.OperationStatus(o.Status),
+		Actor: o.Actor, Steps: wireAll(o.Steps, wireStep), Error: o.Error, Downtime: api.Duration(o.Downtime), StartedAt: o.StartedAt, FinishedAt: o.FinishedAt}
 }
 
 // ListGatewayRoutes implements api.Backend.
