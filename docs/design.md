@@ -31,7 +31,7 @@ runtime; it serves the release operations on a local unix socket (`/run/karga/ka
 JSON, no remote API). The **karga** CLI is its client: it packs packages and values files and sends
 them, and streams progress, logs, `exec` (an upgraded connection carrying frames) and backups. Only
 `create`, `lint`, `template` and `show` work without the server. The API is karga-sdk's `api`: a
-`Backend` interface that `internal/server`'s `Backend` implements on the server (mapping it to the
+`Backend` interface that `internal/adapters/socketapi`'s `Backend` implements on the server (mapping it to the
 release service) and `api.Client` in the CLI, the HTTP handler and the client. Each endpoint takes
 its own request type, which the handler validates (release names are DNS labels that do not start
 with `karga`) before the backend sees it. Every request carries
@@ -79,8 +79,8 @@ reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs) bri
 
 ```
 cmd/karga-server                entry point
-internal/server                 karga-server: state, runtime, socket, peer credentials; backend.go maps
-                                the API (karga-sdk/api) to the release service and back
+internal/bootstrap              the composition root: takes KARGA_HOME, builds the adapters and the
+                                services, serves the socket, runs the reconciler, shuts down in order
 internal/application/releases   the release service, built once by New(Deps): one unexported core
                                 (state, runtime, deploy steps) shared by its faces: Lifecycle (install,
                                 upgrade, rollback, uninstall), Repairs (reconcile, pause), Recovery
@@ -98,6 +98,8 @@ internal/application/gatewaysettings  reads and changes the gateway settings, as
 internal/application/proxyops   what both share: runtime names and removal, the proxy Host
 internal/domain/release         releases, revisions, operations and their lifecycle rules
 internal/ports                  Runtime, StateStore, ProxyControl and HostNet; contract suites
+internal/adapters/socketapi     the API on the unix socket: maps karga-sdk/api to the release service,
+                                the errors' kinds, each request's actor and agent
 internal/adapters/{docker,filestore,envoy,hostnet}  the ports' implementations (envoy.Offline: no Envoy, for tests)
 internal/testing/fakeruntime    the in-memory Runtime the unit tests use
 internal/infrastructure/{logging,config}
@@ -106,14 +108,14 @@ internal/{fsutil,home,version}  crash-safe writes, the KARGA_HOME layout, the bu
 karga-sdk: api (the wire contract: types, error kinds, version, Backend, client, HTTP handler),
 packages (the package engine and metadata), resource (the resource kinds); values, templates and
 archives are internal to it. The server keeps its own state model (internal/domain/release) and its
-own request and result types; only internal/server knows the API and maps between them.
+own request and result types; only internal/adapters/socketapi knows the API and maps between them.
 ```
 
 The SDK depends on nothing of the CLI or the server, and the server on nothing of the CLI,
 enforced by `depguard` in each repository's `.golangci.yml`.
 The application layer talks to the container runtime, the state, the proxies and the host's network
 only through `ports` (`Runtime`, `StateStore`, `ProxyControl` with the proxy configuration model,
-`HostNet` for health probes and port tests); the composition root (`internal/server`) picks the
+`HostNet` for health probes and port tests); the composition root (`internal/bootstrap`) picks the
 adapters: Docker, the file store, Envoy and the host network, and passes them down (no package
 holds mutable state of its own). `depguard` enforces it. Every
 runtime adapter passes the same contract suite (`internal/ports/runtimetest`); the fake runtime used
@@ -407,7 +409,7 @@ fails later. A `tcp` check is an empty connection; services that penalize those 
 
 - Unit tests with the fake runtime (`make test`, with `-race`). A golden file
   (`internal/application/releases/testdata/lifecycle.golden.yaml`) pins what each lifecycle step
-  does to the state and the runtime; `internal/server` tests the API through the composition root.
+  does to the state and the runtime; `internal/bootstrap` tests the API through the composition root.
 - The runtime contract suite against Docker, including what Docker actually enforces (limits,
   logging, security options).
 - Integration tests against Docker on Linux (`make test-integration`, or `make test-linux` in a VM),

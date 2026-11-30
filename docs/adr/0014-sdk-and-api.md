@@ -14,7 +14,7 @@
 
 Code both happen to need (a logger, file helpers, plan display) is not a reason to put it in the
 SDK: each repository keeps its own. The server has its own request, result, plan and state types;
-only `internal/server/backend.go` knows the API and maps between them (`depguard` forbids
+only `internal/adapters/socketapi` knows the API and maps between them (`depguard` forbids
 `karga-sdk/api` in `internal/application`, `internal/ports` and `internal/domain`).
 
 **Versions:** the API version is `Major.Minor` (`api.Version`, the `Karga-Api` header).

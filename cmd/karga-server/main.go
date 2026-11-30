@@ -22,8 +22,8 @@ import (
 	"github.com/hasankaradmir/karga-sdk/api"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/docker"
+	"github.com/hasankaradmir/karga-server/internal/bootstrap"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/config"
-	"github.com/hasankaradmir/karga-server/internal/server"
 	"github.com/hasankaradmir/karga-server/internal/version"
 )
 
@@ -50,7 +50,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	home := fs.String("home", "", "state directory (default $KARGA_HOME, $XDG_DATA_HOME/karga or ~/.local/share/karga)")
 	socket := fs.String("socket", envOr("KARGA_SOCKET", api.DefaultSocket), "unix socket the CLI connects to")
-	interval := fs.Duration("reconcile-interval", server.DefaultReconcileInterval, "time between reconciliations of every release (0: only on container events)")
+	interval := fs.Duration("reconcile-interval", bootstrap.DefaultReconcileInterval, "time between reconciliations of every release (0: only on container events)")
 	allowCaps := fs.String("allow-capabilities", "", "comma-separated Linux capabilities packages may add beyond Docker's default set, e.g. NET_ADMIN (ALL: any; each one gives containers power over the host)")
 	grace := fs.Duration("shutdown-grace", 5*time.Minute, "how long running operations may take to finish when the server stops (keep the systemd unit's TimeoutStopSec above it)")
 	edge := fs.String("edge-subnet", envOr("KARGA_EDGE_SUBNET", proxyops.DefaultEdgeSubnet), "address range of the network the gateway reaches release proxies on (IPv4, /16 to /28; it cannot change once proxies use it)")
@@ -112,7 +112,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if slices.ContainsFunc(caps, func(c string) bool { return strings.EqualFold(c, "ALL") }) {
 		log.Warn("--allow-capabilities ALL: packages may give their containers any capability, power over the host included")
 	}
-	srv, err := server.New(ctx, server.Config{Home: cfg.Home, Socket: *socket, Log: log, Redactor: redactor, AllowedCaps: caps, ReconcileInterval: *interval, EdgeSubnet: *edge}, rt)
+	srv, err := bootstrap.New(ctx, bootstrap.Config{Home: cfg.Home, Socket: *socket, Log: log, Redactor: redactor, AllowedCaps: caps, ReconcileInterval: *interval, EdgeSubnet: *edge}, rt)
 	if err != nil {
 		return err
 	}
