@@ -80,7 +80,7 @@ func writeNewFile(path string, data []byte) error {
 // RegisterSecrets gives the log redactor the Secret values of every revision of every release kept
 // on disk, as Materialize wrote them. karga-server calls it when it starts, so values are masked before
 // any release is applied again. A revision without secret files (none, or pruned) is skipped.
-func (s *Service) RegisterSecrets(ctx context.Context) { s.c.registerSecrets(ctx) }
+func (s *Service) RegisterSecrets(ctx context.Context) { s.registerSecrets(ctx) }
 
 func (s *core) registerSecrets(ctx context.Context) {
 	rels, err := s.store.ListReleases(ctx)

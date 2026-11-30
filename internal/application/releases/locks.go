@@ -3,11 +3,9 @@ package releases
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
-	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 )
 
 // opLocks serialize the operations of each release inside this process: a user's command waits
@@ -15,7 +13,7 @@ import (
 //
 // Lock order: a release's lock first, then the gateway's (gateway.Lock, taken by its syncs and
 // exposes). Gateway settings changes take only the gateway's; nothing that holds the gateway's
-// lock may wait for a release's, or it deadlocks against a running deploy.
+// lock may wait for a release's, or it deadlocks against a running deploy: lock refuses it.
 type opLocks struct {
 	mu   sync.Mutex
 	busy map[string]*releaseLock // releases someone holds or waits for
@@ -25,6 +23,10 @@ type opLocks struct {
 // what an operation plans cannot go stale before it runs. It waits until rel is free or the wait's
 // context (WithWait; ctx otherwise) ends. Call the returned function to let go.
 func (o *opLocks) lock(ctx context.Context, rel string) (func(), error) {
+	if gateway.Held(ctx) {
+		// The lock order is the release's, then the gateway's: waiting here could deadlock.
+		return nil, fmt.Errorf("release %s: its lock taken under the gateway lock (a release's lock comes first)", rel)
+	}
 	l := o.ref(rel)
 	wait := waitContext(ctx)
 	select {
@@ -101,104 +103,4 @@ func (o *opLocks) unref(rel string) {
 			delete(o.busy, rel)
 		}
 	}
-}
-
-func describe(op release.Operation) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s of revision %d started %s by pid %d on %s", op.Type, op.Revision, op.StartedAt.Local().Format(time.RFC3339), op.PID, op.Hostname)
-	for _, s := range op.Steps {
-		fmt.Fprintf(&b, "\n  %s %s %s: %s", s.Action, s.Kind, s.Name, s.Status)
-		if s.Error != "" {
-			fmt.Fprintf(&b, " (%s)", s.Error)
-		}
-	}
-	return b.String()
-}
-
-// begin records a running operation; the caller holds the release's lock. An interrupted operation
-// is only overridden with force (D15).
-func (s *core) begin(ctx context.Context, rel, typ string, revision int, force bool, opts release.Options) (release.Operation, error) {
-	s.recordUnfinished(ctx, rel)
-	op := release.Operation{Release: rel, Type: typ, Revision: revision, Status: release.OperationRunning,
-		PID: s.pid, Hostname: s.hostname, Actor: actorOf(ctx), Options: opts, StartedAt: s.now()}
-	id, err := s.store.BeginOperation(ctx, op, func(running *release.Operation) error {
-		// Under the release's lock no operation of this process runs, and only one karga-server runs
-		// on a home (its lock file): an operation left running is an earlier process's, whatever
-		// process has its PID now.
-		if !force {
-			return fmt.Errorf("%w: %s\nInspect with 'karga status %s'; rerun with --force to continue", ErrInterrupted, describe(*running), rel)
-		}
-		s.log.Warn("aborting interrupted operation", "release", rel, "operation", running.ID)
-		return running.Abort("")
-	})
-	op.ID = id
-	if err == nil {
-		s.log.Info("operation", "operation_id", id, "release", rel, "type", typ, "revision", revision, "user", op.Actor, "client", agentOf(ctx))
-	}
-	return op, err
-}
-
-type actorKey struct{}
-
-type agentKey struct{}
-
-// WithAgent tells the operations started with ctx what client asked (its User-Agent), for the log.
-func WithAgent(ctx context.Context, agent string) context.Context {
-	return context.WithValue(ctx, agentKey{}, agent)
-}
-
-func agentOf(ctx context.Context) string { a, _ := ctx.Value(agentKey{}).(string); return a }
-
-// WithActor tells the operations started with ctx who asked for them.
-func WithActor(ctx context.Context, user string) context.Context {
-	return context.WithValue(ctx, actorKey{}, user)
-}
-
-// ServerActor is the actor of what karga-server does on its own: repairs and resumed operations.
-const ServerActor = "karga-server"
-
-func actorOf(ctx context.Context) string {
-	if u, _ := ctx.Value(actorKey{}).(string); u != "" {
-		return u
-	}
-	return ServerActor
-}
-
-// finish records the end of an operation. It uses a context that survives cancellation (Ctrl-C) so
-// the operation is not left running.
-func (s *core) finish(ctx context.Context, op release.Operation, err error) {
-	ctx = context.WithoutCancel(ctx)
-	var end error
-	if err != nil {
-		end = op.Fail(err)
-	} else {
-		end = op.Succeed()
-	}
-	if end != nil {
-		s.log.Error("finish operation", "release", op.Release, "error", end)
-	}
-	attrs := []any{"operation_id", op.ID, "release", op.Release, "type", op.Type, "revision", op.Revision, "status", op.Status,
-		"duration", s.now().Sub(op.StartedAt).Round(time.Millisecond).String()} // "10.8s" in JSON too
-	if err != nil {
-		s.log.Warn("operation finished", append(attrs, "error", err)...)
-	} else {
-		s.log.Info("operation finished", attrs...)
-	}
-	if ferr := s.store.FinishOperation(ctx, op); ferr != nil {
-		s.log.Error("record operation result", "release", op.Release, "error", ferr)
-		s.unrecorded.Store(op.Release, op) // not left running: written before the release's next operation
-	}
-}
-
-// recordUnfinished writes the end of rel's operation finish could not, if any: once there is room again, the
-// release is not taken for interrupted.
-func (s *core) recordUnfinished(ctx context.Context, rel string) {
-	v, ok := s.unrecorded.Load(rel)
-	if !ok {
-		return
-	}
-	if err := s.store.FinishOperation(context.WithoutCancel(ctx), v.(release.Operation)); err != nil {
-		return // still no room: the operation that follows says so
-	}
-	s.unrecorded.Delete(rel) // the release's lock is held: no other end of it is stored meanwhile
 }

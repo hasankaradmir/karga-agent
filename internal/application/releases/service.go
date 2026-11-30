@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
@@ -47,8 +46,12 @@ func (invalid) Is(target error) bool { return target == ports.ErrInvalid }
 // Service is the release service. Its faces share one core: the state, the runtime, the locks and
 // the deploy steps; nothing outside the package reaches it.
 type Service struct {
-	// Lifecycle installs, upgrades, rolls back, uninstalls, resumes and repairs releases.
+	// Lifecycle installs, upgrades, rolls back and uninstalls releases.
 	Lifecycle *Lifecycle
+	// Repairs brings releases back to their current revision (the reconciler) and pauses them.
+	Repairs *Repairs
+	// Recovery finishes or aborts, at start, the operations a stopped karga-server left running.
+	Recovery *Recovery
 	// Reads answers questions about releases; it changes nothing.
 	Reads *Reads
 	// Containers reach into a release's containers: logs and exec.
@@ -58,44 +61,47 @@ type Service struct {
 	// Gateway reads and changes the host gateway.
 	Gateway *gatewaysettings.Service
 
-	c *core
+	*core
 }
 
 // Lifecycle changes releases.
-type Lifecycle struct{ c *core }
+type Lifecycle struct{ *core }
+
+// Repairs repairs releases and pauses their repairs.
+type Repairs struct{ *core }
+
+// Recovery resumes interrupted operations: deployments and uninstalls through life, volume
+// restores and backups through vols.
+type Recovery struct {
+	*core
+	life *Lifecycle
+	vols *Volumes
+}
 
 // Reads reads releases; it changes nothing.
-type Reads struct{ c *core }
+type Reads struct{ *core }
 
 // Containers reach into a release's containers.
-type Containers struct{ c *core }
+type Containers struct{ *core }
 
 // Volumes copies volume data in and out.
-type Volumes struct{ c *core }
+type Volumes struct{ *core }
 
 // core is what the faces share. It is set up by New and does not change after.
 type core struct {
-	store ports.StateStore
+	journal
 	// env plans and applies deployments on this host; gw is the host gateway.
 	env    *deployment.Env
 	gw     *gateway.Gateway
 	rt     ports.Runtime
 	home   string
 	redact func(string) // registers secret values with the log redactor
-	log    *slog.Logger
-	now    func() time.Time
 	// freeSpace is how many bytes can still be written below a directory (statfs; tests replace it).
 	freeSpace func(dir string) (uint64, error)
-	pid       int
-	hostname  string
 	// notify is told the name of a release an install, upgrade or rollback changed.
 	notify func(name string)
 
 	repairs repairs
-	locks   opLocks
-	// unrecorded holds, by release, an operation whose end could not be written (a full disk), to
-	// write before the release's next operation.
-	unrecorded sync.Map
 }
 
 // Deps are what the release service is made of.
@@ -142,8 +148,10 @@ func New(d Deps) (*Service, error) {
 	if d.Notify == nil {
 		d.Notify = func(string) {}
 	}
-	c := &core{store: d.Store, env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact, log: d.Log, now: time.Now,
-		freeSpace: freeSpace, pid: os.Getpid(), hostname: hostname, notify: d.Notify}
-	return &Service{Lifecycle: &Lifecycle{c}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: &Volumes{c},
-		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), c: c}, nil
+	c := &core{journal: journal{store: d.Store, log: d.Log, now: time.Now, pid: os.Getpid(), hostname: hostname},
+		env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact,
+		freeSpace: freeSpace, notify: d.Notify}
+	life, vols := &Lifecycle{c}, &Volumes{c}
+	return &Service{Lifecycle: life, Repairs: &Repairs{c}, Recovery: &Recovery{c, life, vols}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: vols,
+		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), core: c}, nil
 }

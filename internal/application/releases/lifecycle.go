@@ -51,7 +51,7 @@ func valuesOptions(v Values) packages.Options {
 
 // Install installs a package. Installing again with the same package and values is a no-op.
 func (s *Lifecycle) Install(ctx context.Context, req InstallRequest, progress func(deployment.Event)) (*Result, error) {
-	unlock, err := s.c.locks.lock(ctx, req.Name)
+	unlock, err := s.locks.lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -60,25 +60,17 @@ func (s *Lifecycle) Install(ctx context.Context, req InstallRequest, progress fu
 }
 
 func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress func(deployment.Event)) (*Result, error) {
-	existing, err := s.c.getRelease(ctx, req.Name)
+	existing, err := s.getRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
-	in, err := s.c.render(ctx, req.Name, req.Package, valuesOptions(req.Values))
+	in, err := s.render(ctx, req.Name, req.Package, valuesOptions(req.Values))
 	if err != nil {
 		return nil, err
 	}
-	same := false
-	if existing != nil && existing.Status == release.StatusDeployed {
-		cur, err := s.c.store.GetRevision(ctx, req.Name, existing.CurrentRevision)
-		if err != nil {
-			return nil, err
-		}
-		valuesDigest, _, err := s.c.digestJSON(in.Values)
-		if err != nil {
-			return nil, err
-		}
-		same = cur.PackageDigest == in.PackageDigest && cur.ValuesDigest == valuesDigest
+	same, err := s.sameAsCurrent(ctx, existing, in)
+	if err != nil {
+		return nil, err
 	}
 	switch action, err := release.Install(existing, same); {
 	case err != nil:
@@ -88,17 +80,33 @@ func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress fu
 		return &Result{Release: req.Name, Revision: cur, From: cur, Status: string(existing.Status), NoOp: true}, nil
 	}
 	in.CommonOptions, in.Type, in.Description, in.Existing, in.Progress = req.CommonOptions, release.OpInstall, "Install complete", existing, progress
-	return s.c.deploy(ctx, in)
+	return s.deploy(ctx, in)
+}
+
+// sameAsCurrent reports whether existing is deployed with in's package and values.
+func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in deployInput) (bool, error) {
+	if existing == nil || existing.Status != release.StatusDeployed {
+		return false, nil
+	}
+	cur, err := s.store.GetRevision(ctx, existing.Name, existing.CurrentRevision)
+	if err != nil {
+		return false, err
+	}
+	valuesDigest, _, err := s.digestJSON(in.Values)
+	if err != nil {
+		return false, err
+	}
+	return cur.PackageDigest == in.PackageDigest && cur.ValuesDigest == valuesDigest, nil
 }
 
 // Upgrade renders the package with new values and applies the difference.
 func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress func(deployment.Event)) (*Result, error) {
-	unlock, err := s.c.locks.lock(ctx, req.Name)
+	unlock, err := s.locks.lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	existing, err := s.c.getRelease(ctx, req.Name)
+	existing, err := s.getRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +121,7 @@ func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress fu
 	}
 	opts := valuesOptions(req.Values)
 	if req.ReuseValues && existing.CurrentRevision > 0 {
-		cur, err := s.c.store.GetRevision(ctx, req.Name, existing.CurrentRevision)
+		cur, err := s.store.GetRevision(ctx, req.Name, existing.CurrentRevision)
 		if err != nil {
 			return nil, err
 		}
@@ -132,23 +140,26 @@ func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress fu
 		}
 		opts.Values.Base = dropValues(cur.Values, hidden)
 	}
-	in, err := s.c.render(ctx, req.Name, req.Package, opts)
+	in, err := s.render(ctx, req.Name, req.Package, opts)
 	if err != nil {
 		return nil, err
 	}
 	in.CommonOptions, in.Type, in.Description, in.Existing = req.CommonOptions, release.OpUpgrade, "Upgrade complete", existing
 	in.Strategy, in.Progress = req.Strategy, progress
-	return s.c.deploy(ctx, in)
+	if in.unchanged, err = s.sameAsCurrent(ctx, existing, in); err != nil {
+		return nil, err
+	}
+	return s.deploy(ctx, in)
 }
 
 // Rollback re-applies the desired state of an earlier revision as a new revision.
 func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress func(deployment.Event)) (*Result, error) {
-	unlock, err := s.c.locks.lock(ctx, req.Name)
+	unlock, err := s.locks.lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	existing, err := s.c.getRelease(ctx, req.Name)
+	existing, err := s.getRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +171,7 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 	}
 	target := req.Revision
 	if target == 0 {
-		revs, err := s.c.store.ListRevisions(ctx, req.Name)
+		revs, err := s.store.ListRevisions(ctx, req.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -168,7 +179,7 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 			return nil, err
 		}
 	}
-	rev, err := s.c.store.GetRevision(ctx, req.Name, target)
+	rev, err := s.store.GetRevision(ctx, req.Name, target)
 	if err != nil {
 		return nil, err
 	}
@@ -179,15 +190,15 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.c.restoreSecrets(req.Name, target, rs); err != nil {
+	if err := s.restoreSecrets(req.Name, target, rs); err != nil {
 		return nil, err
 	}
-	number, err := s.c.nextRevision(ctx, req.Name)
+	number, err := s.nextRevision(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
 	p := pkgOf(rev)
-	return s.c.deploy(ctx, deployInput{
+	return s.deploy(ctx, deployInput{
 		CommonOptions: req.CommonOptions, Progress: progress, Name: req.Name, Type: release.OpRollback, Description: fmt.Sprintf("Rollback to %d", target),
 		Package: p, PackageDigest: rev.PackageDigest, Overrides: rev.Values, Values: rev.ValuesAll,
 		Resources: rs, Revision: number, Existing: existing, Strategy: req.Strategy, Notes: rev.Notes,
@@ -197,7 +208,7 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 // Uninstall removes the release's workloads and networks; volumes are kept unless DeleteVolumes or
 // retention: delete. With KeepHistory the revisions stay and the release is marked uninstalled.
 func (s *Lifecycle) Uninstall(ctx context.Context, req UninstallRequest) (*Result, error) {
-	unlock, err := s.c.locks.lock(ctx, req.Name)
+	unlock, err := s.locks.lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +217,7 @@ func (s *Lifecycle) Uninstall(ctx context.Context, req UninstallRequest) (*Resul
 }
 
 func (s *Lifecycle) uninstallRelease(ctx context.Context, req UninstallRequest) (*Result, error) {
-	existing, err := s.c.getRelease(ctx, req.Name)
+	existing, err := s.getRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -216,20 +227,20 @@ func (s *Lifecycle) uninstallRelease(ctx context.Context, req UninstallRequest) 
 	if existing.Status == release.StatusUninstalled {
 		return nil, fmt.Errorf("%w: release %s is already uninstalled", ports.ErrConflict, req.Name)
 	}
-	rt := s.c.rt
+	rt := s.rt
 	res := &Result{Release: req.Name, Revision: existing.CurrentRevision, From: existing.CurrentRevision, DryRun: req.DryRun}
 	if req.DryRun {
 		res.Status = string(existing.Status)
-		res.Plan, err = s.c.env.DeletePlan(ctx, rt, req.Name, req.DeleteVolumes)
+		res.Plan, err = s.env.DeletePlan(ctx, rt, req.Name, req.DeleteVolumes)
 		return res, err
 	}
-	op, err := s.c.begin(ctx, req.Name, release.OpUninstall, existing.CurrentRevision, req.Force,
+	op, err := s.begin(ctx, req.Name, release.OpUninstall, existing.CurrentRevision, req.Force,
 		release.Options{DeleteVolumes: req.DeleteVolumes, KeepHistory: req.KeepHistory})
 	if err != nil {
 		return nil, err
 	}
 	err = s.uninstall(ctx, rt, *existing, req)
-	s.c.finish(ctx, op, err)
+	s.finish(ctx, op, err)
 	if err != nil {
 		return nil, err
 	}
@@ -242,32 +253,32 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 	if err := rel.StartUninstall(); err != nil {
 		return err
 	}
-	rel.UpdatedAt = s.c.now()
-	if err := s.c.store.SaveRelease(ctx, rel); err != nil {
+	rel.UpdatedAt = s.now()
+	if err := s.store.SaveRelease(ctx, rel); err != nil {
 		return err
 	}
 	bg := context.WithoutCancel(ctx)
-	if err := s.c.env.Delete(ctx, rt, req.Name, req.DeleteVolumes); err != nil {
+	if err := s.env.Delete(ctx, rt, req.Name, req.DeleteVolumes); err != nil {
 		rel.Broke()
-		return errors.Join(err, s.c.store.SaveRelease(bg, rel))
+		return errors.Join(err, s.store.SaveRelease(bg, rel))
 	}
 	// The release is gone: a gateway that cannot drop its routes now does at its next sync.
-	if err := s.c.env.SyncGateway(ctx, rt); err != nil {
-		s.c.log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
+	if err := s.env.SyncGateway(ctx, rt); err != nil {
+		s.log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
 	}
-	s.c.repairs.reset(req.Name) // what was repaired, or given up on, is no more
+	s.repairs.reset(req.Name) // what was repaired, or given up on, is no more
 	if req.DeleteVolumes {
 		// The volumes' restore points go with them.
-		if err := os.RemoveAll(restorePointsDir(s.c.home, req.Name)); err != nil {
+		if err := os.RemoveAll(restorePointsDir(s.home, req.Name)); err != nil {
 			return err
 		}
 	}
 	if !req.KeepHistory {
-		return s.c.store.DeleteRelease(bg, req.Name)
+		return s.store.DeleteRelease(bg, req.Name)
 	}
 	rel.Uninstalled()
-	rel.UpdatedAt = s.c.now()
-	return s.c.store.InTx(bg, func(st ports.StateStore) error {
+	rel.UpdatedAt = s.now()
+	return s.store.InTx(bg, func(st ports.StateStore) error {
 		applied, err := st.ListResources(bg, req.Name)
 		if err != nil {
 			return err
