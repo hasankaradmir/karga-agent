@@ -41,7 +41,7 @@ func (s *Service) ResumeBackup(ctx context.Context, rel release.Release, op rele
 	}
 	if v := op.Options.BackupVolume; v != "" {
 		vs := s
-		ms, err := vs.mounters(ctx, rel.Name, v)
+		ms, err := vs.mounters(ctx, rel.Name, v, "copied")
 		var sc mounts.Scope
 		if err == nil {
 			sc, err = vs.scopeOf(ctx, rel.Name, ms, true)

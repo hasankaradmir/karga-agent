@@ -88,8 +88,8 @@ type VolumeResult struct {
 	RestorePoint string
 }
 
-// mounters lists the workloads of a release that mount volume.
-func (s *Service) mounters(ctx context.Context, rel, volume string) ([]mounts.Mounter, error) {
+// mounters lists the workloads of a release that mount volume, to be copied or restored (verb).
+func (s *Service) mounters(ctx context.Context, rel, volume, verb string) ([]mounts.Mounter, error) {
 	applied, err := s.Store.ListResources(ctx, rel)
 	if err != nil {
 		return nil, err
@@ -101,7 +101,7 @@ func (s *Service) mounters(ctx context.Context, rel, volume string) ([]mounts.Mo
 	case !known:
 		return nil, fmt.Errorf("release %s has no volume %q: %w", rel, volume, ports.ErrNotFound)
 	case len(out) == 0:
-		return nil, fmt.Errorf("no workload of release %s mounts volume %q, so it cannot be copied", rel, volume)
+		return nil, fmt.Errorf("no workload of release %s mounts volume %q, so it cannot be %s", rel, volume, verb)
 	}
 	return out, nil
 }
@@ -207,7 +207,7 @@ func emitter(fn func(deployment.Event)) func(kind resource.Kind, name string, ph
 func (s *Service) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writer, progress func(deployment.Event)) (*VolumeResult, error) {
 	res := &VolumeResult{}
 	if req.Live {
-		ms, err := s.mounters(ctx, req.Release, req.Volume)
+		ms, err := s.mounters(ctx, req.Release, req.Volume, "copied")
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +243,7 @@ func (s *Service) stopped(ctx context.Context, req VolumeBackupRequest, w io.Wri
 		return err
 	}
 	defer unlock()
-	ms, err := s.mounters(ctx, req.Release, req.Volume)
+	ms, err := s.mounters(ctx, req.Release, req.Volume, "copied")
 	if err != nil {
 		return err
 	}
@@ -399,7 +399,7 @@ type restorePlan struct {
 // planRestore reads what restore in needs and refuses, before anything changes, what can be
 // refused: a volume nothing can write to, a bad backup, no room for the restore point.
 func (s *Service) planRestore(ctx context.Context, in restoreInput, point bool) (p restorePlan, err error) {
-	if p.ms, err = s.mounters(ctx, in.Release, in.Volume); err != nil {
+	if p.ms, err = s.mounters(ctx, in.Release, in.Volume, "restored"); err != nil {
 		return p, err
 	}
 	if p.sc, err = s.scopeOf(ctx, in.Release, p.ms, false); err != nil {
