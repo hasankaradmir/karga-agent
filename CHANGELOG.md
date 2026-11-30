@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- docs: design.md describes the layers (domain, application, adapters, composition root) and
+  ADR-0020 records why the domain has its own packages and every file is behind a port.
 - Code layout: the journal no longer imports the gateway: the gateway marks its lock in the
   journal's context (`journal.WithGatewayLock`), which the release locks check (lock order).
 - Code layout: the repair policy (backoff, giving up, relapses) and the no-change upgrade rule are

@@ -125,13 +125,23 @@ own request and result types; only internal/adapters/socketapi knows the API and
 
 The SDK depends on nothing of the CLI or the server, and the server on nothing of the CLI,
 enforced by `depguard` in each repository's `.golangci.yml`.
-The application layer talks to the container runtime, the state, the proxies and the host's network
-only through `ports` (`Runtime`, `StateStore`, `ProxyControl` with the proxy configuration model,
-`HostNet` for health probes and port tests); the composition root (`internal/bootstrap`) picks the
-adapters: Docker, the file store, Envoy and the host network, and passes them down (no package
-holds mutable state of its own). `depguard` enforces it. Every
-runtime adapter passes the same contract suite (`internal/ports/runtimetest`); the fake runtime used
-by unit tests passes it too.
+The server is layered (ADR-0020), each layer importing only those below it, which `depguard` and
+`forbidigo` enforce:
+
+- **Domain** (`internal/domain`): the model and its rules in plain Go over `karga-sdk/resource`
+  (the shared language): releases and their lifecycle, the plan, the gateway settings, what a
+  volume operation stops. No ports, no use cases, no files.
+- **Application** (`internal/application`): the use cases. They orchestrate the domain and reach
+  the container runtime, the state, the proxies, the host's network and every file only through
+  `ports` (`Runtime`, `StateStore`, `ProxyControl`, `HostNet` and the file ports); the application
+  has no `KARGA_HOME` path and calls no file function.
+- **Adapters** (`internal/adapters`): the ports' implementations (Docker, the file store, Envoy, the
+  host network, `homefs`) and the driving one, `socketapi`, the only package that knows the API.
+- **Composition root** (`internal/bootstrap`, `cmd`): picks the adapters and passes them down; no
+  package holds mutable state of its own.
+
+Every runtime adapter passes the same contract suite (`internal/ports/runtimetest`); the fake runtime
+used by unit tests (`internal/testing/fakeruntime`) passes it too.
 
 ## 3. Packages
 
