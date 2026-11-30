@@ -35,7 +35,7 @@ group runs it, its state is `/var/lib/karga`, and it listens on `/run/karga/karg
 0660, group `karga`). Then install the CLI:
 [karga](https://github.com/hasankaradmir/karga-cli#install).
 
-Built elsewhere, copy `dist/` and `scripts/install.sh` to the server host and run the script there
+Built elsewhere, copy `dist/` and `scripts/install.sh` to the host and run the script there
 with that path (`make dist` prints the line). `make build` alone produces `bin/karga-agent`; the
 unit file is `deploy/systemd/karga-agent.service`.
 

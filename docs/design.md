@@ -14,7 +14,7 @@ Goals:
 - Packages: versioned, templated, configurable through values validated by a JSON Schema.
 - Releases: every install, upgrade and rollback is an immutable revision with a reviewable plan.
 - Upgrades without downtime where the workload allows it, and a clear plan where it does not.
-- Small footprint: one small server, a CLI and ordinary containers; no cluster, no control plane.
+- Small footprint: one small agent, a CLI and ordinary containers; no cluster, no control plane.
 - Runtime independence: the package format does not depend on Docker.
 
 - Nothing reachable by accident: packages cannot open ports; the host's administrator decides what is
@@ -35,14 +35,14 @@ them, and streams progress, logs, `exec` (an upgraded connection carrying frames
 release service) and `api.Client` in the CLI; the HTTP handler is `api/server`. Each request type
 carries only what its endpoints read, and the handler validates it (release names are DNS labels
 other than `karga` that do not start with `karga-`) before the backend sees it. The API has no version:
-the CLI and the server are built with the same karga-sdk, and the server refuses a field or
-endpoint it does not know (ADR-0014, D50). The server reads each client's user from the socket (`SO_PEERCRED`) and records it on the
+the CLI and karga-agent are built with the same karga-sdk, and karga-agent refuses a field or
+endpoint it does not know (ADR-0014, D50). karga-agent reads each client's user from the socket (`SO_PEERCRED`) and records it on the
 operations it starts.
 
 **Operations and restarts.** Operations do not depend on the client's connection: a client that goes
 away loses only the progress. Each operation holds its release from reading its state to recording
 the outcome, so what it plans cannot go stale; others wait, and a reconciliation skips a busy
-release. On SIGTERM the server stops accepting requests, ends log streams and exec sessions, and
+release. On SIGTERM karga-agent stops accepting requests, ends log streams and exec sessions, and
 waits up to `--shutdown-grace` (5 minutes) for running operations; a second signal exits at once
 (what was running resumes at the next start). At start it removes what an earlier process left in
 `$KARGA_HOME/tmp`, and, once the resumed restores took theirs, in `restores`. When it starts, it holds the releases it left an operation running on and resumes them
@@ -54,11 +54,11 @@ only install, upgrade and rollback change it. karga-agent's reconciler (`interna
 reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs; `release.RepairHistory`, when one may run again) brings the runtime back to it:
 
 - *Triggers:* Docker events of karga's containers (die, stop, destroy, oom, unhealthy; 2 s debounce),
-  a pass over every release every 30 s (`--reconcile-interval`), the server's start, and every
+  a pass over every release every 30 s (`--reconcile-interval`), karga-agent's start, and every
   install, upgrade or rollback. One release at a time, from a queue that holds each release once
   and drops none (ADR-0019).
 - *Scope:* deployed releases that are not paused and have no operation running. A failed release is
-  the user's (D2). Within the server a per-release mutex serializes commands and repairs: a command
+  the user's (D2). Within karga-agent a per-release mutex serializes commands and repairs: a command
   waits for a repair; a repair skips a busy release.
 - *Repairs:* missing workloads, proxies and networks and containers whose `io.karga.digest`
   label differs from the applied digest (changed outside karga) are created from the current revision
@@ -118,13 +118,13 @@ internal/{fsutil,home}  crash-safe writes, the KARGA_HOME layout
 
 karga-sdk: api (the wire contract: types, error kinds, Backend, client), api/server (the HTTP handler),
 packages (the package engine and metadata), resource (the resource kinds); values, templates and
-archives are internal to it. The server keeps its own state model (internal/domain/release) and its
+archives are internal to it. karga-agent keeps its own state model (internal/domain/release) and its
 own request and result types; only internal/adapters/socketapi knows the API and maps between them.
 ```
 
-The SDK depends on nothing of the CLI or the server, and the server on nothing of the CLI,
+The SDK depends on nothing of the CLI or karga-agent, and karga-agent on nothing of the CLI,
 enforced by `depguard` in each repository's `.golangci.yml`.
-The server is layered (ADR-0020), each layer importing only those below it, which `depguard` and
+karga-agent is layered (ADR-0020), each layer importing only those below it, which `depguard` and
 `forbidigo` enforce:
 
 - **Domain** (`internal/domain`): the model and its rules in plain Go over `karga-sdk/resource`
@@ -421,7 +421,7 @@ fails later. A `tcp` check is an empty connection; services that penalize those 
   kept on disk) or the state (only keyed digests); `writeOnly` values are stored as
   `<redacted>`, and a package that uses one outside a Secret is refused.
 - Config and Secret directories are updated in place: running containers keep seeing them.
-- A package cannot exhaust the server: rendering is bounded in depth, time and output, and archives
+- A package cannot exhaust karga-agent: rendering is bounded in depth, time and output, and archives
   in size and number of files.
 - Memory limits also cap swap; every container has a process limit and log rotation.
 - Templates cannot read the host environment or the network.
@@ -437,7 +437,7 @@ fails later. A `tcp` check is an empty connection; services that penalize those 
   run in parallel with one shared `KARGA_HOME`.
   Zero-loss claims are measured with clients on the host and on the release network.
 - End-to-end tests drive the built binaries, karga-agent and the karga CLI built from its
-  repository (`make test-e2e`), including a server killed mid-upgrade that resumes it.
+  repository (`make test-e2e`), including karga-agent killed mid-upgrade that resumes it.
 - The CLI's own tests run against a fake `Backend` behind the SDK's HTTP handler (`apitest.Serve`),
   with golden files for the text output; the SDK's tests cover the package engine, plans and the
   API's refusal of unknown requests and detached operations, and fuzz archive unpacking, resource decoding and
