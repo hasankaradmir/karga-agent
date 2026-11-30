@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/mounts"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -41,7 +42,7 @@ func (s *Service) ResumeBackup(ctx context.Context, rel release.Release, op rele
 	if v := op.Options.BackupVolume; v != "" {
 		vs := s
 		ms, err := vs.mounters(ctx, rel.Name, v)
-		var sc scope
+		var sc mounts.Scope
 		if err == nil {
 			sc, err = vs.scopeOf(ctx, rel.Name, ms, true)
 		}
