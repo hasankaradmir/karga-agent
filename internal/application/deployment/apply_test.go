@@ -75,7 +75,7 @@ func (tr *tracker) onStep(rev int) func(Change, release.Step) error {
 
 type request struct {
 	home     string
-	strategy string
+	strategy resource.Strategy
 	t        *testing.T
 	rt       *fakeruntime.Runtime
 	tr       *tracker
@@ -450,7 +450,7 @@ func TestReconcile(t *testing.T) {
 	ctx := context.Background()
 	rt := fakeruntime.New("img")
 	create := func(name, digest string) {
-		lbl := map[string]string{ports.LabelManaged: "true", ports.LabelRelease: "web", ports.LabelKind: resource.KindWorkload,
+		lbl := map[string]string{ports.LabelManaged: "true", ports.LabelRelease: "web", ports.LabelKind: string(resource.KindWorkload),
 			ports.LabelName: "app", ports.LabelDigest: digest}
 		if err := rt.CreateWorkload(ctx, ports.WorkloadRequest{Name: name, Image: "img", Labels: lbl}); err != nil {
 			t.Fatal(err)

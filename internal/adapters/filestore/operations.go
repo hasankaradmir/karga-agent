@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hasankaradmir/karga-sdk/resource"
+
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -33,13 +35,13 @@ type operationFile struct {
 }
 
 type optionsFile struct {
-	DeleteVolumes bool          `yaml:"deleteVolumes,omitempty"`
-	Strategy      string        `yaml:"strategy,omitempty"`
-	Timeout       time.Duration `yaml:"timeout,omitempty"`
-	KeepHistory   bool          `yaml:"keepHistory,omitempty"`
-	HistoryMax    *int          `yaml:"historyMax,omitempty"`
-	Restore       *restoreFile  `yaml:"restore,omitempty"`
-	BackupVolume  string        `yaml:"backupVolume,omitempty"`
+	DeleteVolumes bool              `yaml:"deleteVolumes,omitempty"`
+	Strategy      resource.Strategy `yaml:"strategy,omitempty"`
+	Timeout       time.Duration     `yaml:"timeout,omitempty"`
+	KeepHistory   bool              `yaml:"keepHistory,omitempty"`
+	HistoryMax    *int              `yaml:"historyMax,omitempty"`
+	Restore       *restoreFile      `yaml:"restore,omitempty"`
+	BackupVolume  string            `yaml:"backupVolume,omitempty"`
 }
 
 type restoreFile struct {

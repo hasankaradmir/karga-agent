@@ -14,7 +14,7 @@ import (
 
 // Key identifies a resource inside a release.
 type Key struct {
-	Kind string
+	Kind resource.Kind
 	Name string
 }
 

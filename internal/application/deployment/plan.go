@@ -17,13 +17,13 @@ import (
 
 // Summary is what a plan does to one resource, as shown to the user.
 type Summary struct {
-	Kind   string
+	Kind   resource.Kind
 	Name   string
 	Action string
 	Fields []FieldChange
 	// Strategy is how a workload update is applied (recreate or replace); StrategyReason says why
 	// a requested replace fell back to recreate.
-	Strategy       string
+	Strategy       resource.Strategy
 	StrategyReason string
 	// Notice says what deleting a volume does to its data ("" for other changes).
 	Notice string
@@ -32,9 +32,9 @@ type Summary struct {
 // Label returns the strategy shown next to a change, e.g. "replace" or "recreate: mounts volume x read-write".
 func (c Summary) Label() string {
 	if c.StrategyReason != "" {
-		return c.Strategy + ": " + c.StrategyReason
+		return string(c.Strategy) + ": " + c.StrategyReason
 	}
-	return c.Strategy
+	return string(c.Strategy)
 }
 
 // FieldChange is one changed field, as JSON values. Secret values show only that they changed.
@@ -44,9 +44,10 @@ type FieldChange struct {
 
 // ResourceDiff is how one resource differs between two revisions.
 type ResourceDiff struct {
-	Kind, Name string
-	Action     string // create, update or delete (from the first to the second)
-	Fields     []FieldChange
+	Kind   resource.Kind
+	Name   string
+	Action string // create, update or delete (from the first to the second)
+	Fields []FieldChange
 }
 
 // Change is what a plan does to one resource: its summary, and what the executor needs to apply it.
@@ -213,7 +214,7 @@ type Anonymous map[string][]string
 // Diff compares the desired manifest with what is applied. Changing a Network or Volume is refused:
 // it would mean recreating it, which breaks attached workloads or destroys data. strategy overrides
 // the workloads' updateStrategy when not empty.
-func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []release.AppliedResource, strategy string, anon Anonymous) (Plan, error) {
+func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []release.AppliedResource, strategy resource.Strategy, anon Anonymous) (Plan, error) {
 	if strategy != "" && strategy != resource.StrategyRecreate && strategy != resource.StrategyReplace {
 		return Plan{}, fmt.Errorf("unknown strategy %q (want recreate or replace)", strategy)
 	}
@@ -282,7 +283,7 @@ func (e *Env) unsupported(ordered []resource.Resource, svcs services) []string {
 
 // change is what becomes of desired resource r (want: its spec and digest) given what is applied
 // of it (have; nil: nothing); why says a change that is not supported.
-func (e *Env) change(releaseName string, r resource.Resource, want release.AppliedResource, have *release.AppliedResource, strategy string, anon Anonymous) (c Change, why string) {
+func (e *Env) change(releaseName string, r resource.Resource, want release.AppliedResource, have *release.AppliedResource, strategy resource.Strategy, anon Anonymous) (c Change, why string) {
 	k := keyOf(r)
 	c = Change{Summary: Summary{Kind: k.Kind, Name: k.Name}, Resource: &r, Spec: want.Spec, Digest: want.Digest, RuntimeName: proxyops.RuntimeName(releaseName, k.Name)}
 	if k.Kind == resource.KindService {
@@ -341,7 +342,7 @@ func deletions(current map[Key]release.AppliedResource) []Change {
 // strategyFor decides how a workload update is applied. replace runs the new container next to the
 // old one, which is only safe without read-write volumes (two writers on the same data) and with a
 // healthcheck (to know it is ready).
-func strategyFor(w *resource.WorkloadSpec, anon []string, override string) (string, string) {
+func strategyFor(w *resource.WorkloadSpec, anon []string, override resource.Strategy) (resource.Strategy, string) {
 	requested, _ := w.Strategy()
 	if override != "" {
 		requested = override
@@ -353,7 +354,7 @@ func strategyFor(w *resource.WorkloadSpec, anon []string, override string) (stri
 }
 
 // eligible checks whether w can be replaced, ignoring what was requested.
-func eligible(w *resource.WorkloadSpec, anon []string) (string, string) {
+func eligible(w *resource.WorkloadSpec, anon []string) (resource.Strategy, string) {
 	for _, m := range w.Mounts {
 		if m.Volume != "" && !m.ReadOnly {
 			return resource.StrategyRecreate, fmt.Sprintf("mounts volume %s read-write", m.Volume)

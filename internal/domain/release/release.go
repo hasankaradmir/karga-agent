@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/hasankaradmir/karga-sdk/resource"
 )
 
 // Status is the lifecycle state of a release.
@@ -94,7 +96,7 @@ type Revision struct {
 
 // AppliedResource is what is currently applied on the runtime for one resource of a release.
 type AppliedResource struct {
-	Kind        string
+	Kind        resource.Kind
 	Name        string
 	Revision    int
 	RuntimeName string
@@ -151,7 +153,7 @@ type Operation struct {
 // Options are the choices of the request that started an operation.
 type Options struct {
 	DeleteVolumes bool
-	Strategy      string
+	Strategy      resource.Strategy
 	Timeout       time.Duration
 	KeepHistory   bool
 	// HistoryMax is the request's --history-max (nil: the default).
@@ -176,7 +178,7 @@ type RestoreOptions struct {
 
 // Step is one runtime action of an operation.
 type Step struct {
-	Kind   string
+	Kind   resource.Kind
 	Name   string
 	Action string
 	Status StepStatus

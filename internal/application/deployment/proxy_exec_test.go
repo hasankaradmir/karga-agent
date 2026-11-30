@@ -344,7 +344,7 @@ func TestReconcileKeepsWhatTheProxyRoutesTo(t *testing.T) {
 	rt := fakeruntime.New("img")
 	create := func(name, rev string) {
 		t.Helper()
-		lbl := map[string]string{ports.LabelManaged: "true", ports.LabelRelease: "web", ports.LabelKind: resource.KindWorkload,
+		lbl := map[string]string{ports.LabelManaged: "true", ports.LabelRelease: "web", ports.LabelKind: string(resource.KindWorkload),
 			ports.LabelName: "app", ports.LabelRevision: rev, ports.LabelDigest: "sha256:" + name[len(name)-6:]}
 		if err := rt.CreateWorkload(ctx, ports.WorkloadRequest{Name: name, Image: "img", Labels: lbl}); err != nil {
 			t.Fatal(err)

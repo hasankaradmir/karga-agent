@@ -3,6 +3,8 @@ package ports
 import (
 	"context"
 
+	"github.com/hasankaradmir/karga-sdk/resource"
+
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 )
 
@@ -33,7 +35,7 @@ type StateStore interface {
 	ListResources(ctx context.Context, rel string) ([]release.AppliedResource, error)
 	// SaveResource inserts or replaces the applied state of one resource.
 	SaveResource(ctx context.Context, rel string, r release.AppliedResource) error
-	DeleteResource(ctx context.Context, rel, kind, name string) error
+	DeleteResource(ctx context.Context, rel string, kind resource.Kind, name string) error
 
 	// BeginOperation atomically records op as running. If another operation of the same release is
 	// still running, onRunning decides: it ends that operation (Abort), or its error stops
