@@ -36,13 +36,13 @@ func (s *Volumes) roomForRestorePoint(from string) error {
 		return err
 	}
 	need := uint64(st.Size()) + uint64(st.Size())/10 //nolint:gosec // a file size is not negative
-	free, err := s.c.freeSpace(s.c.home)
+	free, err := s.freeSpace(s.home)
 	if err != nil {
 		return err
 	}
 	if free < need {
 		return fmt.Errorf("not enough space under %s for a restore point (%d MB free, about %d MB needed): free some, or restore with --no-restore-point: %w",
-			s.c.home, free>>20, need>>20, ports.ErrInvalid)
+			s.home, free>>20, need>>20, ports.ErrInvalid)
 	}
 	return nil
 }
@@ -50,7 +50,7 @@ func (s *Volumes) roomForRestorePoint(from string) error {
 // saveRestorePoint copies the volume, through src, to its restore point, replacing the last one only
 // once the copy is complete.
 func (s *Volumes) saveRestorePoint(ctx context.Context, in restoreInput, src mounter) (string, error) {
-	dst := restorePointPath(s.c.home, in.Release, in.Volume)
+	dst := restorePointPath(s.home, in.Release, in.Volume)
 	if err := fsutil.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
@@ -66,7 +66,7 @@ func (s *Volumes) saveRestorePoint(ctx context.Context, in restoreInput, src mou
 	if err != nil {
 		_ = os.Remove(dst + ".tmp")
 		if errors.Is(err, syscall.ENOSPC) {
-			return "", fmt.Errorf("not enough space under %s for a restore point: free some, or restore with --no-restore-point: %w", s.c.home, err)
+			return "", fmt.Errorf("not enough space under %s for a restore point: free some, or restore with --no-restore-point: %w", s.home, err)
 		}
 		return "", fmt.Errorf("restore point: %w", err)
 	}

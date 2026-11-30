@@ -158,7 +158,7 @@ func TestReconcileBacksOffAndGivesUp(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
-	e.svc.c.now = func() time.Time { return now }
+	e.svc.now = func() time.Time { return now }
 	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestNextRepair(t *testing.T) {
 	}
 	e.rt.Fail = map[string]error{"StartWorkload:cache-redis": errors.New("busy")}
 	now := time.Now()
-	e.svc.c.now = func() time.Time { return now }
+	e.svc.now = func() time.Time { return now }
 	must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
 	if at := e.svc.Lifecycle.NextRepair("cache"); !at.Equal(now.Add(repairFirstDelay)) {
 		t.Fatalf("next repair at %v, want %v", at, now.Add(repairFirstDelay))
@@ -235,9 +235,9 @@ func TestUnrecordedEndIsWrittenLater(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	full := true
-	e.svc.c.store = fullDisk{e.svc.c.store, &full}
+	e.svc.store = fullDisk{e.svc.store, &full}
 	must[*Result](t)(e.upgrade("config.maxmemory=64mb"))
-	if _, err := e.svc.c.store.RunningOperation(ctx, "cache"); err != nil {
+	if _, err := e.svc.store.RunningOperation(ctx, "cache"); err != nil {
 		t.Fatalf("the upgrade's end was written: %v", err)
 	}
 	full = false
@@ -255,7 +255,7 @@ func TestUnrecordedEndIsWrittenLater(t *testing.T) {
 func TestOperationEndIsLogged(t *testing.T) {
 	e := newEnv(t)
 	var buf bytes.Buffer
-	e.svc.c.log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.svc.log = slog.New(slog.NewTextHandler(&buf, nil))
 	must[*Result](t)(e.install())
 	if out := buf.String(); !strings.Contains(out, `level=INFO msg="operation finished"`) || !strings.Contains(out, "type=install") ||
 		!strings.Contains(out, "status=succeeded") || !strings.Contains(out, "duration=") {
@@ -279,7 +279,7 @@ func TestReconcileBacksOffACrashLoop(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	e.svc.c.now = func() time.Time { return now }
+	e.svc.now = func() time.Time { return now }
 	starts := 0
 	for range 20 {
 		if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
@@ -402,7 +402,7 @@ func TestRepairRoutesTheProxyOnceTheWorkloadRuns(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true"))
 	must[*Result](t)(e.upgrade("service.enabled=true", "service.port=6380")) // revision 2; redis keeps r1
-	cds := filepath.Join(e.svc.c.home, "proxies", "cache", "cds.yaml")
+	cds := filepath.Join(e.svc.home, "proxies", "cache", "cds.yaml")
 	if data, _ := os.ReadFile(cds); !strings.Contains(string(data), "karga-redis-r1") {
 		t.Fatalf("before the repair the proxy routes to: %s", data)
 	}

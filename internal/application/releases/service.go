@@ -58,20 +58,20 @@ type Service struct {
 	// Gateway reads and changes the host gateway.
 	Gateway *gatewaysettings.Service
 
-	c *core
+	*core
 }
 
 // Lifecycle changes releases.
-type Lifecycle struct{ c *core }
+type Lifecycle struct{ *core }
 
 // Reads reads releases; it changes nothing.
-type Reads struct{ c *core }
+type Reads struct{ *core }
 
 // Containers reach into a release's containers.
-type Containers struct{ c *core }
+type Containers struct{ *core }
 
 // Volumes copies volume data in and out.
-type Volumes struct{ c *core }
+type Volumes struct{ *core }
 
 // core is what the faces share. It is set up by New and does not change after.
 type core struct {
@@ -145,5 +145,5 @@ func New(d Deps) (*Service, error) {
 	c := &core{store: d.Store, env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact, log: d.Log, now: time.Now,
 		freeSpace: freeSpace, pid: os.Getpid(), hostname: hostname, notify: d.Notify}
 	return &Service{Lifecycle: &Lifecycle{c}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: &Volumes{c},
-		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), c: c}, nil
+		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), core: c}, nil
 }
