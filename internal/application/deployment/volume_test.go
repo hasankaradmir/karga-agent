@@ -49,7 +49,7 @@ func TestRecreateVolume(t *testing.T) {
 	m := Mounter{Name: "redis", Container: "shop-redis-1a2b3c4d", Digest: "d1", Revision: 2, Spec: spec}
 	lbl := labels("shop", 2, resource.KindWorkload, "redis")
 	lbl[ports.LabelDigest] = "d1"
-	wr, err := workloadRequest("shop", "redis", m.Container, spec, lbl, nil)
+	wr, err := testEnv.workloadRequest("shop", "redis", m.Container, spec, lbl, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

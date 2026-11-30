@@ -8,6 +8,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
@@ -23,7 +24,11 @@ var testEnv = envAt("")
 
 // envAt deploys on testHost with home as the state home, allowing caps.
 func envAt(home string, caps ...string) *Env {
-	return NewEnv(testHost, EnvConfig{Home: home, AllowedCaps: caps, PollInterval: time.Millisecond})
+	var files ports.ReleaseFiles
+	if home != "" {
+		files = homefs.Releases{Home: home}
+	}
+	return NewEnv(testHost, EnvConfig{Home: home, Files: files, AllowedCaps: caps, PollInterval: time.Millisecond})
 }
 
 // withProxySupport pretends to run on Linux (or not) for the duration of a test.

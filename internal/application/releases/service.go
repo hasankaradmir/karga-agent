@@ -93,6 +93,7 @@ type core struct {
 	gw     *gateway.Gateway
 	rt     ports.Runtime
 	home   string
+	files  ports.ReleaseFiles
 	redact func(string) // registers secret values with the log redactor
 	// notify is told the name of a release an install, upgrade or rollback changed.
 	notify func(name string)
@@ -108,8 +109,12 @@ type Deps struct {
 	Runtime ports.Runtime
 	// Host is where deployments run: its proxies and network.
 	Host *proxyops.Host
-	// Home is $KARGA_HOME; its state.key is created on first use.
+	// Home is $KARGA_HOME (the gateway's and the volumes' files, until they have ports of their own).
 	Home string
+	// Keys holds the digest key; ReleaseFiles the revisions' Config and Secret files and the
+	// release proxies' directories.
+	Keys         ports.KeyStore
+	ReleaseFiles ports.ReleaseFiles
 	// Redact registers secret values with the log redactor (nil: none); Mask replaces those it
 	// knows in a text (nil: none), for what operations record.
 	Redact func(string)
@@ -126,7 +131,7 @@ type Deps struct {
 // New returns the release service of d, with process defaults filled in. It reads (or creates) the
 // state key, so every digest is keyed from the start.
 func New(d Deps) (*Service, error) {
-	key, err := loadKey(d.Home)
+	key, err := d.Keys.Key()
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +142,7 @@ func New(d Deps) (*Service, error) {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	env := deployment.NewEnv(d.Host, deployment.EnvConfig{Home: d.Home, DigestKey: key, Redact: d.Redact, AllowedCaps: d.AllowedCaps, Log: d.Log})
+	env := deployment.NewEnv(d.Host, deployment.EnvConfig{Home: d.Home, Files: d.ReleaseFiles, DigestKey: key, Redact: d.Redact, AllowedCaps: d.AllowedCaps, Log: d.Log})
 	// Watchers get operations as stored: published below the masking, never with a secret in them.
 	broker := &events.Broker{}
 	d.Store = events.Publishing(d.Store, broker)
@@ -148,7 +153,7 @@ func New(d Deps) (*Service, error) {
 		d.Notify = func(string) {}
 	}
 	c := &core{Journal: &journal.Journal{Store: d.Store, Log: d.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname},
-		env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact,
+		env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, files: d.ReleaseFiles, redact: d.Redact,
 		notify: d.Notify}
 	life := &Lifecycle{c}
 	vols := volumes.New(volumes.Deps{Journal: c.Journal, Runtime: c.rt, Env: c.env, Home: c.home, Redact: c.redact, Secrets: c})

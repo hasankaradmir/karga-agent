@@ -10,23 +10,17 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
 )
 
 // ProxyAdminDir is the directory holding the admin socket of proxy container name: its instance
 // directory below ProxyDir.
-func ProxyAdminDir(home, release, name string) string {
-	return filepath.Join(ProxyDir(home, release), proxyInstance(release, name))
+func (e *Env) ProxyAdminDir(release, name string) string {
+	return filepath.Join(e.files.ProxyDir(release), proxyInstance(release, name))
 }
 
 // proxyInstance is the instance (WriteInstance) of proxy container name: its digest suffix.
 func proxyInstance(release, name string) string {
 	return strings.TrimPrefix(name, planning.ProxyBase(release)+"-")
-}
-
-// ProxyDir holds a release proxy's configuration and admin socket. It outlives revisions.
-func ProxyDir(home, release string) string {
-	return homedir.Layout(home).Proxies(release)
 }
 
 // proxyCluster names the cluster of one service port.

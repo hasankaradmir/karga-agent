@@ -1,11 +1,16 @@
+// Package deployment turns a rendered manifest into runtime objects: it plans (planning.Make, with
+// what this host supports) and executes a plan.
 package deployment
 
 import (
 	"log/slog"
 	"time"
 
+	"github.com/hasankaradmir/karga-sdk/resource"
+
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -16,6 +21,7 @@ type Env struct {
 	host        *proxyops.Host
 	key         []byte
 	home        string
+	files       ports.ReleaseFiles
 	redact      func(string)
 	allowedCaps []string
 	poll, every time.Duration
@@ -27,6 +33,9 @@ type EnvConfig struct {
 	// Home is the state home ($KARGA_HOME): revisions' Config and Secret files and proxy
 	// configurations are kept under it.
 	Home string
+	// Files keeps the revisions' Config and Secret files and the proxies' directories (nil: none,
+	// for tests that write no files).
+	Files ports.ReleaseFiles
 	// DigestKey keys the digests of secret material: without it a weak secret could be guessed
 	// offline from the state. It comes from $KARGA_HOME/state.key.
 	DigestKey []byte
@@ -46,7 +55,7 @@ func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
 	if c.Redact == nil {
 		c.Redact = func(string) {}
 	}
-	return &Env{host: host, key: c.DigestKey, home: c.Home, redact: c.Redact, allowedCaps: c.AllowedCaps,
+	return &Env{host: host, key: c.DigestKey, home: c.Home, files: c.Files, redact: c.Redact, allowedCaps: c.AllowedCaps,
 		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
 }
 
@@ -70,3 +79,19 @@ func or(d, def time.Duration) time.Duration {
 	}
 	return def
 }
+
+// Materialize writes rs's Configs and Secrets for revision of rel (ports.ReleaseFiles), after giving
+// every secret value to the log redactor.
+func (e *Env) Materialize(rel string, revision int, rs []resource.Resource) (map[planning.Key]string, error) {
+	for _, r := range rs {
+		if s, ok := r.Spec.(*resource.SecretSpec); ok {
+			for _, v := range s.Values {
+				e.redact(v)
+			}
+		}
+	}
+	return e.files.Materialize(rel, revision, rs)
+}
+
+// Files are the releases' files.
+func (e *Env) Files() ports.ReleaseFiles { return e.files }

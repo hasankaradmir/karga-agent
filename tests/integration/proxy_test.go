@@ -24,7 +24,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -312,7 +312,7 @@ func TestGatewayKeepsLongConnections(t *testing.T) {
 	roundTrip("before")
 	// The gateway forwards to the release proxy; the proxy switches between containers.
 	upstream := func() string {
-		eps, err := envoy.Endpoints(deployment.ProxyDir(sharedHome, name))
+		eps, err := envoy.Endpoints(homefs.Releases{Home: sharedHome}.ProxyDir(name))
 		if err != nil {
 			t.Fatal(err)
 		}

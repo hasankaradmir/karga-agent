@@ -10,7 +10,6 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
@@ -184,12 +183,12 @@ func (s *Reads) resourceStatus(ctx context.Context, name string, a release.Appli
 			}
 		}
 		if a.Kind == planning.KindProxy {
-			st.Backend = s.backends(deployment.ProxyDir(s.home, name), "")
+			st.Backend = s.backends(s.files.ProxyDir(name), "")
 		}
 	case resource.KindService:
 		// A Service has no container: it is routed when the release proxy sends its ports somewhere.
 		st.Actual = "not routed"
-		if b := s.backends(deployment.ProxyDir(s.home, name), a.Name+"-p"); b != "" {
+		if b := s.backends(s.files.ProxyDir(name), a.Name+"-p"); b != "" {
 			st.Actual, st.Backend = "routed", b
 		}
 	case resource.KindNetwork, resource.KindVolume:

@@ -20,7 +20,7 @@ import (
 func (r *run) recreateWorkload(ctx context.Context, c planning.Change, s *resource.WorkloadSpec, lbl map[string]string) error {
 	rt, owned, rel, paths := r.rt, r.owned, r.req.Release, r.paths
 	name := c.RuntimeName
-	wr, err := workloadRequest(rel, c.Name, name, s, lbl, paths)
+	wr, err := r.e.workloadRequest(rel, c.Name, name, s, lbl, paths)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 			return false, err
 		}
 	}
-	wr, err := workloadRequest(req.Release, c.Name, next, s, lbl, paths)
+	wr, err := e.workloadRequest(req.Release, c.Name, next, s, lbl, paths)
 	if err != nil {
 		return false, err
 	}
@@ -162,14 +162,14 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 		if err := e.writeProxy(ctx, rt, req, svcs, map[string]string{c.Name: alias}); err != nil {
 			return false, stopNext(err)
 		}
-		if err := proxyops.EnvoyErr(ctx, rt, proxy, e.host.Proxies.WaitReady(ctx, ProxyAdminDir(e.home, req.Release, proxy), proxyWant(svcs, c.Name, alias), proxyops.ProxyReadyTimeout)); err != nil {
+		if err := proxyops.EnvoyErr(ctx, rt, proxy, e.host.Proxies.WaitReady(ctx, e.ProxyAdminDir(req.Release, proxy), proxyWant(svcs, c.Name, alias), proxyops.ProxyReadyTimeout)); err != nil {
 			// The proxy may have routed to the new backend for a moment: count it as touched. The new
 			// container stops first, so the proxy goes back to the old one, which still runs.
 			err = stopNext(err)
 			return true, errors.Join(err, e.writeProxy(ctx, rt, req, svcs, nil))
 		}
 		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", drain, c.Applied.RuntimeName)
-		if _, err := e.host.Proxies.WaitDrained(ctx, ProxyAdminDir(e.home, req.Release, proxy), proxyClusters(svcs, c.Name), drain); err != nil {
+		if _, err := e.host.Proxies.WaitDrained(ctx, e.ProxyAdminDir(req.Release, proxy), proxyClusters(svcs, c.Name), drain); err != nil {
 			return true, fmt.Errorf("traffic already goes to %s, but whether connections to %s ended could not be checked, so %s keeps running: %w",
 				next, c.Applied.RuntimeName, c.Applied.RuntimeName, err)
 		}
@@ -209,7 +209,7 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 			return o.Labels[ports.LabelKind] == planning.KindProxy
 		},
 		routed: func(_ release.AppliedResource, o ports.Object) bool { return e.gatewayRoutesTo(o) },
-		remove: func(name string) error { return removeProxyContainer(ctx, rt, e.home, rel, name) },
+		remove: func(name string) error { return removeProxyContainer(ctx, rt, e.files, rel, name) },
 	})
 	if err != nil {
 		return nil, err

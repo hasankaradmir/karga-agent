@@ -3,8 +3,6 @@ package deployment
 import (
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -28,7 +26,7 @@ func labels(rel string, revision int, kind resource.Kind, name string) map[strin
 // workloadRequest builds the container of a workload. It publishes no port and gets no alias of its
 // name: it answers to its revision's backend alias, meant for the release proxy, whether a Service
 // targets it yet or not (a Service added later then needs no new container).
-func workloadRequest(rel, name, container string, s *resource.WorkloadSpec, lbl map[string]string, paths map[planning.Key]string) (ports.WorkloadRequest, error) {
+func (e *Env) workloadRequest(rel, name, container string, s *resource.WorkloadSpec, lbl map[string]string, paths map[planning.Key]string) (ports.WorkloadRequest, error) {
 	wr := ports.WorkloadRequest{
 		Name:          container,
 		Labels:        lbl,
@@ -46,16 +44,16 @@ func workloadRequest(rel, name, container string, s *resource.WorkloadSpec, lbl 
 		}
 		// The values come from the Secret's materialized files: the stored manifest holds only the
 		// reference, and Materialize has registered them with the log redactor.
-		for _, e := range s.EnvironmentFrom {
-			dir, ok := paths[planning.Key{Kind: resource.KindSecret, Name: e.Secret}]
+		for _, ef := range s.EnvironmentFrom {
+			dir, ok := paths[planning.Key{Kind: resource.KindSecret, Name: ef.Secret}]
 			if !ok {
-				return wr, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", e.Name, e.Secret)
+				return wr, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", ef.Name, ef.Secret)
 			}
-			v, err := os.ReadFile(filepath.Join(dir, e.Key))
+			v, err := e.files.ReadMounted(dir, ef.Key)
 			if err != nil {
-				return wr, fmt.Errorf("environmentFrom %s: %w", e.Name, err)
+				return wr, fmt.Errorf("environmentFrom %s: %w", ef.Name, err)
 			}
-			wr.Env[e.Name] = string(v)
+			wr.Env[ef.Name] = string(v)
 		}
 	}
 	for _, n := range s.Networks {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
 
@@ -110,7 +111,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		notify = nil
 	}
 	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt,
-		Host: host, Home: cfg.Home, Redact: redact, Mask: mask, Log: cfg.Log, AllowedCaps: cfg.AllowedCaps, Notify: notify})
+		Host: host, Home: cfg.Home, Keys: homefs.Keys{Home: cfg.Home}, ReleaseFiles: homefs.Releases{Home: cfg.Home}, Redact: redact, Mask: mask, Log: cfg.Log, AllowedCaps: cfg.AllowedCaps, Notify: notify})
 	if err != nil {
 		_ = store.Close()
 		unlock()

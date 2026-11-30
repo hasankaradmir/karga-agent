@@ -14,6 +14,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 
@@ -43,7 +44,7 @@ func TestEventTriggersRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.UseRuntime(info)
-	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: host, Home: home, Notify: q.Notify})
+	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}, Notify: q.Notify})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
@@ -216,7 +217,7 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 		t.Fatal(err)
 	}
 	testHost.UseRuntime(info)
-	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: testHost, Home: home})
+	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: testHost, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,5 +454,5 @@ var testHost = &proxyops.Host{Proxies: envoy.Proxies{}, Net: hostnet.Net{}}
 
 // hostEnv deploys on testHost with home as the state home.
 func hostEnv(home string) *deployment.Env {
-	return deployment.NewEnv(testHost, deployment.EnvConfig{Home: home})
+	return deployment.NewEnv(testHost, deployment.EnvConfig{Home: home, Files: homefs.Releases{Home: home}})
 }

@@ -590,7 +590,7 @@ func (s *Service) revisionFiles(ctx context.Context, rel string, revision int) (
 	if err := s.secrets.RestoreSecrets(rel, revision, rs); err != nil {
 		return nil, err
 	}
-	return deployment.Materialize(s.home, rel, revision, rs, s.redact)
+	return s.env.Materialize(rel, revision, rs)
 }
 
 // keepStopped handles a restore that failed writing the volume, err: the volume may be empty or half

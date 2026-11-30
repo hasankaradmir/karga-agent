@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -33,7 +32,6 @@ func (s *core) encodeManifest(rs []resource.Resource) (json.RawMessage, string, 
 
 // RestoreSecrets fills secret values from the files materialized for that revision.
 func (s *core) RestoreSecrets(rel string, revision int, rs []resource.Resource) error {
-	dir := deployment.RevisionDir(s.home, rel, revision)
 	for i, r := range rs {
 		sec, ok := r.Spec.(*resource.SecretSpec)
 		if !ok {
@@ -41,7 +39,7 @@ func (s *core) RestoreSecrets(rel string, revision int, rs []resource.Resource) 
 		}
 		values := map[string]string{}
 		for k := range sec.Values {
-			b, err := os.ReadFile(filepath.Join(dir, "secrets", r.Metadata.Name, k))
+			b, err := s.files.SecretValue(rel, revision, r.Metadata.Name, k)
 			if err != nil {
 				return fmt.Errorf("revision %d: secret %q is no longer available (it may have been pruned): %w", revision, r.Metadata.Name, err)
 			}
@@ -200,7 +198,7 @@ func (s *core) discard(ctx context.Context, name string) bool {
 		return false
 	}
 	// The revision's Config and Secret files were written before it failed.
-	if err := os.RemoveAll(filepath.Dir(deployment.RevisionDir(s.home, name, 1))); err != nil {
+	if err := s.files.RemoveRelease(name); err != nil {
 		s.Log.Warn("remove failed release's files", "release", name, "error", err)
 	}
 	return true
@@ -464,7 +462,7 @@ func (s *core) prune(ctx context.Context, name string, historyMax int) error {
 		if r, err := s.Store.GetRevision(ctx, name, n); err == nil {
 			gone = append(gone, r)
 		}
-		errs = append(errs, s.Store.DeleteRevision(ctx, name, n), os.RemoveAll(deployment.RevisionDir(s.home, name, n)))
+		errs = append(errs, s.Store.DeleteRevision(ctx, name, n), s.files.RemoveRevision(name, n))
 	}
 	s.removeImages(ctx, gone)
 	return errors.Join(errs...)

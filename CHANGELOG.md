@@ -6,6 +6,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: the state key and the releases' files (revisions' Config and Secret files, proxy
+  directories) are behind ports (`ports.KeyStore`, `ports.ReleaseFiles`), implemented by
+  `internal/adapters/homefs`; the release service no longer reads or writes them itself.
 - Code layout: the gateway settings model is domain code (`internal/domain/hostgateway`: the
   document, validation, listener limits, the settings diff and the addresses a change opens).
 - Code layout: planning is domain code (`internal/domain/planning`: digests, diff, order, update

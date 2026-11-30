@@ -76,7 +76,7 @@ func (r *run) prepare(ctx context.Context) error {
 	if err := r.e.preflightLocked(ctx, r.rt, info, r.req); err != nil {
 		return err
 	}
-	if r.paths, err = Materialize(r.e.home, r.req.Release, r.req.Revision, r.req.Resources, r.e.redact); err != nil {
+	if r.paths, err = r.e.Materialize(r.req.Release, r.req.Revision, r.req.Resources); err != nil {
 		return err
 	}
 	r.svcs = servicesOf(r.req.Resources)
@@ -124,7 +124,7 @@ func (r *run) removeProxies(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
 		if c.Kind == planning.KindProxy && (c.Action == planning.ActionDelete || c.Strategy == planning.ProxyRecreate) {
 			r.disrupted = true
-			if err := r.report(ctx, c, planning.ActionDelete, removeProxy(ctx, r.rt, r.e.home, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
+			if err := r.report(ctx, c, planning.ActionDelete, removeProxy(ctx, r.rt, r.e.home, r.e.files, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
 				return err
 			}
 		}
@@ -238,11 +238,11 @@ func (r *run) retireProxy(ctx context.Context) error {
 		}
 		old := c.Applied.RuntimeName
 		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", proxyops.ProxyDrainTimeout, old)
-		if done, err := r.e.host.Proxies.Drain(ctx, ProxyAdminDir(r.e.home, r.req.Release, old), true, proxyops.ProxyDrainTimeout); err != nil || !done {
+		if done, err := r.e.host.Proxies.Drain(ctx, r.e.ProxyAdminDir(r.req.Release, old), true, proxyops.ProxyDrainTimeout); err != nil || !done {
 			progress(ctx, c.Kind, c.Name, PhaseDrain, "%s still had connections (%v); they are closed", old, err)
 		}
 		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
-		if err := removeProxy(ctx, r.rt, r.e.home, r.req.Release, c, false); err != nil {
+		if err := removeProxy(ctx, r.rt, r.e.home, r.e.files, r.req.Release, c, false); err != nil {
 			return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 		}
 	}
@@ -274,7 +274,7 @@ func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.W
 			maps.Copy(want, proxyWant(r.svcs, dep.Workload, planning.BackendAlias(dep.Workload, rev)))
 		}
 	}
-	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, ProxyAdminDir(r.e.home, r.req.Release, r.proxy()), want, r.req.Timeout))
+	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, r.req.Timeout))
 }
 
 // apply creates and updates what the plan creates and updates, in order.
@@ -374,7 +374,7 @@ func (r *run) routeProxy(ctx context.Context) error {
 	if len(want) == 0 {
 		return nil
 	}
-	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, ProxyAdminDir(r.e.home, r.req.Release, r.proxy()), want, proxyops.ProxyReadyTimeout))
+	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, proxyops.ProxyReadyTimeout))
 }
 
 // expose updates what the host gateway routes to the release and waits until it routes so.

@@ -3,14 +3,12 @@ package deployment
 import (
 	"context"
 	"errors"
-	"os"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -45,7 +43,7 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 	if err := errors.Join(errs...); err != nil || e.home == "" {
 		return err // containers that are left keep the files they mount: a new uninstall finishes
 	}
-	return errors.Join(os.RemoveAll(homedir.Layout(e.home).Release(release)), os.RemoveAll(ProxyDir(e.home, release)),
+	return errors.Join(e.files.RemoveRelease(release), e.files.RemoveProxyDir(release),
 		gateway.ReleaseEdge(ctx, e.home, release))
 }
 
