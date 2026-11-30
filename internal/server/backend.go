@@ -261,9 +261,9 @@ func (b Backend) ListGatewayRoutes(ctx context.Context) ([]api.Exposed, error) {
 }
 
 // GetGatewayHealth implements api.Backend.
-func (b Backend) GetGatewayHealth(ctx context.Context) (api.State, error) {
+func (b Backend) GetGatewayHealth(ctx context.Context) (api.GatewayState, error) {
 	st, err := b.gateway.Health(ctx)
-	return api.State{Container: st.Container, Ready: st.Ready, Version: st.Version, Image: st.Image, Listen: st.Listen,
+	return api.GatewayState{Container: st.Container, Ready: st.Ready, Version: st.Version, Image: st.Image, Listen: st.Listen,
 		AccessLog: st.AccessLog, Revision: st.Revision, Error: st.Error}, err
 }
 
@@ -304,7 +304,7 @@ func gatewayRevision(r gateway.SettingsRevision) api.GatewayRevision {
 // GetGatewaySettings implements api.Backend.
 func (b Backend) GetGatewaySettings(ctx context.Context) (api.GatewaySettings, error) {
 	g, users, err := b.gateway.Settings(ctx)
-	return api.GatewaySettings{Settings: api.Settings{Listen: g.Listen, AccessLog: g.AccessLog,
+	return api.GatewaySettings{Config: api.GatewayConfig{Listen: g.Listen, AccessLog: g.AccessLog,
 		Listeners: wireAllEmpty(g.Listeners, func(l gateway.Listener) api.Listener {
 			return api.Listener{Name: l.Name, Port: l.Port, Protocol: api.Protocol(l.Protocol), ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
 		})}, Users: users}, err
