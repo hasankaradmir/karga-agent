@@ -14,8 +14,8 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
 	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
@@ -137,9 +137,9 @@ spec:
 }
 
 // changed reports whether a plan touches the runtime.
-func changed(plan []deployment.Summary) bool {
+func changed(plan []planning.Summary) bool {
 	for _, c := range plan {
-		if c.Action != deployment.ActionUnchanged {
+		if c.Action != planning.ActionUnchanged {
 			return true
 		}
 	}

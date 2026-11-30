@@ -15,6 +15,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -27,19 +28,19 @@ type run struct {
 	req ExecRequest
 
 	svcs  services
-	paths map[Key]string // materialized Config and Secret files
+	paths map[planning.Key]string // materialized Config and Secret files
 	owned map[string]bool
 
 	disrupted bool
-	down      []string // workloads whose replaced container's successor did not get ready
-	changed   []Change // recreated workloads; changed[:waited] are ready
+	down      []string          // workloads whose replaced container's successor did not get ready
+	changed   []planning.Change // recreated workloads; changed[:waited] are ready
 	waited    int
 	proxyDone bool
 	waitAll   bool // the proxy changed: every workload behind it is waited for
 }
 
 // report records the outcome of a change's step and wraps its error with the change.
-func (r *run) report(ctx context.Context, c Change, action string, err error) error {
+func (r *run) report(ctx context.Context, c planning.Change, action string, err error) error {
 	st := release.Step{Kind: c.Kind, Name: c.Name, Action: action, Status: release.StepDone}
 	switch {
 	case err != nil:
@@ -61,8 +62,8 @@ func (r *run) report(ctx context.Context, c Change, action string, err error) er
 }
 
 // reporter is report bound to ctx, for helpers that report several changes.
-func (r *run) reporter(ctx context.Context) func(Change, string, error) error {
-	return func(c Change, action string, err error) error { return r.report(ctx, c, action, err) }
+func (r *run) reporter(ctx context.Context) func(planning.Change, string, error) error {
+	return func(c planning.Change, action string, err error) error { return r.report(ctx, c, action, err) }
 }
 
 // prepare checks the plan can run and gets everything it needs before anything running changes:
@@ -80,7 +81,7 @@ func (r *run) prepare(ctx context.Context) error {
 	}
 	r.svcs = servicesOf(r.req.Resources)
 	for _, c := range r.req.Plan.Changes {
-		if c.Action != ActionCreate && c.Action != ActionUpdate {
+		if c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate {
 			continue
 		}
 		if w, ok := workloadOf(c); ok {
@@ -89,7 +90,7 @@ func (r *run) prepare(ctx context.Context) error {
 				return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 			}
 		}
-		if c.Kind == KindProxy {
+		if c.Kind == planning.KindProxy {
 			if err := r.pull(ctx, c.Kind, c.Name, c.Proxy.Image, "if-not-present"); err != nil {
 				return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 			}
@@ -107,9 +108,9 @@ func (r *run) prepare(ctx context.Context) error {
 // removeWorkloads removes the workloads the plan deletes.
 func (r *run) removeWorkloads(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
-		if c.Action == ActionDelete && c.Kind == resource.KindWorkload {
+		if c.Action == planning.ActionDelete && c.Kind == resource.KindWorkload {
 			r.disrupted = true
-			if err := r.report(ctx, c, ActionDelete, proxyops.RemoveWorkload(ctx, r.rt, c.Applied.RuntimeName)); err != nil {
+			if err := r.report(ctx, c, planning.ActionDelete, proxyops.RemoveWorkload(ctx, r.rt, c.Applied.RuntimeName)); err != nil {
 				return err
 			}
 		}
@@ -121,9 +122,9 @@ func (r *run) removeWorkloads(ctx context.Context) error {
 // aliases first.
 func (r *run) removeProxies(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
-		if c.Kind == KindProxy && (c.Action == ActionDelete || c.Strategy == proxyRecreate) {
+		if c.Kind == planning.KindProxy && (c.Action == planning.ActionDelete || c.Strategy == planning.ProxyRecreate) {
 			r.disrupted = true
-			if err := r.report(ctx, c, ActionDelete, removeProxy(ctx, r.rt, r.e.home, r.req.Release, c, c.Action == ActionDelete)); err != nil {
+			if err := r.report(ctx, c, planning.ActionDelete, removeProxy(ctx, r.rt, r.e.home, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
 				return err
 			}
 		}
@@ -178,8 +179,8 @@ func bytesOf(n int64) string {
 }
 
 // pending reports whether c is a recreated workload not waited for yet.
-func (r *run) pending(c Change) bool {
-	return slices.ContainsFunc(r.changed[r.waited:], func(w Change) bool { return w.Kind == c.Kind && w.Name == c.Name })
+func (r *run) pending(c planning.Change) bool {
+	return slices.ContainsFunc(r.changed[r.waited:], func(w planning.Change) bool { return w.Kind == c.Kind && w.Name == c.Name })
 }
 
 // waitPending waits for the recreated workloads not waited for yet.
@@ -201,11 +202,11 @@ func (r *run) proxyUp(ctx context.Context) error {
 	}
 	r.proxyDone = true
 	for _, c := range r.req.Plan.Changes {
-		if c.Kind != KindProxy || (c.Action != ActionCreate && c.Action != ActionUpdate) {
+		if c.Kind != planning.KindProxy || (c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate) {
 			continue
 		}
 		r.disrupted, r.waitAll = true, true
-		if c.Strategy == proxyReplace {
+		if c.Strategy == planning.ProxyReplace {
 			progress(ctx, c.Kind, c.Name, PhaseCreate, "starting %s next to %s", c.RuntimeName, c.Applied.RuntimeName)
 		}
 		if err := r.report(ctx, c, c.Action, r.e.createProxy(ctx, r.rt, r.req, c, r.svcs, r.owned)); err != nil {
@@ -218,7 +219,7 @@ func (r *run) proxyUp(ctx context.Context) error {
 // proxy is the release proxy that serves now: until proxyUp, the one that ran before the plan.
 func (r *run) proxy() string {
 	for _, c := range r.req.Plan.Changes {
-		if c.Kind == KindProxy && c.Action != ActionDelete {
+		if c.Kind == planning.KindProxy && c.Action != planning.ActionDelete {
 			if !r.proxyDone && c.Applied != nil {
 				return c.Applied.RuntimeName
 			}
@@ -232,7 +233,7 @@ func (r *run) proxy() string {
 // to the new one: in the release's networks both answer to the Services' names until then.
 func (r *run) retireProxy(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
-		if c.Kind != KindProxy || c.Strategy != proxyReplace {
+		if c.Kind != planning.KindProxy || c.Strategy != planning.ProxyReplace {
 			continue
 		}
 		old := c.Applied.RuntimeName
@@ -249,7 +250,7 @@ func (r *run) retireProxy(ctx context.Context) error {
 }
 
 // dependencies waits until the Services workload c depends on are ready behind the proxy.
-func (r *run) dependencies(ctx context.Context, c Change, w *resource.WorkloadSpec) error {
+func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.WorkloadSpec) error {
 	if len(w.DependsOn) == 0 {
 		return nil
 	}
@@ -266,11 +267,11 @@ func (r *run) dependencies(ctx context.Context, c Change, w *resource.WorkloadSp
 	want := map[string]string{}
 	for _, d := range w.DependsOn {
 		if dep := r.svcs.svc[d]; dep != nil {
-			rev, err := revisionOf(ctx, r.rt, r.req.Plan.containers(dep.Workload))
+			rev, err := revisionOf(ctx, r.rt, r.req.Plan.Containers(dep.Workload))
 			if err != nil {
 				return fmt.Errorf("%s %q depends on service %s, whose workload %s does not run: %w", c.Kind, c.Name, d, dep.Workload, err)
 			}
-			maps.Copy(want, proxyWant(r.svcs, dep.Workload, BackendAlias(dep.Workload, rev)))
+			maps.Copy(want, proxyWant(r.svcs, dep.Workload, planning.BackendAlias(dep.Workload, rev)))
 		}
 	}
 	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, ProxyAdminDir(r.e.home, r.req.Release, r.proxy()), want, r.req.Timeout))
@@ -279,7 +280,7 @@ func (r *run) dependencies(ctx context.Context, c Change, w *resource.WorkloadSp
 // apply creates and updates what the plan creates and updates, in order.
 func (r *run) apply(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
-		if c.Kind == KindProxy || (c.Action != ActionCreate && c.Action != ActionUpdate) {
+		if c.Kind == planning.KindProxy || (c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate) {
 			continue
 		}
 		if err := r.applyOne(ctx, c); err != nil {
@@ -289,13 +290,13 @@ func (r *run) apply(ctx context.Context) error {
 	return nil
 }
 
-func (r *run) applyOne(ctx context.Context, c Change) error {
+func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 	if w, ok := workloadOf(c); ok {
 		if err := r.dependencies(ctx, c, w); err != nil {
 			return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 		}
 	}
-	name := proxyops.RuntimeName(r.req.Release, c.Name)
+	name := release.RuntimeName(r.req.Release, c.Name)
 	lbl := labels(r.req.Release, r.req.Revision, c.Kind, c.Name)
 	var err error
 	switch s := c.Resource.Spec.(type) {
@@ -306,7 +307,7 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 		err = ownedOK(r.owned, ports.ObjectVolume, name, r.rt.CreateVolume(ctx, VolumeRequest(r.req.Release, r.req.Revision, c.Name, s)))
 	case *resource.WorkloadSpec:
 		lbl[ports.LabelDigest] = c.Digest
-		if c.Action == ActionUpdate && c.Strategy == resource.StrategyReplace {
+		if c.Action == planning.ActionUpdate && c.Strategy == resource.StrategyReplace {
 			touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
 			r.disrupted = r.disrupted || touched
 			if rerr != nil && !touched {
@@ -335,13 +336,13 @@ func (r *run) applyOne(ctx context.Context, c Change) error {
 // upgrade that left the workload as it was kept the old one). Waiting for its health check left its
 // Services unreachable all that time, and for good when it did not get ready. A plan that changes the
 // proxy itself routes once it is up (proxyUp).
-func (r *run) routeRecreated(ctx context.Context, c Change) error {
+func (r *run) routeRecreated(ctx context.Context, c planning.Change) error {
 	used := false
 	for _, s := range r.svcs.svc {
 		used = used || s.Workload == c.Name
 	}
-	if !used || slices.ContainsFunc(r.req.Plan.Changes, func(p Change) bool {
-		return p.Kind == KindProxy && (p.Action == ActionCreate || p.Action == ActionUpdate)
+	if !used || slices.ContainsFunc(r.req.Plan.Changes, func(p planning.Change) bool {
+		return p.Kind == planning.KindProxy && (p.Action == planning.ActionCreate || p.Action == planning.ActionUpdate)
 	}) {
 		return nil
 	}
@@ -358,15 +359,15 @@ func (r *run) routeProxy(ctx context.Context) error {
 	}
 	want := map[string]string{}
 	for _, c := range r.req.Plan.Changes {
-		changedService := c.Kind == resource.KindService && c.Action != ActionUnchanged && c.Action != ActionDelete
-		if r.svcs.wl[c.Name] != nil && c.Kind == resource.KindWorkload && (r.waitAll || c.Action != ActionUnchanged) {
-			if rev, err := revisionOf(ctx, r.rt, r.req.Plan.containers(c.Name)); err == nil {
-				maps.Copy(want, proxyWant(r.svcs, c.Name, BackendAlias(c.Name, rev)))
+		changedService := c.Kind == resource.KindService && c.Action != planning.ActionUnchanged && c.Action != planning.ActionDelete
+		if r.svcs.wl[c.Name] != nil && c.Kind == resource.KindWorkload && (r.waitAll || c.Action != planning.ActionUnchanged) {
+			if rev, err := revisionOf(ctx, r.rt, r.req.Plan.Containers(c.Name)); err == nil {
+				maps.Copy(want, proxyWant(r.svcs, c.Name, planning.BackendAlias(c.Name, rev)))
 			}
 		}
 		if s := r.svcs.svc[c.Name]; changedService && s != nil {
-			if rev, err := revisionOf(ctx, r.rt, r.req.Plan.containers(s.Workload)); err == nil {
-				maps.Copy(want, proxyWant(r.svcs, s.Workload, BackendAlias(s.Workload, rev)))
+			if rev, err := revisionOf(ctx, r.rt, r.req.Plan.Containers(s.Workload)); err == nil {
+				maps.Copy(want, proxyWant(r.svcs, s.Workload, planning.BackendAlias(s.Workload, rev)))
 			}
 		}
 	}
@@ -403,8 +404,8 @@ func (r *run) expose(ctx context.Context) error {
 
 // deleteRemoved deletes the networks and volumes (retention: delete) the plan removes, last first.
 func (r *run) deleteRemoved(ctx context.Context) error {
-	for _, c := range reverse(r.req.Plan.Changes) {
-		if c.Action != ActionDelete || c.Kind == resource.KindWorkload || c.Kind == KindProxy {
+	for _, c := range slices.Backward(r.req.Plan.Changes) {
+		if c.Action != planning.ActionDelete || c.Kind == resource.KindWorkload || c.Kind == planning.KindProxy {
 			continue
 		}
 		var err error
@@ -413,13 +414,13 @@ func (r *run) deleteRemoved(ctx context.Context) error {
 			r.disrupted = true
 			err = r.rt.DeleteNetwork(ctx, c.Applied.RuntimeName)
 		case resource.KindVolume:
-			if volumeRetention(c.Applied.Spec) == "delete" {
+			if planning.VolumeRetention(c.Applied.Spec) == "delete" {
 				r.disrupted = true
 				err = r.rt.DeleteVolume(ctx, c.Applied.RuntimeName)
 			}
 		default: // Configs, Secrets and Services have no runtime object of their own to delete
 		}
-		if err := r.report(ctx, c, ActionDelete, err); err != nil {
+		if err := r.report(ctx, c, planning.ActionDelete, err); err != nil {
 			return err
 		}
 	}

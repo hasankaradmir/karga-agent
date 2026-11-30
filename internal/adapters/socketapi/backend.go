@@ -16,6 +16,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/application/volumes"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -157,7 +158,7 @@ func (b Backend) Diff(ctx context.Context, req api.DiffRequest) (*api.RevisionDi
 		return nil, err
 	}
 	return &api.RevisionDiff{Release: d.Release, From: d.From, To: d.To, Package: wireFields(d.Package), Values: wireFields(d.Values),
-		Resources: wireAllEmpty(d.Resources, func(r deployment.ResourceDiff) api.ResourceDiff {
+		Resources: wireAllEmpty(d.Resources, func(r planning.ResourceDiff) api.ResourceDiff {
 			return api.ResourceDiff{Kind: r.Kind, Name: r.Name, Action: api.Action(r.Action), Fields: wireFields(r.Fields)}
 		})}, err
 }
@@ -323,14 +324,14 @@ func wireResult(r *releases.Result) *api.Result {
 		return nil
 	}
 	return &api.Result{Release: r.Release, Revision: r.Revision, From: r.From, Status: api.ReleaseStatus(r.Status), DryRun: r.DryRun, NoOp: r.NoOp,
-		Warnings: r.Warnings, Notes: r.Notes, Plan: api.Plan{Changes: wireAllEmpty(r.Plan, func(c deployment.Summary) api.Change {
+		Warnings: r.Warnings, Notes: r.Notes, Plan: api.Plan{Changes: wireAllEmpty(r.Plan, func(c planning.Summary) api.Change {
 			return api.Change{Kind: c.Kind, Name: c.Name, Action: api.Action(c.Action), Fields: wireFields(c.Fields),
 				Strategy: c.Strategy, StrategyReason: c.StrategyReason, Notice: c.Notice}
 		})}}
 }
 
-func wireFields(fs []deployment.FieldChange) []api.FieldChange {
-	return wireAll(fs, func(f deployment.FieldChange) api.FieldChange {
+func wireFields(fs []planning.FieldChange) []api.FieldChange {
+	return wireAll(fs, func(f planning.FieldChange) api.FieldChange {
 		return api.FieldChange{Path: f.Path, Old: f.Old, New: f.New}
 	})
 }

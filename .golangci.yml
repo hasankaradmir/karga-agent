@@ -34,6 +34,22 @@ linters:
               desc: the application uses ports, not infrastructure
             - pkg: github.com/moby
               desc: the application uses ports.Runtime, not Docker
+        # The domain is the model and its rules: plain Go over karga-sdk/resource (the shared language),
+        # with no ports, use cases, adapters or files.
+        domain:
+          files:
+            - "**/internal/domain/**"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-server/internal/ports
+              desc: the domain does not reach the runtime or the state
+            - pkg: github.com/hasankaradmir/karga-server/internal/application
+              desc: use cases build on the domain, not the other way
+            - pkg: github.com/hasankaradmir/karga-server/internal/adapters
+              desc: the domain knows no adapter
+            - pkg: github.com/hasankaradmir/karga-server/internal/fsutil
+              desc: the domain writes no files
+            - pkg: github.com/hasankaradmir/karga-server/internal/home
+              desc: the domain knows no KARGA_HOME
         # The test fakes stand in for adapters; they do not build on them.
         testing:
           files:

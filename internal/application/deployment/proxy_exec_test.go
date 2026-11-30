@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
@@ -220,7 +221,7 @@ func TestProxyReplacedNextToOld(t *testing.T) {
 	proxies := func() []string {
 		var out []string
 		for n, w := range r.rt.Workloads {
-			if w.Request.Labels[ports.LabelKind] == KindProxy {
+			if w.Request.Labels[ports.LabelKind] == planning.KindProxy {
 				out = append(out, n)
 			}
 		}
@@ -354,7 +355,7 @@ func TestReconcileKeepsWhatTheProxyRoutesTo(t *testing.T) {
 	// Interrupted after the proxy switched to revision 2 but before the old container went away.
 	create("web-app-aaaaaa", "1")
 	create("web-app-bbbbbb", "2")
-	cfg := ports.ProxyConfig{Clusters: []ports.ProxyCluster{{Name: "app-p8080", Host: BackendAlias("app", 2), Port: 8080, DNS: true}}}
+	cfg := ports.ProxyConfig{Clusters: []ports.ProxyCluster{{Name: "app-p8080", Host: planning.BackendAlias("app", 2), Port: 8080, DNS: true}}}
 	if err := envoy.Write(context.Background(), ProxyDir(home, "web"), cfg); err != nil {
 		t.Fatal(err)
 	}

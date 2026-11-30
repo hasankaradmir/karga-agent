@@ -8,6 +8,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -66,7 +67,7 @@ func TestDependsOnValidation(t *testing.T) {
 	// redis depends on app's service and app on redis's: a cycle.
 	rs = dependentManifest(6379)
 	rs[0].Spec.(*resource.WorkloadSpec).DependsOn = []string{"app"}
-	if _, err := Order(rs); err == nil || !strings.Contains(err.Error(), "circular dependency") {
+	if _, err := planning.Order(rs); err == nil || !strings.Contains(err.Error(), "circular dependency") {
 		t.Fatalf("cycle: %v", err)
 	}
 	// dependsOn changes no container.

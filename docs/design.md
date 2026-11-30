@@ -91,12 +91,15 @@ internal/application/journal    operations as recorded (begin, finish), per-rele
 internal/application/volumes    volume backup, restore, restore points, their resume
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
 internal/application/reconciler when to repair a release: Docker events, a timer, a queue
-internal/application/deployment plan (diff, strategies), execute, release proxy, probes (deployment.Env,
-                                made once by NewEnv with the state home and the digest key)
+internal/application/deployment executes a plan: what the host supports, materialized files, pulls,
+                                release proxy, probes (deployment.Env, made once by NewEnv with the
+                                state home and the digest key; Env.Diff = planning.Make + host checks)
 internal/application/gateway    the host gateway: settings, exposures, its Envoy
 internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
 internal/application/proxyops   what both share: runtime names and removal, the proxy Host
-internal/domain/release         releases, revisions, operations and their lifecycle rules
+internal/domain/release         releases, revisions, operations, their lifecycle rules and runtime names
+internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,
+                                the release proxy's spec (planning.Make; no runtime, no files)
 internal/ports                  Runtime, StateStore, ProxyControl and HostNet; contract suites
 internal/adapters/socketapi     the API on the unix socket: maps karga-sdk/api to the release service,
                                 the errors' kinds, each request's actor and agent

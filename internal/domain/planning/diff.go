@@ -1,4 +1,4 @@
-package deployment
+package planning
 
 import (
 	"encoding/json"

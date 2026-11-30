@@ -1,4 +1,4 @@
-package deployment
+package planning
 
 import (
 	"strings"
@@ -65,7 +65,7 @@ func TestOrderErrors(t *testing.T) {
 	}
 	a, b, c := res(resource.KindNetwork, "a"), res(resource.KindNetwork, "b"), res(resource.KindNetwork, "c")
 	edges := map[string]Key{"a": {resource.KindNetwork, "b"}, "b": {resource.KindNetwork, "a"}}
-	_, err := order([]resource.Resource{a, b, c}, func(r resource.Resource) []Key {
+	_, err := OrderBy([]resource.Resource{a, b, c}, func(r resource.Resource) []Key {
 		if k, ok := edges[r.Metadata.Name]; ok {
 			return []Key{k}
 		}
@@ -74,4 +74,12 @@ func TestOrderErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "circular dependency between Network/a, Network/b") {
 		t.Fatalf("cycle: %v", err)
 	}
+}
+
+func secretRes(name string, values map[string]string) resource.Resource {
+	return resource.Resource{Kind: resource.KindSecret, Metadata: resource.Metadata{Name: name}, Spec: &resource.SecretSpec{Values: values}}
+}
+
+func cfgRes(name string, files map[string]string) resource.Resource {
+	return resource.Resource{Kind: resource.KindConfig, Metadata: resource.Metadata{Name: name}, Spec: &resource.ConfigSpec{Files: files}}
 }

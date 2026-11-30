@@ -8,17 +8,10 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
 	homedir "github.com/hasankaradmir/karga-server/internal/home"
 )
-
-// Key identifies a resource inside a release.
-type Key struct {
-	Kind resource.Kind
-	Name string
-}
-
-func keyOf(r resource.Resource) Key { return Key{Kind: r.Kind, Name: r.Metadata.Name} }
 
 // File modes for materialized Config and Secret files. The revision directory is private to the
 // karga user; the mounted directory and files are world-readable so any uid inside the container
@@ -41,7 +34,7 @@ func RevisionDir(home, release string, revision int) string {
 // them, and a container keeps the directory it mounted, so a recreated one would leave them with an
 // empty, deleted directory. Changed files are replaced atomically; files and resources the manifest
 // no longer has are removed.
-func Materialize(home, release string, revision int, rs []resource.Resource, redact func(string)) (map[Key]string, error) {
+func Materialize(home, release string, revision int, rs []resource.Resource, redact func(string)) (map[planning.Key]string, error) {
 	base := RevisionDir(home, release, revision)
 	for _, d := range []string{homedir.Layout(home).Releases(), filepath.Dir(base), base} {
 		if err := mkdirMode(d, privateDirMode); err != nil {
@@ -49,7 +42,7 @@ func Materialize(home, release string, revision int, rs []resource.Resource, red
 		}
 	}
 
-	paths := map[Key]string{}
+	paths := map[planning.Key]string{}
 	keep := map[string]map[string]bool{"configs": {}, "secrets": {}}
 	for _, r := range rs {
 		var sub string
@@ -76,7 +69,7 @@ func Materialize(home, release string, revision int, rs []resource.Resource, red
 			return nil, fmt.Errorf("write %s %s: %w", r.Kind, r.Metadata.Name, err)
 		}
 		keep[sub][r.Metadata.Name] = true
-		paths[keyOf(r)] = dir
+		paths[planning.KeyOf(r)] = dir
 	}
 	for sub, names := range keep {
 		if err := removeOthers(filepath.Join(base, sub), names); err != nil {

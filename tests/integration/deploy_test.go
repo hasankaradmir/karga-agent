@@ -16,6 +16,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -157,7 +158,7 @@ func TestSecretReadableByNonRoot(t *testing.T) {
 		Name: name, Image: "busybox:1.37", User: "999:999", RestartPolicy: "never",
 		Labels:  map[string]string{ports.LabelManaged: "true", ports.LabelRelease: release},
 		Command: []string{"sh", "-c", "test \"$(cat /run/secrets/creds/password)\" = s3cret"},
-		Mounts:  []ports.Mount{{Type: ports.MountBind, Source: paths[deployment.Key{Kind: resource.KindSecret, Name: "creds"}], Target: "/run/secrets/creds", ReadOnly: true}},
+		Mounts:  []ports.Mount{{Type: ports.MountBind, Source: paths[planning.Key{Kind: resource.KindSecret, Name: "creds"}], Target: "/run/secrets/creds", ReadOnly: true}},
 	}); err != nil {
 		t.Fatal(err)
 	}

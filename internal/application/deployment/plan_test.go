@@ -8,12 +8,13 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 )
 
 func appliedFrom(t *testing.T, rs []resource.Resource) []release.AppliedResource {
 	t.Helper()
-	specs, err := testEnv.specs(rs)
+	specs, err := planning.Specs(rs, testEnv.Digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +25,7 @@ func appliedFrom(t *testing.T, rs []resource.Resource) []release.AppliedResource
 	return out
 }
 
-func actions(p Plan) string {
+func actions(p planning.Plan) string {
 	var s []string
 	for _, c := range p.Changes {
 		s = append(s, c.Action+":"+string(c.Kind)+"/"+c.Name)
@@ -60,13 +61,13 @@ func TestDiffCreateUnchangedUpdateDelete(t *testing.T) {
 	if got := actions(plan); got != "unchanged:Network/net,unchanged:Volume/data,unchanged:Config/conf,update:Workload/redis,delete:Volume/cache" {
 		t.Fatalf("upgrade plan: %s", got)
 	}
-	var w Change
+	var w planning.Change
 	for _, c := range plan.Changes {
 		if c.Kind == resource.KindWorkload {
 			w = c
 		}
 	}
-	if len(w.Fields) != 1 || w.Fields[0] != (FieldChange{Path: "spec.image", Old: `"redis:7.4"`, New: `"redis:7.2"`}) {
+	if len(w.Fields) != 1 || w.Fields[0] != (planning.FieldChange{Path: "spec.image", Old: `"redis:7.4"`, New: `"redis:7.2"`}) {
 		t.Fatalf("fields: %+v", w.Fields)
 	}
 }
@@ -145,7 +146,7 @@ func TestStrategyNotInDigest(t *testing.T) {
 
 func TestStrategyResolution(t *testing.T) {
 	applied := appliedFrom(t, manifest(6379))
-	plan := func(mutate func(*resource.WorkloadSpec), override resource.Strategy, anon Anonymous) Change {
+	plan := func(mutate func(*resource.WorkloadSpec), override resource.Strategy, anon planning.Anonymous) planning.Change {
 		t.Helper()
 		v2 := manifest(6379)
 		w := v2[0].Spec.(*resource.WorkloadSpec)
@@ -161,7 +162,7 @@ func TestStrategyResolution(t *testing.T) {
 			}
 		}
 		t.Fatal("no workload change")
-		return Change{}
+		return planning.Change{}
 	}
 	eligible := func(w *resource.WorkloadSpec) {
 		w.UpdateStrategy = &resource.UpdateStrategy{Type: resource.StrategyReplace}
@@ -172,7 +173,7 @@ func TestStrategyResolution(t *testing.T) {
 		mutate   func(*resource.WorkloadSpec)
 		override resource.Strategy
 		want     string
-		anon     Anonymous
+		anon     planning.Anonymous
 	}{
 		{"default recreate", func(*resource.WorkloadSpec) {}, "", "recreate", nil},
 		{"eligible replace", eligible, "", "replace", nil},
@@ -180,7 +181,7 @@ func TestStrategyResolution(t *testing.T) {
 		{"override to replace", func(w *resource.WorkloadSpec) { eligible(w); w.UpdateStrategy = nil }, "replace", "replace", nil},
 		{"rw volume", func(w *resource.WorkloadSpec) { eligible(w); w.Mounts[0].ReadOnly = false }, "", "recreate: mounts volume data read-write", nil},
 		{"no healthcheck", func(w *resource.WorkloadSpec) { eligible(w); w.HealthCheck = nil }, "", "recreate: no healthCheck to verify readiness", nil},
-		{"anonymous volume", eligible, "replace", "recreate: keeps image VOLUME /cache in an anonymous volume", Anonymous{"redis": {"/cache"}}},
+		{"anonymous volume", eligible, "replace", "recreate: keeps image VOLUME /cache in an anonymous volume", planning.Anonymous{"redis": {"/cache"}}},
 	}
 	for _, tt := range tests {
 		if got := plan(tt.mutate, tt.override, tt.anon).Label(); got != tt.want {
@@ -199,7 +200,7 @@ func TestTLSSecretChangeUpdatesService(t *testing.T) {
 			resource.Exposure{Port: "p", Listener: "https", Host: "a.example", Path: "/", TLS: &resource.ExposureTLS{Secret: "cert"}}))
 		return append(rs, secretRes("cert", map[string]string{resource.TLSCertKey: cert, resource.TLSKeyKey: "k"}))
 	}
-	ordered, err := Order(tlsManifest("c1"))
+	ordered, err := planning.Order(tlsManifest("c1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,14 +234,36 @@ func TestDigestSchemeUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	sec := changeOf(t, p, resource.KindSecret, "creds")
-	if sec.Action != ActionUpdate || len(sec.Fields) != 1 || sec.Fields[0].New != "(digest scheme upgraded)" {
+	if sec.Action != planning.ActionUpdate || len(sec.Fields) != 1 || sec.Fields[0].New != "(digest scheme upgraded)" {
 		t.Fatalf("secret: %+v", sec)
 	}
-	if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Action != ActionUpdate {
+	if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Action != planning.ActionUpdate {
 		t.Fatalf("the workload mounting it is applied once more: %+v", w)
 	}
 	again, err := testEnv.Diff("cache", rs, appliedFrom(t, rs), "", nil)
 	if err != nil || again.HasChanges() {
 		t.Fatalf("second plan must be unchanged: %s %v", actions(again), err)
 	}
+}
+
+// names lists rs as Kind/name, in order.
+func names(rs []resource.Resource) string {
+	var s []string
+	for _, r := range rs {
+		s = append(s, string(r.Kind)+"/"+r.Metadata.Name)
+	}
+	return strings.Join(s, ",")
+}
+
+// res is a resource of kind with an empty spec of that kind.
+func res(kind resource.Kind, name string) resource.Resource {
+	r := resource.Resource{Kind: kind, Metadata: resource.Metadata{Name: name}}
+	switch kind {
+	case resource.KindNetwork:
+		r.Spec = &resource.NetworkSpec{}
+	case resource.KindVolume:
+		r.Spec = &resource.VolumeSpec{}
+	default: // the tests give only networks and volumes a spec
+	}
+	return r
 }

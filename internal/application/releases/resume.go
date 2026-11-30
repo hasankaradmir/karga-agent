@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -171,7 +171,7 @@ func (s *Recovery) redeploy(ctx context.Context, rel release.Release, op release
 	if err != nil {
 		return err
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err == nil {
 		err = s.RestoreSecrets(rel.Name, rev.Number, rs)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -16,7 +17,7 @@ import (
 // recreateWorkload recreates a workload: the old container goes first, so ports and names are free.
 // Its anonymous volumes (image VOLUME paths no Volume covers) move to the new container, as docker
 // compose does, so their data survives the update.
-func (r *run) recreateWorkload(ctx context.Context, c Change, s *resource.WorkloadSpec, lbl map[string]string) error {
+func (r *run) recreateWorkload(ctx context.Context, c planning.Change, s *resource.WorkloadSpec, lbl map[string]string) error {
 	rt, owned, rel, paths := r.rt, r.owned, r.req.Release, r.paths
 	name := c.RuntimeName
 	wr, err := workloadRequest(rel, c.Name, name, s, lbl, paths)
@@ -124,7 +125,7 @@ func withAnonymous(st ports.WorkloadStatus, mounts []ports.Mount) []ports.Mount 
 // one is stopped once the new one is healthy.
 //
 // touched reports whether anything that was serving traffic has been changed.
-func (r *run) replaceWorkload(ctx context.Context, c Change, s *resource.WorkloadSpec, lbl map[string]string) (touched bool, err error) {
+func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resource.WorkloadSpec, lbl map[string]string) (touched bool, err error) {
 	e, rt, req, owned, paths, svcs, proxy := r.e, r.rt, r.req, r.owned, r.paths, r.svcs, r.proxy()
 	next := c.RuntimeName
 	behind := svcs.wl[c.Name] != nil
@@ -157,7 +158,7 @@ func (r *run) replaceWorkload(ctx context.Context, c Change, s *resource.Workloa
 	_, drain := s.Strategy()
 	if behind {
 		progress(ctx, c.Kind, c.Name, PhaseSwitch, "switching traffic to %s", next)
-		alias := BackendAlias(c.Name, req.Revision)
+		alias := planning.BackendAlias(c.Name, req.Revision)
 		if err := e.writeProxy(ctx, rt, req, svcs, map[string]string{c.Name: alias}); err != nil {
 			return false, stopNext(err)
 		}
@@ -203,8 +204,10 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 	}
 	// An interrupted proxy replace leaves two proxies: the one the gateway routes to is kept.
 	proxies, err := keepRouted(applied, objs, replacement{
-		kind:   KindProxy,
-		mine:   func(_ release.AppliedResource, o ports.Object) bool { return o.Labels[ports.LabelKind] == KindProxy },
+		kind: planning.KindProxy,
+		mine: func(_ release.AppliedResource, o ports.Object) bool {
+			return o.Labels[ports.LabelKind] == planning.KindProxy
+		},
 		routed: func(_ release.AppliedResource, o ports.Object) bool { return e.gatewayRoutesTo(o) },
 		remove: func(name string) error { return removeProxyContainer(ctx, rt, e.home, rel, name) },
 	})
