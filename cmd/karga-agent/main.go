@@ -24,7 +24,6 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/adapters/docker"
 	"github.com/hasankaradmir/karga-agent/internal/bootstrap"
 	"github.com/hasankaradmir/karga-agent/internal/infrastructure/config"
-	"github.com/hasankaradmir/karga-agent/internal/version"
 )
 
 func main() {
@@ -56,7 +55,6 @@ func run(args []string, stdout, stderr io.Writer) error {
 	edge := fs.String("edge-subnet", envOr("KARGA_EDGE_SUBNET", proxyops.DefaultEdgeSubnet), "address range of the network the gateway reaches release proxies on (IPv4, /16 to /28; it cannot change once proxies use it)")
 	logFormat := fs.String("log-format", "text", "log format: text or json")
 	logLevel := fs.String("log-level", "info", "lowest level logged: debug, info, warn or error")
-	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
@@ -68,11 +66,6 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if *grace < 0 {
 		return usageError{fmt.Errorf("--shutdown-grace %s: must not be negative", *grace)}
-	}
-	if *showVersion {
-		v := version.Current()
-		_, err := fmt.Fprintf(stdout, "karga-agent %s (commit %s, %s)\n", v.Version, v.Commit, v.GoVersion)
-		return err
 	}
 	cfg, err := config.Resolve(*home, os.Getenv)
 	if err != nil {
