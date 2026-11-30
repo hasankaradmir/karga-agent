@@ -257,3 +257,10 @@ func (s *Reads) Resources(ctx context.Context, name string) ([]release.AppliedRe
 func (s *Reads) Operations(ctx context.Context, name string, afterID int64, limit int) ([]release.Operation, error) {
 	return s.Store.ListOperations(ctx, name, afterID, limit)
 }
+
+// Watch sends the newest limit operations of release name (every release for ""), oldest first,
+// then each one as it is recorded: when it begins and when it ends. It ends when ctx does (nil), or
+// send fails.
+func (s *Service) Watch(ctx context.Context, name string, limit int, send func(release.Operation) error) error {
+	return s.events.Watch(ctx, name, limit, s.Store.ListOperations, send)
+}

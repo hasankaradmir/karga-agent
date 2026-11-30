@@ -18,10 +18,14 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
+	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -946,4 +950,39 @@ func tgzOf(t *testing.T, dir string) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// A watcher gets an operation as it is stored: masked, never with a secret value in its error.
+func TestWatchSeesMaskedOperations(t *testing.T) {
+	home := t.TempDir()
+	store, err := filestore.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	rt := fakeruntime.New().WithGateway()
+	host := &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home,
+		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan release.Operation, 4)
+	go func() {
+		_ = svc.Watch(ctx, "r", 0, func(op release.Operation) error { got <- op; return nil })
+	}()
+	for svc.events.Watchers() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	op, err := svc.Begin(ctx, "r", "install", 1, false, release.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Finish(ctx, op, errors.New("password s3cret refused"))
+	<-got // running
+	if end := <-got; end.Status != release.OperationFailed || strings.Contains(end.Error, "s3cret") {
+		t.Fatalf("watched: %+v", end)
+	}
 }
