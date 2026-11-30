@@ -31,23 +31,23 @@ func (e *env) crashWith(op string, revision int, status release.Status, opts rel
 		rel.CurrentRevision = revision - 1
 	}
 	rel.Status = status
-	if err := e.svc.c.store.SaveRelease(ctx, rel); err != nil {
+	if err := e.svc.store.SaveRelease(ctx, rel); err != nil {
 		e.t.Fatal(err)
 	}
-	if _, err := e.svc.c.store.GetRevision(ctx, "cache", revision); err == nil {
-		if err := e.svc.c.store.UpdateRevisionStatus(ctx, "cache", revision, release.RevisionPending, "Upgrade complete"); err != nil {
+	if _, err := e.svc.store.GetRevision(ctx, "cache", revision); err == nil {
+		if err := e.svc.store.UpdateRevisionStatus(ctx, "cache", revision, release.RevisionPending, "Upgrade complete"); err != nil {
 			e.t.Fatal(err)
 		}
 	}
-	if _, err := e.svc.c.store.BeginOperation(ctx, release.Operation{Release: "cache", Type: op, Revision: revision,
-		Status: release.OperationRunning, PID: 1 << 22, Hostname: e.svc.c.hostname, Options: opts, StartedAt: e.svc.c.now()}, nil); err != nil {
+	if _, err := e.svc.store.BeginOperation(ctx, release.Operation{Release: "cache", Type: op, Revision: revision,
+		Status: release.OperationRunning, PID: 1 << 22, Hostname: e.svc.hostname, Options: opts, StartedAt: e.svc.now()}, nil); err != nil {
 		e.t.Fatal(err)
 	}
 }
 
 func (e *env) lastOps(n int) []release.Operation {
 	e.t.Helper()
-	ops, err := e.svc.c.store.ListOperations(context.Background(), "cache", 0, n)
+	ops, err := e.svc.store.ListOperations(context.Background(), "cache", 0, n)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -75,10 +75,10 @@ func TestResumeFinishesAnInterruptedUpgrade(t *testing.T) {
 		ops[0].Actor != ServerActor {
 		t.Fatalf("operations: %+v", ops)
 	}
-	if rev := must[release.Revision](t)(e.svc.c.store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionDeployed {
+	if rev := must[release.Revision](t)(e.svc.store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionDeployed {
 		t.Fatalf("revision: %+v", rev)
 	}
-	revs := must[[]release.Revision](t)(e.svc.c.store.ListRevisions(context.Background(), "cache"))
+	revs := must[[]release.Revision](t)(e.svc.store.ListRevisions(context.Background(), "cache"))
 	if len(revs) != 2 {
 		t.Fatalf("resume recorded a new revision: %d", len(revs))
 	}
@@ -101,7 +101,7 @@ func TestResumedUpgradeFailingWithoutChangeKeepsDeployed(t *testing.T) {
 	if r.Status != release.StatusDeployed || r.CurrentRevision != 1 || r.Unreconcilable() != "" {
 		t.Fatalf("release: %+v", r)
 	}
-	if rev := must[release.Revision](t)(e.svc.c.store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionFailed {
+	if rev := must[release.Revision](t)(e.svc.store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionFailed {
 		t.Fatalf("revision: %+v", rev)
 	}
 }
@@ -119,7 +119,7 @@ func TestResumedUpgradeOfAFailedReleaseStaysFailed(t *testing.T) {
 	e.crash("upgrade", 3, release.StatusUpgrading)
 	rel := e.release() // revision 2 failed: 1 is still the current one
 	rel.CurrentRevision = 1
-	if err := e.svc.c.store.SaveRelease(context.Background(), rel); err != nil {
+	if err := e.svc.store.SaveRelease(context.Background(), rel); err != nil {
 		t.Fatal(err)
 	}
 	delete(e.rt.Workloads, e.rt.Name("cache-redis"))
@@ -164,7 +164,7 @@ func TestResumeClosesAnUninstallWhoseReleaseIsGone(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	e.crash("uninstall", 1, release.StatusUninstalling)
-	if err := e.svc.c.store.DeleteRelease(ctx, "cache"); err != nil {
+	if err := e.svc.store.DeleteRelease(ctx, "cache"); err != nil {
 		t.Fatal(err)
 	}
 	<-e.svc.Lifecycle.Resume(ctx)
@@ -186,7 +186,7 @@ func TestResumeKeepsHistoryMax(t *testing.T) {
 	e.crashWith("upgrade", 3, release.StatusUpgrading, release.Options{HistoryMax: &keep})
 	<-e.svc.Lifecycle.Resume(context.Background())
 	// The default (10) would keep all 3; 1 prunes to the current one and what is still in use.
-	if revs := must[[]release.Revision](t)(e.svc.c.store.ListRevisions(context.Background(), "cache")); len(revs) == 3 {
+	if revs := must[[]release.Revision](t)(e.svc.store.ListRevisions(context.Background(), "cache")); len(revs) == 3 {
 		t.Fatalf("kept all %d revisions: the request's --history-max was not used", len(revs))
 	}
 }
@@ -217,7 +217,7 @@ func TestResumeAbortsOtherOperationsAndUninstallsAgain(t *testing.T) {
 	must[*Result](t)(e.install())
 	e.crashWith("uninstall", 2, release.StatusUninstalling, release.Options{})
 	<-e.svc.Lifecycle.Resume(context.Background())
-	if _, err := e.svc.c.store.GetRelease(context.Background(), "cache"); err == nil {
+	if _, err := e.svc.store.GetRelease(context.Background(), "cache"); err == nil {
 		t.Fatal("release kept by an uninstall without --keep-history")
 	}
 }
@@ -245,7 +245,7 @@ func TestResumeWaitsForTheRuntime(t *testing.T) {
 
 	done := e.svc.Lifecycle.Resume(context.Background())
 	// The release is held: a command waits for its resume instead of meeting it interrupted.
-	if _, err := e.svc.c.locks.tryLock("cache"); !errors.Is(err, ErrLocked) {
+	if _, err := e.svc.locks.tryLock("cache"); !errors.Is(err, ErrLocked) {
 		t.Fatalf("the release was not held while it waits to be resumed: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond) // a few failed tries
@@ -267,7 +267,7 @@ func TestUninstallRemovesFilesLast(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true"))
-	edge := filepath.Join(e.svc.c.home, "edge.yaml")
+	edge := filepath.Join(e.svc.home, "edge.yaml")
 	if data, _ := os.ReadFile(edge); !strings.Contains(string(data), "cache") {
 		t.Fatalf("no edge addresses for cache: %s", data)
 	}
@@ -275,7 +275,7 @@ func TestUninstallRemovesFilesLast(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache"}); err == nil {
 		t.Fatal("uninstall succeeded")
 	}
-	if _, err := os.Stat(filepath.Join(e.svc.c.home, "releases", "cache")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.svc.home, "releases", "cache")); err != nil {
 		t.Fatalf("the release's files went though its container stays: %v", err)
 	}
 	delete(e.rt.Fail, "DeleteWorkload:cache-redis")

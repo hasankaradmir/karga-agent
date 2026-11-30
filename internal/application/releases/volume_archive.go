@@ -35,11 +35,11 @@ type BackupManifest struct {
 
 // write copies the volume, through the workload src that mounts it, to w as a backup archive.
 func (s *Volumes) write(ctx context.Context, req VolumeBackupRequest, src mounter, w io.Writer) error {
-	rt := s.c.rt
+	rt := s.rt
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
-	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.path, Created: s.c.now().UTC()})
-	if err := tw.WriteHeader(&tar.Header{Name: backupManifest, Mode: 0o600, Size: int64(len(man)), ModTime: s.c.now()}); err != nil {
+	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.path, Created: s.now().UTC()})
+	if err := tw.WriteHeader(&tar.Header{Name: backupManifest, Mode: 0o600, Size: int64(len(man)), ModTime: s.now()}); err != nil {
 		return err
 	}
 	if _, err := tw.Write(man); err != nil {
@@ -131,7 +131,7 @@ func (s *Volumes) importBackup(ctx context.Context, in restoreInput, dst mounter
 		}
 		pw.CloseWithError(err)
 	}()
-	if err := s.c.rt.ImportPath(ctx, dst.runtime, dst.path, pr); err != nil {
+	if err := s.rt.ImportPath(ctx, dst.runtime, dst.path, pr); err != nil {
 		_ = pr.CloseWithError(err)
 		return err
 	}
