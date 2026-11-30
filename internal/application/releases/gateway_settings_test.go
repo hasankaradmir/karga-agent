@@ -52,7 +52,7 @@ func TestGatewayDocuments(t *testing.T) {
 	host := &proxyops.Host{Proxies: px, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestGatewayDocuments(t *testing.T) {
 	}
 	current := func() hostgateway.Settings {
 		t.Helper()
-		s, err := gateway.ReadSettings(home)
+		s, err := gateway.ReadSettings(homefs.Gateway{Home: home})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +190,7 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	}
 	inForce := func() int {
 		t.Helper()
-		_, n, err := gateway.RevisionSettings(home, 0)
+		_, n, err := (homefs.Gateway{Home: home}).Settings(0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,24 +215,24 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	}
 
 	// Stopped after it wrote revision 2, before the gateway routed with it.
-	if err := gateway.MarkPending(home, 1); err != nil {
+	if err := (homefs.Gateway{Home: home}).MarkPending(1); err != nil {
 		t.Fatal(err)
 	}
 	s, err := hostgateway.ParseDocument(doc(first + 1))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gateway.WriteRevision(home, s, "", "apply"); err != nil {
+	if _, err := (homefs.Gateway{Home: home}).WriteRevision(s, "", "apply"); err != nil {
 		t.Fatal(err)
 	}
 	svc.Gateway.Recover(ctx)
 	if n := inForce(); n != 1 {
 		t.Fatalf("revision %d in force after recovery, want 1", n)
 	}
-	if _, reverted, err := gateway.RevertPending(home); err != nil || reverted {
+	if _, reverted, err := (homefs.Gateway{Home: home}).RevertPending(); err != nil || reverted {
 		t.Fatalf("the mark stayed: %v %v", reverted, err)
 	}
-	got, err := gateway.ReadSettings(home)
+	got, err := gateway.ReadSettings(homefs.Gateway{Home: home})
 	if err != nil || got.Listeners[0].Port != first {
 		t.Fatalf("settings in force: %+v %v", got.Listeners, err)
 	}
@@ -252,7 +252,7 @@ func TestApplyAtTheDiffsRevision(t *testing.T) {
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}

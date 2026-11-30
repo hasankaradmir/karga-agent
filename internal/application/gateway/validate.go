@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,7 +25,7 @@ const validateTimeout = 30 * time.Second
 // It returns Envoy's reason, empty when it accepts the configuration. Addresses and ports are not
 // bound by the check: those failures still show on apply.
 func (g *Gateway) validateEnvoy(ctx context.Context, settings hostgateway.Settings) (string, error) {
-	rt, h, home := g.rt, g.host.Proxies, g.home
+	rt, h := g.rt, g.host.Proxies
 	c := h.Container()
 	targets, err := g.findTargets(ctx)
 	if err != nil {
@@ -41,15 +40,15 @@ func (g *Gateway) validateEnvoy(ctx context.Context, settings hostgateway.Settin
 	var id [4]byte
 	_, _ = rand.Read(id[:])
 	name := ContainerName + "-validate-" + hex.EncodeToString(id[:])
-	dir := filepath.Join(Dir(home), "validate-"+hex.EncodeToString(id[:]))
-	defer func() { _ = os.RemoveAll(dir) }()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir := filepath.Join(g.files.Gateway.Dir(), "validate-"+hex.EncodeToString(id[:]))
+	defer func() { _ = g.files.Gateway.RemoveDir(dir) }()
+	if err := g.files.Gateway.MakeDir(dir); err != nil {
 		return "", err
 	}
-	if err := writeFile(filepath.Join(dir, "envoy.yaml"), boot); err != nil {
+	if err := g.files.Gateway.WriteFile(dir, "envoy.yaml", boot); err != nil {
 		return "", err
 	}
-	if err := syncCerts(dir, targets, false); err != nil {
+	if err := g.syncCerts(dir, targets, false); err != nil {
 		return "", err
 	}
 	if err := rt.EnsureImage(ctx, c.Image, "if-not-present", nil); err != nil {

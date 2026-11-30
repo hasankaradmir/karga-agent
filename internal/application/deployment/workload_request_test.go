@@ -15,7 +15,7 @@ import (
 // the workload's digest so the container is recreated.
 func TestEnvironmentFromSecret(t *testing.T) {
 	var redacted []string
-	env := NewEnv(testHost, EnvConfig{Files: homefs.Releases{Home: t.TempDir()}, Redact: func(v string) { redacted = append(redacted, v) }})
+	env := NewEnv(testHost, EnvConfig{Files: homefs.Files(t.TempDir()), Redact: func(v string) { redacted = append(redacted, v) }})
 	w := resource.Resource{Kind: resource.KindWorkload, Metadata: resource.Metadata{Name: "app"}, Spec: &resource.WorkloadSpec{
 		Image: "busybox:1.37", Environment: map[string]string{"MODE": "prod"},
 		EnvironmentFrom: []resource.EnvFrom{{Name: "DB_PASSWORD", Secret: "db", Key: "password"}},

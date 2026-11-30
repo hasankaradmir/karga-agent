@@ -307,7 +307,7 @@ func (b Backend) ListGatewayHistory(context.Context) ([]api.GatewayRevision, err
 	return wireAllEmpty(revs, gatewayRevision), err
 }
 
-func gatewayRevision(r gateway.SettingsRevision) api.GatewayRevision {
+func gatewayRevision(r hostgateway.SettingsRevision) api.GatewayRevision {
 	return api.GatewayRevision{Revision: r.Revision, Time: r.Time, Actor: r.Actor, Source: r.Source}
 }
 

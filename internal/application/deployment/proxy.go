@@ -15,7 +15,7 @@ import (
 // ProxyAdminDir is the directory holding the admin socket of proxy container name: its instance
 // directory below ProxyDir.
 func (e *Env) ProxyAdminDir(release, name string) string {
-	return filepath.Join(e.files.ProxyDir(release), proxyInstance(release, name))
+	return filepath.Join(e.files.Releases.ProxyDir(release), proxyInstance(release, name))
 }
 
 // proxyInstance is the instance (WriteInstance) of proxy container name: its digest suffix.

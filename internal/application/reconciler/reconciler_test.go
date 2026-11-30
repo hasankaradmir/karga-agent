@@ -44,7 +44,7 @@ func TestEventTriggersRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.UseRuntime(info)
-	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}, Notify: q.Notify})
+	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home), Notify: q.Notify})
 	if err != nil {
 		t.Fatal(err)
 	}

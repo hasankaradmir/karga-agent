@@ -43,8 +43,8 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 	if err := errors.Join(errs...); err != nil || e.home == "" {
 		return err // containers that are left keep the files they mount: a new uninstall finishes
 	}
-	return errors.Join(e.files.RemoveRelease(release), e.files.RemoveProxyDir(release),
-		gateway.ReleaseEdge(ctx, e.home, release))
+	return errors.Join(e.files.Releases.RemoveRelease(release), e.files.Releases.RemoveProxyDir(release),
+		gateway.ReleaseEdge(ctx, e.files.Gateway, release))
 }
 
 // SyncGateway takes the routes of releases that are gone out of the gateway.

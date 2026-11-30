@@ -98,7 +98,7 @@ func proxyConfig(ctx context.Context, rt ports.Runtime, plan planning.Plan, svcs
 }
 
 func (e *Env) writeProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, svcs services, override map[string]string) error {
-	return e.host.Proxies.Write(ctx, e.files.ProxyDir(req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
+	return e.host.Proxies.Write(ctx, e.files.Releases.ProxyDir(req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
 }
 
 // exposeRoutes is what the release exposes on the gateway, written next to the proxy's
@@ -169,7 +169,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 	if err := e.writeProxy(ctx, rt, req, svcs, nil); err != nil {
 		return err
 	}
-	dir := e.files.ProxyDir(req.Release)
+	dir := e.files.Releases.ProxyDir(req.Release)
 	if err := e.host.Proxies.WriteInstance(dir, proxyInstance(req.Release, c.RuntimeName), req.Release, 0o600); err != nil {
 		return err
 	}
@@ -187,7 +187,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 			avoid = st.Labels[gateway.LabelEdgeIP]
 		}
 	}
-	ip, err := gateway.EdgeIP(ctx, rt, e.home, e.host.Edge(), req.Release, avoid)
+	ip, err := gateway.EdgeIP(ctx, rt, e.files.Gateway, e.host.Edge(), req.Release, avoid)
 	if err != nil {
 		return err
 	}
@@ -211,17 +211,17 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 }
 
 // removeProxy deletes a proxy container; with dropConfig the release's proxy files go too.
-func removeProxy(ctx context.Context, rt ports.Runtime, home string, files ports.ReleaseFiles, rel string, c planning.Change, dropConfig bool) error {
-	if err := removeProxyContainer(ctx, rt, files, rel, c.Applied.RuntimeName); err != nil {
+func removeProxy(ctx context.Context, rt ports.Runtime, files ports.Files, rel string, c planning.Change, dropConfig bool) error {
+	if err := removeProxyContainer(ctx, rt, files.Releases, rel, c.Applied.RuntimeName); err != nil {
 		return err
 	}
 	if !dropConfig {
 		return nil
 	}
-	if err := gateway.ReleaseEdge(ctx, home, rel); err != nil { // the release's last proxy went
+	if err := gateway.ReleaseEdge(ctx, files.Gateway, rel); err != nil { // the release's last proxy went
 		return err
 	}
-	return files.RemoveProxyConfig(rel)
+	return files.Releases.RemoveProxyConfig(rel)
 }
 
 // removeProxyContainer deletes a release proxy container and its instance directory.
@@ -239,7 +239,7 @@ func (e *Env) gatewayRoutesTo(o ports.Object) bool {
 	if ip == "" {
 		return false
 	}
-	eps, _ := e.host.Proxies.Endpoints(gateway.Dir(e.home))
+	eps, _ := e.host.Proxies.Endpoints(e.files.Gateway.Dir())
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, ip+":") {
 			return true
@@ -259,7 +259,7 @@ func (e *Env) routedTo(ctx context.Context, rt ports.Runtime, rel, name, next st
 	if err != nil {
 		return false
 	}
-	eps, _ := e.host.Proxies.Endpoints(e.files.ProxyDir(rel))
+	eps, _ := e.host.Proxies.Endpoints(e.files.Releases.ProxyDir(rel))
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, planning.BackendAlias(name, rev)+":") {
 			return true

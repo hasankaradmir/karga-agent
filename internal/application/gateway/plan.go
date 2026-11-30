@@ -36,7 +36,7 @@ func (g *Gateway) PlanDocument(ctx context.Context, content []byte) (SettingsPla
 // validate, the listeners Services use must stay with their protocol, and a port the gateway
 // starts to serve must be free.
 func (g *Gateway) PlanSettings(ctx context.Context, edited hostgateway.Settings) (SettingsPlan, error) {
-	applied, err := ReadSettings(g.home)
+	applied, err := ReadSettings(g.files.Settings)
 	if err != nil {
 		return SettingsPlan{}, err
 	}

@@ -1,51 +1,23 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"strconv"
-	"sync"
-	"syscall"
-	"time"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
-// Dir holds the gateway's configuration and admin socket.
-func Dir(home string) string { return homedir.Layout(home).Gateway() }
-
-// exposeFile lists what a release exposes (exposeData). It lives in the release proxy's directory, so
-// changing a host or path rewrites a file instead of recreating the proxy container.
-func exposeFile(home, rel string) string {
-	return filepath.Join(homedir.Layout(home).Proxies(rel), "expose.yaml")
-}
-
-// readExpose reads what a release exposes; a release without the file exposes nothing.
-func readExpose(home, rel string) (string, []Route, error) {
-	data, err := os.ReadFile(exposeFile(home, rel))
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil, nil
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	var f exposeData
-	if err := yaml.Unmarshal(data, &f); err != nil {
-		return "", nil, fmt.Errorf("%s: %w", exposeFile(home, rel), err)
-	}
-	return f.Proxy, f.Routes, nil
+// Files are the files the gateway keeps and reads: its own, its settings revisions, and the
+// releases' (the certificates their Secrets hold).
+type Files struct {
+	Gateway  ports.GatewayFiles
+	Settings ports.GatewaySettings
+	Releases ports.ReleaseFiles
 }
 
 // exposeData is a release's expose file: the proxy container the gateway routes to, and the routes.
@@ -54,44 +26,35 @@ type exposeData struct {
 	Routes []Route `yaml:"routes"`
 }
 
+// readExpose reads what a release exposes; a release without the file exposes nothing.
+func (g *Gateway) readExpose(rel string) (string, []Route, error) {
+	data, err := g.files.Gateway.ReadExpose(rel)
+	if err != nil || data == nil {
+		return "", nil, err
+	}
+	var f exposeData
+	if err := yaml.Unmarshal(data, &f); err != nil {
+		return "", nil, fmt.Errorf("%s's exposures: %w", rel, err)
+	}
+	return f.Proxy, f.Routes, nil
+}
+
 // writeExpose stores what a release exposes, through proxy (no routes removes the file).
-func writeExpose(home, rel, proxy string, routes []Route) error {
+func (g *Gateway) writeExpose(rel, proxy string, routes []Route) error {
 	if len(routes) == 0 {
-		if err := os.Remove(exposeFile(home, rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return nil
+		return g.files.Gateway.WriteExpose(rel, nil)
 	}
 	data, err := yaml.Marshal(exposeData{Proxy: proxy, Routes: routes})
 	if err != nil {
 		return err
 	}
-	if err := fsutil.MkdirAll(filepath.Dir(exposeFile(home, rel)), 0o700); err != nil {
-		return err
-	}
-	return writeFile(exposeFile(home, rel), data)
+	return g.files.Gateway.WriteExpose(rel, data)
 }
 
-// syncCerts copies the certificates of the targets' HTTPS routes into the gateway directory and
-// removes the ones no longer used. Files are 0600; the gateway reads them as root.
-// readableCerts checks that t's TLS certificates can be read (syncCerts copies them).
-func readableCerts(t Target) error {
-	for _, r := range t.Routes {
-		if r.TLSSecret == "" {
-			continue
-		}
-		for _, key := range []string{resource.TLSCertKey, resource.TLSKeyKey} {
-			if _, err := os.Stat(filepath.Join(r.CertDir, key)); err != nil {
-				return fmt.Errorf("%s/%s: certificate for %s: %w", t.Release, r.Service, r.Host, err)
-			}
-		}
-	}
-	return nil
-}
-
-func syncCerts(dir string, targets []Target, prune bool) error {
-	certs := filepath.Join(dir, "certs")
-	want := map[string]bool{}
+// certs reads the certificates of the targets' HTTPS routes, by the file name the gateway's
+// configuration gives them.
+func (g *Gateway) certs(targets []Target) (map[string][]byte, error) {
+	out := map[string][]byte{}
 	for _, t := range targets {
 		for _, r := range t.Routes {
 			if r.TLSSecret == "" {
@@ -99,298 +62,56 @@ func syncCerts(dir string, targets []Target, prune bool) error {
 			}
 			name := certName(t.Release, r.Listener, r.Host, r.CertDir)
 			for ext, key := range map[string]string{".crt": resource.TLSCertKey, ".key": resource.TLSKeyKey} {
-				data, err := os.ReadFile(filepath.Join(r.CertDir, key))
+				data, err := g.files.Releases.ReadMounted(r.CertDir, key)
 				if err != nil {
-					return fmt.Errorf("%s/%s: certificate for %s: %w", t.Release, r.Service, r.Host, err)
+					return nil, fmt.Errorf("%s/%s: certificate for %s: %w", t.Release, r.Service, r.Host, err)
 				}
-				if err := os.MkdirAll(certs, 0o700); err != nil {
-					return err
-				}
-				if err := writeFile(filepath.Join(certs, name+ext), data); err != nil {
-					return err
-				}
-				want[name+ext] = true
+				out[name+ext] = data
 			}
 		}
 	}
-	if !prune {
-		return nil
-	}
-	entries, err := os.ReadDir(certs)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	return out, nil
+}
+
+// syncCerts copies the certificates of the targets' HTTPS routes into dir and, with prune, removes
+// the ones no longer used.
+func (g *Gateway) syncCerts(dir string, targets []Target, prune bool) error {
+	certs, err := g.certs(targets)
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if !want[e.Name()] {
-			if err := os.Remove(filepath.Join(certs, e.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return g.files.Gateway.SyncCerts(dir, certs, prune)
 }
 
-// writeFile replaces path atomically with mode 0600, leaving an identical file alone.
-func writeFile(path string, data []byte) error {
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-		return nil
-	}
-	return fsutil.WriteFile(path, data, 0o600)
+// readableCerts checks that t's TLS certificates can be read (syncCerts copies them).
+func (g *Gateway) readableCerts(t Target) error {
+	_, err := g.certs([]Target{t})
+	return err
 }
 
 // Lock serializes gateway updates of releases deployed at once (release locks are per release),
-// in this process (a semaphore per home) and against another (a file lock). It waits until the
-// gateway is free or ctx ends. The returned context carries the lock: a call made with it under the
-// lock (an Expose's undo, a Sync) does not take it again, as it would wait for itself for ever.
-func Lock(ctx context.Context, home string) (context.Context, func(), error) {
-	if held, _ := ctx.Value(heldKey{}).(string); held == home {
+// in this process and against another (ports.GatewayFiles.Lock). It waits until the gateway is free
+// or ctx ends. The returned context carries the lock: a call made with it under the lock (an
+// Expose's undo, a Sync) does not take it again, as it would wait for itself for ever.
+func Lock(ctx context.Context, files ports.GatewayFiles) (context.Context, func(), error) {
+	if held, _ := ctx.Value(heldKey{}).(string); held == files.Dir() {
 		return ctx, func() {}, nil
 	}
-	sem := semaphore(home)
-	select {
-	case sem <- struct{}{}:
-	case <-ctx.Done():
-		return nil, nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
-	}
-	release := func() { <-sem }
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		release()
-		return nil, nil, err
-	}
-	f, err := os.OpenFile(homedir.Layout(home).GatewayLock(), os.O_CREATE|os.O_RDWR, 0o600)
+	unlock, err := files.Lock(ctx)
 	if err != nil {
-		release()
 		return nil, nil, err
 	}
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			// Closing the file releases the file lock.
-			return context.WithValue(ctx, heldKey{}, home), func() { _ = f.Close(); release() }, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			_ = f.Close()
-			release()
-			return nil, nil, fmt.Errorf("lock the gateway: %w", err)
-		}
-		select { // another process holds it
-		case <-ctx.Done():
-			_ = f.Close()
-			release()
-			return nil, nil, fmt.Errorf("waiting for the gateway: %w", ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
-	}
+	return context.WithValue(ctx, heldKey{}, files.Dir()), unlock, nil
 }
 
-// heldKey marks a context whose caller holds the gateway lock of the home it names.
+// heldKey marks a context whose caller holds the gateway lock of the gateway directory it names.
 type heldKey struct{}
 
 // Held reports whether ctx's caller holds a gateway lock (Lock's context).
 func Held(ctx context.Context) bool { _, ok := ctx.Value(heldKey{}).(string); return ok }
 
-var (
-	semsMu sync.Mutex
-	sems   = map[string]chan struct{}{}
-)
-
-// semaphore is home's in-process gateway lock.
-func semaphore(home string) chan struct{} {
-	if abs, err := filepath.Abs(home); err == nil {
-		home = abs
-	}
-	semsMu.Lock()
-	defer semsMu.Unlock()
-	if sems[home] == nil {
-		sems[home] = make(chan struct{}, 1)
-	}
-	return sems[home]
-}
-
-// The gateway settings are revisions karga keeps (D40): $KARGA_HOME/gateway-settings/<n>.yaml,
-// each a document (kind Gateway), and history.yaml, who applied each and how. The highest is in
-// force; the last keepRevisions are kept.
-func settingsDir(home string) string { return homedir.Layout(home).GatewaySettings() }
-func historyPath(home string) string { return filepath.Join(settingsDir(home), "history.yaml") }
-func revisionPath(home string, n int) string {
-	return filepath.Join(settingsDir(home), strconv.Itoa(n)+".yaml")
-}
-
-const keepRevisions = 10
-
-// SettingsRevision is one applied revision: when, by whom, from what ("apply", "edit", "rollback 3").
-type SettingsRevision struct {
-	Revision int       `yaml:"revision"`
-	Time     time.Time `yaml:"time"`
-	Actor    string    `yaml:"actor,omitempty"`
-	Source   string    `yaml:"source"`
-}
-
-// Revisions lists the revisions kept, oldest first.
-func Revisions(home string) ([]SettingsRevision, error) {
-	data, err := os.ReadFile(historyPath(home))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []SettingsRevision
-	if err := yaml.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("%s: %w", historyPath(home), err)
-	}
-	return out, nil
-}
-
-// RevisionSettings returns revision n (0: the one in force, or the defaults when none was
-// applied).
-func RevisionSettings(home string, n int) (hostgateway.Settings, int, error) {
-	if n == 0 {
-		revs, err := Revisions(home)
-		if err != nil || len(revs) == 0 {
-			return hostgateway.WithDefaults(hostgateway.Settings{}), 0, err
-		}
-		n = revs[len(revs)-1].Revision
-	}
-	data, err := os.ReadFile(revisionPath(home, n))
-	if errors.Is(err, os.ErrNotExist) {
-		return hostgateway.Settings{}, n, fmt.Errorf("gateway settings revision %d: %w", n, ports.ErrNotFound)
-	}
-	if err != nil {
-		return hostgateway.Settings{}, n, err
-	}
-	s, err := hostgateway.ParseDocument(data)
-	if err == nil {
-		err = hostgateway.Validate(s)
-	}
-	if err != nil {
-		return s, n, fmt.Errorf("%s: %w", revisionPath(home, n), err)
-	}
-	return s, n, nil
-}
-
 // ReadSettings returns the settings the gateway runs on.
-func ReadSettings(home string) (hostgateway.Settings, error) {
-	s, _, err := RevisionSettings(home, 0)
-	return s, err
-}
-
-// WriteSettings validates settings and stores them as a new revision (for setup and tests; the
-// service applies through releases.Gateway).
-func WriteSettings(home string, s hostgateway.Settings) error {
-	_, err := WriteRevision(home, s, "", "settings")
-	return err
-}
-
-// WriteRevision validates settings and stores them as the next revision, under the gateway lock;
-// the next Sync applies them. Revisions beyond keepRevisions are pruned.
-func WriteRevision(home string, s hostgateway.Settings, actor, source string) (int, error) {
-	if err := hostgateway.Validate(s); err != nil {
-		return 0, err
-	}
-	revs, err := Revisions(home)
-	if err != nil {
-		return 0, err
-	}
-	n := 1
-	if len(revs) > 0 {
-		n = revs[len(revs)-1].Revision + 1
-	}
-	if err := fsutil.MkdirAll(settingsDir(home), 0o700); err != nil {
-		return 0, err
-	}
-	if err := writeFile(revisionPath(home, n), hostgateway.Document(s)); err != nil {
-		return 0, err
-	}
-	revs = append(revs, SettingsRevision{Revision: n, Time: time.Now().UTC().Truncate(time.Second), Actor: actor, Source: source})
-	for len(revs) > keepRevisions {
-		if err := os.Remove(revisionPath(home, revs[0].Revision)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return 0, err
-		}
-		revs = revs[1:]
-	}
-	return n, writeHistory(home, revs)
-}
-
-// DropRevision removes revision n, which did not serve: the one before is in force again.
-func DropRevision(home string, n int) error {
-	revs, err := Revisions(home)
-	if err != nil {
-		return err
-	}
-	revs = slices.DeleteFunc(revs, func(r SettingsRevision) bool { return r.Revision == n })
-	if err := writeHistory(home, revs); err != nil {
-		return err
-	}
-	if err := os.Remove(revisionPath(home, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-func writeHistory(home string, revs []SettingsRevision) error {
-	data, err := yaml.Marshal(revs)
-	if err != nil {
-		return err
-	}
-	return writeFile(historyPath(home), data)
-}
-
-// pendingPath marks an apply in progress (SA-09): it holds the revision in force before it. A
-// karga-server stopped between writing the new revision and the gateway routing with it finds the
-// mark when it starts and goes back to that revision (RevertPending).
-func pendingPath(home string) string { return filepath.Join(settingsDir(home), "pending.yaml") }
-
-type pending struct {
-	Prev int `yaml:"prev"`
-}
-
-// MarkPending records that revisions after prev are not confirmed yet. The caller holds the
-// gateway lock.
-func MarkPending(home string, prev int) error {
-	if err := fsutil.MkdirAll(settingsDir(home), 0o700); err != nil {
-		return err
-	}
-	data, _ := yaml.Marshal(pending{Prev: prev}) // plain struct
-	return writeFile(pendingPath(home), data)
-}
-
-// ClearPending removes the mark MarkPending wrote.
-func ClearPending(home string) error {
-	if err := os.Remove(pendingPath(home)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-// RevertPending drops the revisions an interrupted apply wrote after the one it marked, so that
-// revision is in force again, and removes the mark. It reports the revision back in force and
-// whether there was a mark. The caller holds the gateway lock.
-func RevertPending(home string) (prev int, reverted bool, err error) {
-	data, err := os.ReadFile(pendingPath(home))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	var p pending
-	if err := yaml.Unmarshal(data, &p); err != nil {
-		return 0, false, fmt.Errorf("%s: %w", pendingPath(home), err)
-	}
-	revs, err := Revisions(home)
-	if err != nil {
-		return p.Prev, false, err
-	}
-	for _, r := range revs {
-		if r.Revision > p.Prev {
-			if err := DropRevision(home, r.Revision); err != nil {
-				return p.Prev, false, err
-			}
-		}
-	}
-	return p.Prev, true, ClearPending(home)
+func ReadSettings(s ports.GatewaySettings) (hostgateway.Settings, error) {
+	settings, _, err := s.Settings(0)
+	return settings, err
 }
