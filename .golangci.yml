@@ -45,6 +45,16 @@ linters:
             - pkg: github.com/hasankaradmir/karga-sdk/api
               desc: only internal/server knows the API
 
+        # The volume service sits beside the release service, which builds it: it must not reach
+        # back into it (an import cycle, and the core the split was for).
+        volumes:
+          files:
+            - "**/internal/application/volumes/**"
+            - "**/internal/application/journal/**"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-server/internal/application/releases
+              desc: volumes and journal sit below the release service
+
 formatters:
   enable:
     - gofmt

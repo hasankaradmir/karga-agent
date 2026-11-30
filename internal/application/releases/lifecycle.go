@@ -10,6 +10,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -186,11 +187,11 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 	if rev.Status != release.RevisionDeployed {
 		return nil, fmt.Errorf("revision %d of %s is %s; only deployed revisions can be rolled back to", target, req.Name, rev.Status)
 	}
-	rs, err := decodeManifest(rev.Manifest)
+	rs, err := deployment.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.restoreSecrets(req.Name, target, rs); err != nil {
+	if err := s.RestoreSecrets(req.Name, target, rs); err != nil {
 		return nil, err
 	}
 	number, err := s.nextRevision(ctx, req.Name)
@@ -269,7 +270,7 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 	s.repairs.reset(req.Name) // what was repaired, or given up on, is no more
 	if req.DeleteVolumes {
 		// The volumes' restore points go with them.
-		if err := os.RemoveAll(restorePointsDir(s.home, req.Name)); err != nil {
+		if err := os.RemoveAll(volumes.RestorePointsDir(s.home, req.Name)); err != nil {
 			return err
 		}
 	}

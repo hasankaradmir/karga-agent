@@ -16,6 +16,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -30,25 +31,8 @@ func (s *core) encodeManifest(rs []resource.Resource) (json.RawMessage, string, 
 	return js, d, err
 }
 
-// decodeManifest parses a stored manifest. Secret values are still digests; see restoreSecrets.
-func decodeManifest(js json.RawMessage) ([]resource.Resource, error) {
-	var docs []json.RawMessage
-	if err := json.Unmarshal(js, &docs); err != nil {
-		return nil, err
-	}
-	rs := make([]resource.Resource, len(docs))
-	for i, d := range docs {
-		r, err := resource.Decode(d) // JSON is YAML
-		if err != nil {
-			return nil, err
-		}
-		rs[i] = r
-	}
-	return rs, nil
-}
-
-// restoreSecrets fills secret values from the files materialized for that revision.
-func (s *core) restoreSecrets(rel string, revision int, rs []resource.Resource) error {
+// RestoreSecrets fills secret values from the files materialized for that revision.
+func (s *core) RestoreSecrets(rel string, revision int, rs []resource.Resource) error {
 	dir := deployment.RevisionDir(s.home, rel, revision)
 	for i, r := range rs {
 		sec, ok := r.Spec.(*resource.SecretSpec)
@@ -437,7 +421,7 @@ func (s *core) record(ctx context.Context, op *release.Operation, in deployInput
 	case st.Status == release.StepDone && c.Action == deployment.ActionDelete:
 		if c.DeletesVolume() {
 			// The volume's files are gone: a volume of that name added again is not undone to them.
-			if err := os.Remove(restorePointPath(s.home, in.Name, c.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := os.Remove(volumes.RestorePointPath(s.home, in.Name, c.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
 		}
@@ -540,7 +524,7 @@ func (s *core) removeImages(ctx context.Context, gone []release.Revision) {
 
 // imagesOf returns the workload images of revision r with their pull policies.
 func imagesOf(r release.Revision) (map[string]string, error) {
-	rs, err := decodeManifest(r.Manifest)
+	rs, err := deployment.DecodeManifest(r.Manifest)
 	if err != nil {
 		return nil, err
 	}

@@ -479,11 +479,11 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 	if err != nil {
 		return nil, err
 	}
-	rs, err := decodeManifest(rev.Manifest)
+	rs, err := deployment.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.restoreSecrets(rel.Name, rev.Number, rs); err != nil {
+	if err := s.RestoreSecrets(rel.Name, rev.Number, rs); err != nil {
 		return nil, err
 	}
 	plan, _, err := s.diffLive(ctx, rt, rel.Name, rs, present, "")

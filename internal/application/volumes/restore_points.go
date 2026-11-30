@@ -1,6 +1,6 @@
 // Restore points: the files a restore replaced, kept so that an undo-restore can put them back.
 
-package releases
+package volumes
 
 import (
 	"context"
@@ -15,28 +15,28 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
-// restorePointsDir holds the restore points of release rel's volumes.
-func restorePointsDir(home, rel string) string {
+// RestorePointsDir holds the restore points of release rel's volumes.
+func RestorePointsDir(home, rel string) string {
 	return homedir.Layout(home).RestorePoints(rel)
 }
 
-// restorePointPath is where a restore keeps a volume's previous files.
-func restorePointPath(home, rel, vol string) string {
-	return filepath.Join(restorePointsDir(home, rel), vol+".tar.gz")
+// RestorePointPath is where a restore keeps a volume's previous files.
+func RestorePointPath(home, rel, vol string) string {
+	return filepath.Join(RestorePointsDir(home, rel), vol+".tar.gz")
 }
 
-// restorePointStep marks, in a restore's steps, that its restore point was kept.
-const restorePointStep = "restore-point"
+// RestorePointStep marks, in a restore's steps, that its restore point was kept.
+const RestorePointStep = "restore-point"
 
 // roomForRestorePoint refuses a restore whose restore point (about as large as the backup) would not
 // fit under KARGA_HOME.
-func (s *Volumes) roomForRestorePoint(from string) error {
+func (s *Service) roomForRestorePoint(from string) error {
 	st, err := os.Stat(from)
 	if err != nil {
 		return err
 	}
 	need := uint64(st.Size()) + uint64(st.Size())/10 //nolint:gosec // a file size is not negative
-	free, err := s.freeSpace(s.home)
+	free, err := s.FreeSpace(s.home)
 	if err != nil {
 		return err
 	}
@@ -49,8 +49,8 @@ func (s *Volumes) roomForRestorePoint(from string) error {
 
 // saveRestorePoint copies the volume, through src, to its restore point, replacing the last one only
 // once the copy is complete.
-func (s *Volumes) saveRestorePoint(ctx context.Context, in restoreInput, src mounter) (string, error) {
-	dst := restorePointPath(s.home, in.Release, in.Volume)
+func (s *Service) saveRestorePoint(ctx context.Context, in restoreInput, src mounter) (string, error) {
+	dst := RestorePointPath(s.home, in.Release, in.Volume)
 	if err := fsutil.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}

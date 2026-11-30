@@ -11,6 +11,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -90,7 +91,7 @@ func TestVolumeRestoreReplacesOnDocker(t *testing.T) {
 	sh("db", "echo a > /var/lib/db/a")
 
 	var backup bytes.Buffer
-	res, err := s.Volumes.Backup(ctx, releases.VolumeBackupRequest{Release: name, Volume: "data"}, &backup, nil)
+	res, err := s.Volumes.Backup(ctx, volumes.VolumeBackupRequest{Release: name, Volume: "data"}, &backup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestVolumeRestoreReplacesOnDocker(t *testing.T) {
 		t.Fatalf("backup: %+v", res)
 	}
 	sh("db", "echo b > /var/lib/db/b")
-	rres, err := s.Volumes.Restore(ctx, releases.VolumeRestoreRequest{Release: name, Volume: "data", Name: "backup"}, &backup, nil)
+	rres, err := s.Volumes.Restore(ctx, volumes.VolumeRestoreRequest{Release: name, Volume: "data", Name: "backup"}, &backup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

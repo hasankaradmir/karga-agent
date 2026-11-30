@@ -95,33 +95,6 @@ type LogsRequest struct {
 	Follow bool
 }
 
-// VolumeBackupRequest copies a volume's files out, as a gzip-compressed tar. The workloads writing
-// to it, and those that depend on them, are stopped for a consistent copy unless Live.
-type VolumeBackupRequest struct {
-	Release, Volume string
-	Live            bool
-}
-
-// VolumeRestoreRequest writes a backup into a volume. Force restores a backup of another volume.
-// Merge writes it over the volume's files; NoRestorePoint keeps none.
-type VolumeRestoreRequest struct {
-	Release, Volume string
-	Force, Merge    bool
-	NoRestorePoint  bool
-	// Name names the backup in messages (its file name).
-	Name string
-}
-
-// VolumeResult is what a volume backup or restore did.
-type VolumeResult struct {
-	// Stopped are the workloads stopped meanwhile, in the order they started again.
-	Stopped []string
-	// Downtime is from the first stop until the last of them was ready.
-	Downtime time.Duration
-	// RestorePoint is where a restore kept the volume's previous files.
-	RestorePoint string
-}
-
 // ResourceStatus compares one applied resource with what the runtime reports.
 type ResourceStatus struct {
 	Kind              resource.Kind

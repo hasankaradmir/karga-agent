@@ -15,6 +15,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -26,7 +27,7 @@ type Backend struct {
 	repairs    *releases.Repairs
 	reads      *releases.Reads
 	containers *releases.Containers
-	volumes    *releases.Volumes
+	volumes    *volumes.Service
 	gateway    *gatewaysettings.Service
 	streams    context.Context
 }
@@ -187,13 +188,13 @@ func (b Backend) Exec(ctx context.Context, req api.ExecRequest) (int, error) {
 
 // BackupVolume implements api.Backend.
 func (b Backend) BackupVolume(ctx context.Context, req api.VolumeBackupRequest, w io.Writer) (*api.VolumeResult, error) {
-	res, err := b.volumes.Backup(wait(ctx), releases.VolumeBackupRequest{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
+	res, err := b.volumes.Backup(wait(ctx), volumes.VolumeBackupRequest{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
 // RestoreVolume implements api.Backend.
 func (b Backend) RestoreVolume(ctx context.Context, req api.VolumeRestoreRequest, r io.Reader, progress func(api.Event)) (*api.VolumeResult, error) {
-	res, err := b.volumes.Restore(wait(ctx), releases.VolumeRestoreRequest{Release: req.Release, Volume: req.Volume, Force: req.Force,
+	res, err := b.volumes.Restore(wait(ctx), volumes.VolumeRestoreRequest{Release: req.Release, Volume: req.Volume, Force: req.Force,
 		Merge: req.Merge, NoRestorePoint: req.NoRestorePoint, Name: req.Name}, r, events(progress))
 	return wireVolume(req.Release, req.Volume, res), err
 }
@@ -204,7 +205,7 @@ func (b Backend) UndoRestoreVolume(ctx context.Context, req api.VolumeUndoRestor
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
-func wireVolume(rel, vol string, res *releases.VolumeResult) *api.VolumeResult {
+func wireVolume(rel, vol string, res *volumes.VolumeResult) *api.VolumeResult {
 	if res == nil {
 		return nil
 	}
