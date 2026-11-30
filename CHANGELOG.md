@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: the repair policy (backoff, giving up, relapses) and the no-change upgrade rule are
+  domain code (`release.RepairHistory`, `release.Unchanged`).
 - Code layout: which workloads a volume backup or restore stops, and in which order, is domain code
   (`internal/domain/mounts`).
 - Code layout: volume backup copies, kept uploads and restore points are behind `ports.VolumeFiles`

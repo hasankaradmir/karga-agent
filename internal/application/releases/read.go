@@ -117,7 +117,7 @@ func (s *Reads) Status(ctx context.Context, name string) (*StatusReport, error) 
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return nil, err
 	}
-	rep.Reconcile = &ReconcileStatus{GaveUp: s.repairs.gaveUp(name, s.Now())}
+	rep.Reconcile = &ReconcileStatus{GaveUp: s.repairs.GaveUp(name, s.Now())}
 	if ops, err := s.Store.ListOperations(ctx, name, 0, 50); err == nil {
 		for _, op := range ops {
 			if op.StartedAt.Before(rel.CreatedAt) {

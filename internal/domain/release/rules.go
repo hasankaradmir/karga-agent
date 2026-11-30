@@ -177,3 +177,11 @@ func (r Release) Unreconcilable() string {
 	}
 	return ""
 }
+
+// Unchanged reports whether a deploy of packageDigest with valuesDigest would change nothing of
+// existing (nil: none): it is deployed, and current, its current revision, has the same package and
+// values (U1: such an upgrade opens no revision).
+func Unchanged(existing *Release, current Revision, packageDigest, valuesDigest string) bool {
+	return existing != nil && existing.Status == StatusDeployed &&
+		current.PackageDigest == packageDigest && current.ValuesDigest == valuesDigest
+}

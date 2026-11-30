@@ -90,7 +90,7 @@ func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress fu
 	return s.deploy(ctx, in)
 }
 
-// sameAsCurrent reports whether existing is deployed with in's package and values.
+// sameAsCurrent reports whether existing is deployed with in's package and values (release.Unchanged).
 func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in deployInput) (bool, error) {
 	if existing == nil || existing.Status != release.StatusDeployed {
 		return false, nil
@@ -103,7 +103,7 @@ func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in 
 	if err != nil {
 		return false, err
 	}
-	return cur.PackageDigest == in.PackageDigest && cur.ValuesDigest == valuesDigest, nil
+	return release.Unchanged(existing, cur, in.PackageDigest, valuesDigest), nil
 }
 
 // Upgrade renders the package with new values and applies the difference.
@@ -273,7 +273,7 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 	if err := s.env.SyncGateway(ctx, rt); err != nil {
 		s.Log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
 	}
-	s.repairs.reset(req.Name) // what was repaired, or given up on, is no more
+	s.repairs.Reset(req.Name) // what was repaired, or given up on, is no more
 	if req.DeleteVolumes {
 		// The volumes' restore points go with them.
 		if err := s.volFiles.RemoveRestorePoints(req.Name); err != nil {

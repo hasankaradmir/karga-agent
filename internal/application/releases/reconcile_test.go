@@ -201,14 +201,14 @@ func TestNextRepair(t *testing.T) {
 	now := time.Now()
 	e.svc.Now = func() time.Time { return now }
 	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
-	if at := e.svc.Repairs.NextRepair("cache"); !at.Equal(now.Add(repairFirstDelay)) {
-		t.Fatalf("next repair at %v, want %v", at, now.Add(repairFirstDelay))
+	if at := e.svc.Repairs.NextRepair("cache"); !at.Equal(now.Add(release.RepairFirstDelay)) {
+		t.Fatalf("next repair at %v, want %v", at, now.Add(release.RepairFirstDelay))
 	}
 	if at := e.svc.Repairs.NextRepair("other"); !at.IsZero() {
 		t.Fatalf("another release waits: %v", at)
 	}
 	e.rt.Fail = nil
-	now = now.Add(repairFirstDelay)
+	now = now.Add(release.RepairFirstDelay)
 	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 	if at := e.svc.Repairs.NextRepair("cache"); !at.IsZero() {
 		t.Fatalf("a successful repair waits for nothing: %v", at)

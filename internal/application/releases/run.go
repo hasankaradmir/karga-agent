@@ -143,7 +143,7 @@ func (s *core) deploy(ctx context.Context, in deployInput) (*Result, error) {
 		return res, s.failed(ctx, in, res, err)
 	}
 	res.Status = string(release.StatusDeployed)
-	s.repairs.reset(in.Name)
+	s.repairs.Reset(in.Name)
 	if s.notify != nil {
 		s.notify(in.Name)
 	}
