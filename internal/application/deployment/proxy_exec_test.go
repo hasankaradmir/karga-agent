@@ -15,18 +15,18 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
 	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
 )
 
 // fakeProxies writes real config files but fakes the admin API. Calls go into the runtime's call
 // log, so ordering against container operations can be checked in one list:
 // "Write:proxy|gateway:<endpoints>", "WaitReady:<kind>:<endpoints>", "WaitDrained:<kind>".
 type fakeProxies struct {
-	fakeruntime.Proxies
+	envoy.Offline
 	rt       *fakeruntime.Runtime
 	home     string
 	notReady map[string]bool // by kind

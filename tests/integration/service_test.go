@@ -17,9 +17,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
 )
 
 // TestServicesAreIsolatedPerRelease: two releases both have a Service web on port 80; each resolves

@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/docker"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"

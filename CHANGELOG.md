@@ -6,6 +6,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: the Envoy and host-network adapters moved to `internal/adapters` (from
+  `internal/infrastructure`), the in-memory runtime to `internal/testing/fakeruntime`; the tests' Envoy
+  stand-in is `envoy.Offline`, and a fake no longer builds on an adapter (depguard).
 - README: the compatible API major is 6; docs/design.md lists today's packages (journal, volumes,
   events, reconciler, gatewaysettings) and the release service's faces.
 - A package a client sends is read in memory (at most 64 MiB) instead of a file under

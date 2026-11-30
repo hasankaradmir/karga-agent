@@ -7,15 +7,15 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
 // testHost is where the tests deploy: fake proxies and the host's network.
-var testHost = &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
+var testHost = &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
 
 // testEnv deploys on testHost with a short poll interval, for tests that need no state home.
 var testEnv = envAt("")
