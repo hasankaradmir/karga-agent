@@ -216,7 +216,9 @@ shows every changed field.
    workload with `dependsOn`, the workloads changed so far are waited for, the release proxy is
    started early, and karga waits until it routes to the Services the workload depends on.
 4. Waits for recreated workloads; ones that do not become ready are stopped, not removed, so their
-   logs can be read. A recreated workload's new container mounts the same named volumes, and the
+   logs can be read. The release proxy routes to a recreated workload as soon as its container runs
+   (unless the plan changes the proxy itself): no other container serves it, and its alias is its
+   revision's, which the proxy may not have routed to before. A recreated workload's new container mounts the same named volumes, and the
    anonymous volumes Docker made for image `VOLUME` paths no mount covers are moved to it (as
    docker compose does); they are deleted only with the workload for good (removed from the
    package or uninstalled). A workload with such volumes is never replaced.
