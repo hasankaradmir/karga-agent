@@ -9,7 +9,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Preflight finds problems before anything is created: runtime support, missing capabilities and
@@ -48,7 +48,7 @@ func (e *Env) Preflight(ctx context.Context, rt ports.Runtime, info ports.Runtim
 				for _, c := range s.Security.CapAdd {
 					if !capAllowed(c, e.allowedCaps) {
 						errs = append(errs, fmt.Errorf("%s %q: capability %s is not allowed: it gives the container power over the host. "+
-							"The host administrator can allow it with karga-server --allow-capabilities %s", r.Kind, r.Metadata.Name, c, capName(c)))
+							"The host administrator can allow it with karga-agent --allow-capabilities %s", r.Kind, r.Metadata.Name, c, capName(c)))
 					}
 				}
 			}

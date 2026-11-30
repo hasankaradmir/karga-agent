@@ -10,16 +10,16 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Backend serves the API (karga-sdk/api) with the release service: it maps the wire's requests to
@@ -240,7 +240,7 @@ func (b Backend) Resume(ctx context.Context, req api.ReleaseRequest) error {
 	return b.repairs.Pause(wait(ctx), req.Name, false)
 }
 
-// WatchEvents implements api.Backend: the operations as karga-server records them. It ends when the
+// WatchEvents implements api.Backend: the operations as karga-agent records them. It ends when the
 // server stops too.
 func (b Backend) WatchEvents(ctx context.Context, req api.EventsRequest, send func(api.Operation) error) error {
 	if err := req.Validate(); err != nil {

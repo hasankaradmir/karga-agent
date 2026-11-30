@@ -10,10 +10,10 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // ErrNeedsConfirmation refuses settings with a risk the user did not agree to.
@@ -138,7 +138,7 @@ func (s *Service) applySettings(ctx context.Context, source string, confirmed bo
 	case len(plan.Changes) == 0:
 		return prev, nil
 	}
-	// A karga-server stopped from here until the gateway routes goes back to prev when it starts.
+	// A karga-agent stopped from here until the gateway routes goes back to prev when it starts.
 	if err := s.files.Settings.MarkPending(prev); err != nil {
 		return prev, err
 	}
@@ -155,8 +155,8 @@ func (s *Service) applySettings(ctx context.Context, source string, confirmed bo
 	return rev, nil
 }
 
-// Recover goes back to the gateway settings in force before an apply a stopped karga-server left
-// unconfirmed (SA-09), and syncs a running gateway with them. It runs when karga-server starts.
+// Recover goes back to the gateway settings in force before an apply a stopped karga-agent left
+// unconfirmed (SA-09), and syncs a running gateway with them. It runs when karga-agent starts.
 func (s *Service) Recover(ctx context.Context) {
 	ctx, unlock, err := gateway.Lock(ctx, s.files.Gateway)
 	if err != nil {

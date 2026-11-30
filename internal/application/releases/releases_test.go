@@ -19,17 +19,17 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 // Tests run without Envoy: proxy and gateway configuration is written, readiness is assumed.
@@ -160,7 +160,7 @@ func TestInterruptedOperation(t *testing.T) {
 		}
 	}
 
-	// Only one karga-server runs on a home, and only it runs operations: one left running is from an
+	// Only one karga-agent runs on a home, and only it runs operations: one left running is from an
 	// earlier process, even when another live process got its PID since (a reboot).
 	live := exec.Command("sleep", "60")
 	if err := live.Start(); err != nil {

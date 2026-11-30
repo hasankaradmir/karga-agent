@@ -24,22 +24,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/docker"
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/docker"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports/runtimetest"
 )
 
 // webPkg is a small HTTP server package; see testdata/web/values.yaml for its knobs.
@@ -63,7 +63,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "integration tests run on Linux with a local Docker: use make test-linux")
 		os.Exit(1)
 	}
-	// The host has one gateway, and karga-server leaves another home's alone: one an earlier run
+	// The host has one gateway, and karga-agent leaves another home's alone: one an earlier run
 	// left behind would stop this run's exposures.
 	removeGateway()
 	code := m.Run()

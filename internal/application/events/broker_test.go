@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 type fixture struct {

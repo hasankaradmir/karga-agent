@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Runtime is safe for concurrent use. Set Fail["<Op>:<name>"] to make an operation fail.

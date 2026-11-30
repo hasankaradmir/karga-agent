@@ -10,9 +10,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // TestKargaHealthChecks: tcp and http health checks need no tool in the image; karga runs them

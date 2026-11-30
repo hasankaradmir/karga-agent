@@ -7,11 +7,11 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 )
 
-// The files karga-server keeps under KARGA_HOME besides the state, one narrow port per user. The
+// The files karga-agent keeps under KARGA_HOME besides the state, one narrow port per user. The
 // application never touches the filesystem itself: what it needs of a file is a method here.
 
 // KeyStore holds the key every digest of secret material is keyed with ($KARGA_HOME/state.key).

@@ -11,7 +11,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
 )
 
 // TestDependsOnWaitsForTheService: api depends on Service web, whose server needs 3 seconds to

@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // InTx implements ports.StateStore.

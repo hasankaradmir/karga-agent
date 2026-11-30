@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/mounts"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // RestorePointStep marks, in a restore's steps, that its restore point was kept.

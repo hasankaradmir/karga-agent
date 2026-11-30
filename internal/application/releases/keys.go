@@ -15,7 +15,7 @@ func (s *core) digestJSON(v any) (string, []byte, error) {
 }
 
 // RegisterSecrets gives the log redactor the Secret values of every revision of every release kept
-// on disk, as Materialize wrote them. karga-server calls it when it starts, so values are masked before
+// on disk, as Materialize wrote them. karga-agent calls it when it starts, so values are masked before
 // any release is applied again. A revision without secret files (none, or pruned) is skipped.
 func (s *Service) RegisterSecrets(ctx context.Context) { s.registerSecrets(ctx) }
 

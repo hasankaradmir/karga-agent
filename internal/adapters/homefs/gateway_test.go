@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 func TestDocumentsAndRevisions(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Errors of an operation's start: its release is busy, or an earlier operation on it was cut off.
@@ -57,7 +57,7 @@ func (s *Journal) Begin(ctx context.Context, rel, typ string, revision int, forc
 	op := release.Operation{Release: rel, Type: typ, Revision: revision, Status: release.OperationRunning,
 		PID: s.PID, Hostname: s.Hostname, Actor: ActorOf(ctx), Options: opts, StartedAt: s.Now()}
 	id, err := s.Store.BeginOperation(ctx, op, func(running *release.Operation) error {
-		// Under the release's lock no operation of this process runs, and only one karga-server runs
+		// Under the release's lock no operation of this process runs, and only one karga-agent runs
 		// on a home (its lock file): an operation left running is an earlier process's, whatever
 		// process has its PID now.
 		if !force {
@@ -89,8 +89,8 @@ func WithActor(ctx context.Context, user string) context.Context {
 	return context.WithValue(ctx, actorKey{}, user)
 }
 
-// ServerActor is the actor of what karga-server does on its own: repairs and resumed operations.
-const ServerActor = "karga-server"
+// ServerActor is the actor of what karga-agent does on its own: repairs and resumed operations.
+const ServerActor = "karga-agent"
 
 func ActorOf(ctx context.Context) string {
 	if u, _ := ctx.Value(actorKey{}).(string); u != "" {

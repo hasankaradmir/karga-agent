@@ -13,8 +13,8 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 func httpSpec(port int, startPeriod string) *resource.WorkloadSpec {

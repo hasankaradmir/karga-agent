@@ -5,9 +5,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/mounts"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // ResumeRestore finishes an interrupted volume restore from the backup it kept: stopped before it,
@@ -34,9 +34,9 @@ func (s *Service) ResumeRestore(ctx context.Context, rel release.Release, op rel
 // ResumeBackup starts again, in dependsOn order, the workloads an interrupted volume backup had
 // stopped (SA-19): the reconciler would start them out of order, and not at all on a paused or
 // failed release. The copy is not made again; the operation is aborted. A backup recorded without
-// its volume (an older karga-server's) leaves them to the reconciler, as before.
+// its volume (an older karga-agent's) leaves them to the reconciler, as before.
 func (s *Service) ResumeBackup(ctx context.Context, rel release.Release, op release.Operation) error {
-	if err := op.Abort("interrupted: karga-server stopped"); err != nil {
+	if err := op.Abort("interrupted: karga-agent stopped"); err != nil {
 		return err
 	}
 	if v := op.Options.BackupVolume; v != "" {

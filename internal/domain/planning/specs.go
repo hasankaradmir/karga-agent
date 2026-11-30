@@ -8,7 +8,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // Digest is the keyed digest of data: "hmac-sha256:<hex>" under the state key.

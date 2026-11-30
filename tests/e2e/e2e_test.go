@@ -40,8 +40,8 @@ func TestMain(m *testing.M) {
 	}
 	// The CLI comes from KARGA_CLI (a binary) or is built from its repository, KARGA_CLI_SRC
 	// (default: a karga-cli checkout next to this repository).
-	karga, kargaServer = os.Getenv("KARGA_CLI"), filepath.Join(dir, "karga-server")
-	builds := [][2]string{{kargaServer, "../../cmd/karga-server"}}
+	karga, kargaServer = os.Getenv("KARGA_CLI"), filepath.Join(dir, "karga-agent")
+	builds := [][2]string{{kargaServer, "../../cmd/karga-agent"}}
 	if karga == "" {
 		src := os.Getenv("KARGA_CLI_SRC")
 		if src == "" {
@@ -61,7 +61,7 @@ func TestMain(m *testing.M) {
 			os.Exit(1)
 		}
 	}
-	// The host has one gateway, and karga-server leaves another home's alone (the integration
+	// The host has one gateway, and karga-agent leaves another home's alone (the integration
 	// tests' or an earlier run's).
 	removeGateways()
 	code := m.Run()
@@ -78,7 +78,7 @@ type env struct {
 	log    *os.File
 }
 
-// newEnv starts a karga-server with its own KARGA_HOME and socket; the CLI connects to it.
+// newEnv starts a karga-agent with its own KARGA_HOME and socket; the CLI connects to it.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ke2e") // short: unix socket paths are limited
@@ -94,7 +94,7 @@ func newEnv(t *testing.T) *env {
 		_ = e.log.Close()
 		if t.Failed() {
 			b, _ := os.ReadFile(filepath.Join(e.home, "server.log"))
-			t.Logf("karga-server log:\n%s", b)
+			t.Logf("karga-agent log:\n%s", b)
 		}
 		_ = os.RemoveAll(dir)
 	})
@@ -102,7 +102,7 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-// start runs karga-server and waits until it answers.
+// start runs karga-agent and waits until it answers.
 func (e *env) start() {
 	e.t.Helper()
 	e.srv = exec.Command(kargaServer, "--home", e.home, "--socket", e.socket)
@@ -118,13 +118,13 @@ func (e *env) start() {
 		}
 		if time.Now().After(deadline) {
 			// The last CLI output names the cause, such as an API version mismatch.
-			e.t.Fatalf("karga-server did not start; last `karga version`: %v\n%s", err, out)
+			e.t.Fatalf("karga-agent did not start; last `karga version`: %v\n%s", err, out)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
-// stop sends sig to karga-server and waits for it to exit.
+// stop sends sig to karga-agent and waits for it to exit.
 func (e *env) stop(sig syscall.Signal) {
 	if e.srv == nil {
 		return
@@ -451,7 +451,7 @@ func TestPostgresSecretStaysOutOfDocker(t *testing.T) {
 	}
 }
 
-// TestServerRestartResumesAnUpgrade kills karga-server in the middle of an upgrade: when it runs
+// TestServerRestartResumesAnUpgrade kills karga-agent in the middle of an upgrade: when it runs
 // again it finishes the upgrade, without a new revision.
 func TestServerRestartResumesAnUpgrade(t *testing.T) {
 	e := newEnv(t)
@@ -474,7 +474,7 @@ func TestServerRestartResumesAnUpgrade(t *testing.T) {
 	}
 	e.stop(syscall.SIGKILL)
 	if err := up.Wait(); err == nil {
-		t.Fatal("the upgrade's client should see karga-server go away")
+		t.Fatal("the upgrade's client should see karga-agent go away")
 	}
 
 	e.start()
@@ -496,13 +496,13 @@ func TestServerRestartResumesAnUpgrade(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.run("history", rel, "-o", "json")), &revs); err != nil || len(revs) != 2 || revs[1].Status != "deployed" {
 		t.Fatalf("history: %+v %v", revs, err)
 	}
-	// The CLI's user (SO_PEERCRED) started the install; karga-server resumed the upgrade.
+	// The CLI's user (SO_PEERCRED) started the install; karga-agent resumed the upgrade.
 	me, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out := e.run("events", rel); !strings.Contains(out, "resume") || !strings.Contains(out, "aborted") ||
-		!strings.Contains(out, " "+me.Username+" ") || !strings.Contains(out, " karga-server ") {
+		!strings.Contains(out, " "+me.Username+" ") || !strings.Contains(out, " karga-agent ") {
 		t.Fatalf("events:\n%s", out)
 	}
 	if img, _ := exec.Command("docker", "inspect", "-f", "{{.Config.Image}}", containerOf(t, rel, "redis")).Output(); strings.TrimSpace(string(img)) != "redis:7.4-alpine" {

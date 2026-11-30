@@ -26,7 +26,7 @@ only `internal/adapters/socketapi` knows the API and maps between them (`depguar
   each verb the CLI command's; the `/v1` prefix is the scheme of the paths, not the API version,
   and stays as the major changes (API 6 moved the paths under it).
 - A minor adds fields or endpoints. A server refuses a request with a field or an endpoint it does
-  not know as incompatible ("upgrade karga-server"), instead of ignoring it: a newer CLI never has
+  not know as incompatible ("upgrade karga-agent"), instead of ignoring it: a newer CLI never has
   an option silently dropped. A client ignores result fields it does not know.
 - Renaming or removing a field, or changing its meaning, raises the major.
 

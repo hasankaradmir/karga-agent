@@ -8,7 +8,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // Summary is what a plan does to one resource, as shown to the user.

@@ -18,8 +18,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // MountPath is where the proxy directory is mounted inside the Envoy container.

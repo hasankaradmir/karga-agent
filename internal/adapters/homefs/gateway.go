@@ -15,10 +15,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-agent/internal/home"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Gateway are the host gateway's files under a KARGA_HOME (ports.GatewayFiles) and its settings
@@ -292,7 +292,7 @@ func (f Gateway) writeHistory(revs []hostgateway.SettingsRevision) error {
 }
 
 // pendingPath marks an apply in progress (SA-09): it holds the revision in force before it. A
-// karga-server stopped between writing the new revision and the gateway routing with it finds the
+// karga-agent stopped between writing the new revision and the gateway routing with it finds the
 // mark when it starts and goes back to that revision (RevertPending).
 func (f Gateway) pendingPath() string { return filepath.Join(f.settingsDir(), "pending.yaml") }
 

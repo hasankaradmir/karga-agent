@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// crash leaves cache as a karga-server that stopped while running op of revision would: the release
+// crash leaves cache as a karga-agent that stopped while running op of revision would: the release
 // in progress, the revision pending, the operation running with a process that is gone.
 // crash records the operation without options.
 func (e *env) crash(op string, revision int, status release.Status) {
@@ -158,7 +158,7 @@ func TestResumeKeepsAFailedRelease(t *testing.T) {
 	}
 }
 
-// An uninstall stopped after it removed its release is closed when karga-server starts: a new
+// An uninstall stopped after it removed its release is closed when karga-agent starts: a new
 // install of the name is not taken for interrupted.
 func TestResumeClosesAnUninstallWhoseReleaseIsGone(t *testing.T) {
 	e := newEnv(t)
@@ -233,7 +233,7 @@ func TestOperationsRecordTheirUser(t *testing.T) {
 }
 
 // Resume holds the releases it resumes from the start, resumes them in the background, and tries
-// again while the runtime is unavailable (karga-server started before Docker).
+// again while the runtime is unavailable (karga-agent started before Docker).
 func TestResumeWaitsForTheRuntime(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Net is the host's network.
@@ -44,7 +44,7 @@ func (Net) Probe(ctx context.Context, p ports.Probe) error {
 	return nil
 }
 
-// PortTaken implements ports.HostNet. karga-server runs without privileges: binding a port below
+// PortTaken implements ports.HostNet. karga-agent runs without privileges: binding a port below
 // 1024 fails with EACCES, and the port is then reported as not tested (Docker binds the gateway's
 // ports as root).
 func (Net) PortTaken(protocol, ip string, port int) (taken bool, err error) {

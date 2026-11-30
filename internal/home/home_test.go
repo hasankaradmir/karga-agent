@@ -2,7 +2,7 @@ package home
 
 import "testing"
 
-// The layout is what karga-server's state on disk is: a rename here is a migration.
+// The layout is what karga-agent's state on disk is: a rename here is a migration.
 func TestLayout(t *testing.T) {
 	h := Layout("/h")
 	for got, want := range map[string]string{

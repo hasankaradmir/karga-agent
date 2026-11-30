@@ -2,7 +2,7 @@
 
 **Status:** accepted; supersedes ADR-0004.
 
-**Decision:** karga-server keeps its state in YAML files under `$KARGA_HOME/state`, one directory
+**Decision:** karga-agent keeps its state in YAML files under `$KARGA_HOME/state`, one directory
 per release:
 
 ```text
@@ -19,7 +19,7 @@ state/operations/<release>/running.yaml    the id of its running operation
 - A transaction (`StateStore.InTx`) keeps its writes in memory and applies them at the end, the
   release file last. Until `release.yaml` is written the release still points at what it had, so a
   crash in between leaves at most files nothing refers to.
-- One process writes (one karga-server per `$KARGA_HOME`); the release lock (ADR-0015) orders the
+- One process writes (one karga-agent per `$KARGA_HOME`); the release lock (ADR-0015) orders the
   writes of a release, and one store-wide mutex orders the files several releases share.
 - A release keeps its newest 200 operations; operations outlive the release, like an audit log.
 - Nothing on disk is JSON: the state, the gateway settings (`gateway-settings/*.yaml`), what a release exposes

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // CreateWorkload implements ports.Runtime.

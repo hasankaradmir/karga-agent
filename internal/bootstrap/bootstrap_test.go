@@ -12,12 +12,12 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/api"
 
-	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 const redisPkg = "../../tests/testdata/redis"
 
-// start runs a karga-server on home with the fake runtime until the test ends and returns a client.
+// start runs a karga-agent on home with the fake runtime until the test ends and returns a client.
 func start(t *testing.T, home string) *api.Client {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ksrv") // unix socket paths are short
@@ -100,7 +100,7 @@ func TestServeThroughTheAPI(t *testing.T) {
 	}
 }
 
-// Only one karga-server may use a KARGA_HOME.
+// Only one karga-agent may use a KARGA_HOME.
 func TestOneServerPerHome(t *testing.T) {
 	home := t.TempDir()
 	start(t, home)
@@ -216,7 +216,7 @@ func TestStartRemovesLeftovers(t *testing.T) {
 	if err := os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	// A configuration written half when karga-server died (fsutil.WriteFile's temporary file).
+	// A configuration written half when karga-agent died (fsutil.WriteFile's temporary file).
 	half := filepath.Join(home, "gateway", ".envoy.yaml.tmp-123")
 	if err := os.MkdirAll(filepath.Dir(half), 0o700); err != nil {
 		t.Fatal(err)

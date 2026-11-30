@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // A permission error of a container (an entrypoint that is not executable, a bind mount) keeps its

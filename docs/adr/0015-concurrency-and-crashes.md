@@ -15,7 +15,7 @@
 - **Operations.** Every mutating command records an operation, with its options (delete volumes,
   strategy, timeout, keep history), before it changes anything, and its steps as it goes. An
   operation whose process is gone blocks the release until it is resumed or aborted (`--force`).
-- **Resume.** When karga-server starts, it takes the lock of every release it left an operation
+- **Resume.** When karga-agent starts, it takes the lock of every release it left an operation
   running on before it answers requests, then resumes those operations in the background, with their
   recorded options (a command on such a release waits for its resume; the others are served at
   once; a runtime that does not answer yet is waited for): install, upgrade and rollback deploy their recorded

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 )
 
 // The lock order is a release's, then the gateway's: what holds the gateway's lock may not wait for

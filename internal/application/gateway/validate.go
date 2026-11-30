@@ -12,9 +12,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // validateTimeout bounds Envoy's check of a configuration.
@@ -72,7 +72,7 @@ func validateRequest(name, dir string, c ports.ProxyContainer, h ports.ProxyCont
 		Labels:  map[string]string{ports.LabelManaged: "true", LabelComponent: "gateway-validate"},
 		Image:   c.Image,
 		Command: h.ValidateCommand(c.MountPath + "/envoy.yaml"),
-		// Root with DAC_OVERRIDE, like the gateway, reads the 0600 files of karga-server's user.
+		// Root with DAC_OVERRIDE, like the gateway, reads the 0600 files of karga-agent's user.
 		User:            "0:0",
 		Env:             map[string]string{"ENVOY_UID": "0"},
 		CapDrop:         []string{"ALL"},

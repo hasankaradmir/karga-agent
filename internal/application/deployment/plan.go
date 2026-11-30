@@ -9,12 +9,12 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // Digest is "hmac-sha256:<hex>" of data under the digest key, or "sha256:<hex>" without one (tests;
-// karga-server always sets the key from $KARGA_HOME/state.key before it plans).
+// karga-agent always sets the key from $KARGA_HOME/state.key before it plans).
 func (e *Env) Digest(data []byte) string {
 	if len(e.key) > 0 {
 		m := hmac.New(sha256.New, e.key)

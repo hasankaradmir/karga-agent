@@ -1,4 +1,4 @@
-// Package reconciler decides when karga-server reconciles a release: on Docker events, on a timer
+// Package reconciler decides when karga-agent reconciles a release: on Docker events, on a timer
 // and when told to. What a reconciliation does is releases.Lifecycle.Repair.
 package reconciler
 
@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Lister lists the releases to reconcile.

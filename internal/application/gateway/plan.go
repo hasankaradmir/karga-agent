@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
 )
 
 // SettingsPlan is what applying a gateway document would change (D40). Problems refuse it; Risk
