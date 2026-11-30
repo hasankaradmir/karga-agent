@@ -46,7 +46,6 @@ removes `karga-server.service` and its binary and starts `karga-agent`: the stat
 ```console
 $ systemctl status karga-agent
 $ journalctl -u karga-agent -f          # the server's log, one line per operation with its user
-$ karga version                          # the CLI's and the server's version and API version
 ```
 
 ## Running it
@@ -64,9 +63,8 @@ $ karga version                          # the CLI's and the server's version an
   secret value it knows masked: each operation's start and its end with status and duration (a
   failed one at `warn`, with its error: `journalctl -u karga-agent -p warning` finds them). It
   waits up to 30 seconds for Docker to answer when it starts. One server owns a `KARGA_HOME`.
-- **Compatibility:** the CLI and the server work together when they speak the same major API
-  version (`6.x`), whatever their release versions; otherwise every command says which one to
-  upgrade.
+- **Compatibility:** the API has no version until the first release: build the CLI and the server
+  with the same karga-sdk. A server refuses a request it does not know as incompatible.
 - **Operations** run in the server: a client that goes away (Ctrl-C) does not stop them. Operations
   on one release run one after the other, from planning to the end. On `systemctl stop` the server
   waits up to `--shutdown-grace` (5 minutes) for running operations (the unit's `TimeoutStopSec` allows it);

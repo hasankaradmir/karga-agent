@@ -34,10 +34,9 @@ them, and streams progress, logs, `exec` (an upgraded connection carrying frames
 `Backend` interface that `internal/adapters/socketapi`'s `Backend` implements on the server (mapping it to the
 release service) and `api.Client` in the CLI, the HTTP handler and the client. Each endpoint takes
 its own request type, which the handler validates (release names are DNS labels that do not start
-with `karga`) before the backend sees it. Every request carries
-the API version `Major.Minor` (`Karga-Api`); the server refuses another major, and a field or
-endpoint it does not know, so the CLI and the server may be of different releases while the major
-is the same (ADR-0014). The server reads each client's user from the socket (`SO_PEERCRED`) and records it on the
+with `karga`) before the backend sees it. The API has no version:
+the CLI and the server are built with the same karga-sdk, and the server refuses a field or
+endpoint it does not know (ADR-0014, D50). The server reads each client's user from the socket (`SO_PEERCRED`) and records it on the
 operations it starts.
 
 **Operations and restarts.** Operations do not depend on the client's connection: a client that goes
