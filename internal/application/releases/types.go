@@ -33,10 +33,12 @@ type Values struct {
 	Strict bool           // reject values the schema does not declare
 }
 
-// InstallRequest installs the package at Package (a directory or .tgz on this host).
+// InstallRequest installs the package in Archive (a .tgz a client sent), or else at Package (a
+// directory or .tgz on this host).
 type InstallRequest struct {
 	CommonOptions
 	Name, Package string
+	Archive       []byte
 	Values        Values
 }
 
@@ -44,6 +46,7 @@ type InstallRequest struct {
 type UpgradeRequest struct {
 	CommonOptions
 	Name, Package string
+	Archive       []byte // as in InstallRequest
 	Values        Values
 	// ReuseValues starts from the current revision's overrides.
 	ReuseValues bool
