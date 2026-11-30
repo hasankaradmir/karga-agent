@@ -69,11 +69,11 @@ func TestServeThroughTheAPI(t *testing.T) {
 	opts := api.CommonOptions{Timeout: api.Duration(time.Second)}
 
 	res, err := c.Install(ctx, api.InstallRequest{CommonOptions: opts, Name: "cache", Package: redisPkg, Values: withValues()}, nil)
-	if err != nil || res.Status != api.StatusDeployed || res.Revision != 1 {
+	if err != nil || res.Status != api.ReleaseDeployed || res.Revision != 1 {
 		t.Fatalf("install: %+v %v", res, err)
 	}
 	rels, err := c.List(ctx)
-	if err != nil || len(rels) != 1 || rels[0].Name != "cache" || rels[0].Status != api.StatusDeployed {
+	if err != nil || len(rels) != 1 || rels[0].Name != "cache" || rels[0].Status != api.ReleaseDeployed {
 		t.Fatalf("list: %+v %v", rels, err)
 	}
 	rep, err := c.Status(ctx, api.ReleaseRequest{Name: "cache"})
