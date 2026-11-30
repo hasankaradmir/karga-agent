@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
 	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -220,58 +221,6 @@ func revisionPath(home string, n int) string {
 
 const keepRevisions = 10
 
-// Document header.
-const (
-	DocumentAPIVersion = resource.APIVersion
-	DocumentKind       = "Gateway"
-)
-
-type document struct {
-	APIVersion string   `yaml:"apiVersion"`
-	Kind       string   `yaml:"kind"`
-	Spec       Settings `yaml:"spec"`
-}
-
-// ParseDocument reads a gateway document as the user wrote it: an unknown field, apiVersion or
-// kind is an error (a typo is not ignored); what is not set takes its default. It does not
-// validate the values (validateSettings).
-func ParseDocument(data []byte) (Settings, error) {
-	var d document
-	if len(bytes.TrimSpace(data)) > 0 {
-		dec := yaml.NewDecoder(bytes.NewReader(data))
-		dec.KnownFields(true)
-		if err := dec.Decode(&d); err != nil {
-			return Settings{}, err
-		}
-	}
-	switch {
-	case d.APIVersion != DocumentAPIVersion:
-		return Settings{}, fmt.Errorf("apiVersion %q: want %s", d.APIVersion, DocumentAPIVersion)
-	case d.Kind != DocumentKind:
-		return Settings{}, fmt.Errorf("kind %q: want %s", d.Kind, DocumentKind)
-	}
-	return withDefaults(d.Spec), nil
-}
-
-func withDefaults(s Settings) Settings {
-	if len(s.Listen) == 0 {
-		s.Listen = []string{DefaultListen}
-	}
-	if s.Listeners == nil { // never set (an empty list is the administrator's choice)
-		s.Listeners = defaultListeners()
-	}
-	return s
-}
-
-// Document writes settings as a gateway document.
-func Document(s Settings) []byte {
-	if s.Listeners == nil {
-		s.Listeners = []Listener{}
-	}
-	data, _ := yaml.Marshal(document{APIVersion: DocumentAPIVersion, Kind: DocumentKind, Spec: s}) // plain structs
-	return data
-}
-
 // SettingsRevision is one applied revision: when, by whom, from what ("apply", "edit", "rollback 3").
 type SettingsRevision struct {
 	Revision int       `yaml:"revision"`
@@ -298,24 +247,24 @@ func Revisions(home string) ([]SettingsRevision, error) {
 
 // RevisionSettings returns revision n (0: the one in force, or the defaults when none was
 // applied).
-func RevisionSettings(home string, n int) (Settings, int, error) {
+func RevisionSettings(home string, n int) (hostgateway.Settings, int, error) {
 	if n == 0 {
 		revs, err := Revisions(home)
 		if err != nil || len(revs) == 0 {
-			return withDefaults(Settings{}), 0, err
+			return hostgateway.WithDefaults(hostgateway.Settings{}), 0, err
 		}
 		n = revs[len(revs)-1].Revision
 	}
 	data, err := os.ReadFile(revisionPath(home, n))
 	if errors.Is(err, os.ErrNotExist) {
-		return Settings{}, n, fmt.Errorf("gateway settings revision %d: %w", n, ports.ErrNotFound)
+		return hostgateway.Settings{}, n, fmt.Errorf("gateway settings revision %d: %w", n, ports.ErrNotFound)
 	}
 	if err != nil {
-		return Settings{}, n, err
+		return hostgateway.Settings{}, n, err
 	}
-	s, err := ParseDocument(data)
+	s, err := hostgateway.ParseDocument(data)
 	if err == nil {
-		err = validateSettings(s)
+		err = hostgateway.Validate(s)
 	}
 	if err != nil {
 		return s, n, fmt.Errorf("%s: %w", revisionPath(home, n), err)
@@ -324,22 +273,22 @@ func RevisionSettings(home string, n int) (Settings, int, error) {
 }
 
 // ReadSettings returns the settings the gateway runs on.
-func ReadSettings(home string) (Settings, error) {
+func ReadSettings(home string) (hostgateway.Settings, error) {
 	s, _, err := RevisionSettings(home, 0)
 	return s, err
 }
 
 // WriteSettings validates settings and stores them as a new revision (for setup and tests; the
 // service applies through releases.Gateway).
-func WriteSettings(home string, s Settings) error {
+func WriteSettings(home string, s hostgateway.Settings) error {
 	_, err := WriteRevision(home, s, "", "settings")
 	return err
 }
 
 // WriteRevision validates settings and stores them as the next revision, under the gateway lock;
 // the next Sync applies them. Revisions beyond keepRevisions are pruned.
-func WriteRevision(home string, s Settings, actor, source string) (int, error) {
-	if err := validateSettings(s); err != nil {
+func WriteRevision(home string, s hostgateway.Settings, actor, source string) (int, error) {
+	if err := hostgateway.Validate(s); err != nil {
 		return 0, err
 	}
 	revs, err := Revisions(home)
@@ -353,7 +302,7 @@ func WriteRevision(home string, s Settings, actor, source string) (int, error) {
 	if err := fsutil.MkdirAll(settingsDir(home), 0o700); err != nil {
 		return 0, err
 	}
-	if err := writeFile(revisionPath(home, n), Document(s)); err != nil {
+	if err := writeFile(revisionPath(home, n), hostgateway.Document(s)); err != nil {
 		return 0, err
 	}
 	revs = append(revs, SettingsRevision{Revision: n, Time: time.Now().UTC().Truncate(time.Second), Actor: actor, Source: source})

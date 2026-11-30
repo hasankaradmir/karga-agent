@@ -19,6 +19,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 
@@ -36,7 +37,7 @@ func TestGatewayReplaceWithoutLoss(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-gw")
 	s, rt := service(t, name)
-	l, port := listener(t, gateway.ProtocolTCP)
+	l, port := listener(t, hostgateway.ProtocolTCP)
 	common := opts()
 	common.Timeout = 30 * time.Second
 	sets := func(extra ...string) releases.Values {
@@ -142,7 +143,7 @@ func TestGatewayHTTPRoutes(t *testing.T) {
 	a, b := releaseName("it-gw-a"), releaseName("it-gw-b")
 	s, rt := service(t, a)
 	t.Cleanup(func() { _ = hostEnv(sharedHome).Delete(context.Background(), rt, b, true) })
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	install := func(rel, host, content string) error {
 		_, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: rel, Package: webPkg,
 			Values: releases.Values{Sets: packages.Sets([]string{"route=" + host, "routeListener=" + l, "content=" + content}...)}}, nil)
@@ -168,7 +169,7 @@ func TestGatewayHTTPRoutes(t *testing.T) {
 	}
 	// The access log is off by default; turning it on logs requests without recreating the gateway.
 	before, _ := rt.GetWorkload(ctx, gatewayName(t, rt))
-	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.AccessLog = true }); err != nil {
+	if err := changeGateway(ctx, s, func(g *hostgateway.Settings) { g.AccessLog = true }); err != nil {
 		t.Fatal(err)
 	}
 	var logged strings.Builder
@@ -235,7 +236,7 @@ func TestGatewayRecreateWorkload(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-gw-rc")
 	s, rt := service(t, name)
-	l, port := listener(t, gateway.ProtocolTCP)
+	l, port := listener(t, hostgateway.ProtocolTCP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"strategy=recreate", "listener=" + l, "listenPort=80"}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -283,7 +284,7 @@ func TestGatewayKeepsLongConnections(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-gw-long")
 	s, _ := service(t, name)
-	l, echo := listener(t, gateway.ProtocolTCP)
+	l, echo := listener(t, hostgateway.ProtocolTCP)
 	common := opts()
 	common.Timeout = 30 * time.Second
 	sets := func(extra ...string) releases.Values {
@@ -367,7 +368,7 @@ func TestNoHealthCheckConnections(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-gw-nohc")
 	s, rt := service(t, name)
-	l, echo := listener(t, gateway.ProtocolTCP)
+	l, echo := listener(t, hostgateway.ProtocolTCP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets("echo=true", "echoListener="+l)}}, nil); err != nil {
 		t.Fatal(err)
@@ -412,7 +413,7 @@ func TestGatewayConcurrentInstalls(t *testing.T) {
 	a, b := releaseName("it-gw-ca"), releaseName("it-gw-cb")
 	sa, _ := serviceIn(t, home, a)
 	sb, _ := serviceIn(t, home, b)
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for i, x := range []struct {
@@ -447,7 +448,7 @@ func TestGatewaySurvivesDockerRestart(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-gw-boot")
 	s, _ := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"second=true", "route=boot.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -484,8 +485,8 @@ func TestProxyReplaceWithoutDowntime(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-pxr")
 	s, rt := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTP)
-	tl, _ := listener(t, gateway.ProtocolTCP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
+	tl, _ := listener(t, hostgateway.ProtocolTCP)
 	common := opts()
 	common.Timeout = 30 * time.Second
 	sets := []string{"route=pxr.local", "routeListener=" + l}

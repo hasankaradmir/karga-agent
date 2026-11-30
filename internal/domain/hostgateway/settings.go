@@ -1,4 +1,7 @@
-package gateway
+// Package hostgateway is the host gateway's model (ADR-0011): the administrator's settings (where it
+// listens, its listeners and their limits) as a document, how they are validated, what a change to
+// them is and which addresses a change opens to other machines.
+package hostgateway
 
 import (
 	"errors"
@@ -11,11 +14,23 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-server/internal/domain/fault"
 )
 
-// listenerOf returns the listener of s called name.
-func listenerOf(s Settings, name string) (Listener, bool) {
+// Limits bound the requests of an HTTP listener; zero values mean no limit (IdleTimeout: the
+// proxy's default). They convert to the proxy port's limits, field for field.
+type Limits struct {
+	// Timeout bounds a whole request; IdleTimeout a request that sends nothing either way.
+	Timeout, IdleTimeout time.Duration
+	// MaxBodyBytes refuses larger request bodies.
+	MaxBodyBytes uint32
+	// RateRequests requests are allowed every RatePer.
+	RateRequests uint32
+	RatePer      time.Duration
+}
+
+// ListenerOf returns the listener of s called name.
+func ListenerOf(s Settings, name string) (Listener, bool) {
 	i := slices.IndexFunc(s.Listeners, func(l Listener) bool { return l.Name == name })
 	if i < 0 {
 		return Listener{}, false
@@ -23,8 +38,8 @@ func listenerOf(s Settings, name string) (Listener, bool) {
 	return s.Listeners[i], true
 }
 
-// validateSettings checks the administrator's settings.
-func validateSettings(s Settings) error {
+// Validate checks the administrator's settings.
+func Validate(s Settings) error {
 	var errs []error
 	for _, ip := range s.Listen {
 		if net.ParseIP(ip) == nil {
@@ -49,18 +64,18 @@ func validateSettings(s Settings) error {
 		if l.Protocol != ProtocolTCP && l.Protocol != ProtocolHTTP && l.Protocol != ProtocolHTTPS {
 			errs = append(errs, fmt.Errorf("listener %q: protocol %q must be tcp, http or https", l.Name, l.Protocol))
 		}
-		if _, err := l.limits(); err != nil {
+		if _, err := l.Limits(); err != nil {
 			errs = append(errs, fmt.Errorf("listener %q: %w", l.Name, err))
 		}
 	}
 	if len(errs) > 0 {
-		return fmt.Errorf("%w: %w", ports.ErrInvalid, errors.Join(errs...))
+		return fmt.Errorf("%w: %w", fault.ErrInvalid, errors.Join(errs...))
 	}
 	return nil
 }
 
-// defaultListeners are the listeners a new host starts with.
-func defaultListeners() []Listener {
+// DefaultListeners are the listeners a new host starts with.
+func DefaultListeners() []Listener {
 	return []Listener{{Name: "http", Port: 80, Protocol: ProtocolHTTP, ListenerOptions: ListenerOptions{RedirectHTTPS: true}},
 		{Name: "https", Port: 443, Protocol: ProtocolHTTPS}}
 }
@@ -87,9 +102,9 @@ type ListenerOptions struct {
 // MaxBodyLimit bounds maxBody: Envoy holds a limited body in memory, within its 100MiB heap.
 const MaxBodyLimit = 16 << 20
 
-// limits parses the options. Those of http and https only are refused on tcp, and the other way.
-func (l Listener) limits() (ports.ProxyHTTPLimits, error) {
-	var lim ports.ProxyHTTPLimits
+// Limits parses the options. Those of http and https only are refused on tcp, and the other way.
+func (l Listener) Limits() (Limits, error) {
+	var lim Limits
 	var errs []error
 	duration := func(field, v string) time.Duration {
 		if v == "" {
@@ -156,5 +171,12 @@ type Settings struct {
 }
 
 // DefaultListen is where the gateway listens until the administrator sets addresses: nothing is
-// reachable from other machines until the administrator says so.
+// Reachable from other machines until the administrator says so.
 const DefaultListen = "127.0.0.1"
+
+// Listener protocols.
+const (
+	ProtocolTCP   = "tcp"
+	ProtocolHTTP  = "http"
+	ProtocolHTTPS = "https"
+)

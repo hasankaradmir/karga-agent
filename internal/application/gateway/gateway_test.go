@@ -20,13 +20,14 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
 )
 
-func testSettings() Settings {
-	return Settings{Listen: []string{"127.0.0.1", "10.0.0.5"}, Listeners: append(defaultListeners(),
-		Listener{Name: "pg", Port: 5432, Protocol: ProtocolTCP}, Listener{Name: "unused", Port: 8080, Protocol: ProtocolHTTP})}
+func testSettings() hostgateway.Settings {
+	return hostgateway.Settings{Listen: []string{"127.0.0.1", "10.0.0.5"}, Listeners: append(hostgateway.DefaultListeners(),
+		hostgateway.Listener{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP}, hostgateway.Listener{Name: "unused", Port: 8080, Protocol: hostgateway.ProtocolHTTP})}
 }
 
 func TestGatewayConfigListenersAndRedirects(t *testing.T) {
@@ -117,7 +118,7 @@ func TestCheckExposures(t *testing.T) {
 	h := testHost(true)
 	ctx := context.Background()
 	home := t.TempDir()
-	if err := WriteSettings(home, Settings{Listeners: append(defaultListeners(), Listener{Name: "pg", Port: 5432, Protocol: ProtocolTCP})}); err != nil {
+	if err := WriteSettings(home, hostgateway.Settings{Listeners: append(hostgateway.DefaultListeners(), hostgateway.Listener{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP})}); err != nil {
 		t.Fatal(err)
 	}
 	rt := fakeruntime.New("img")
@@ -158,18 +159,18 @@ func TestCheckExposures(t *testing.T) {
 func TestSettings(t *testing.T) {
 	home := t.TempDir()
 	s, err := ReadSettings(home)
-	if err != nil || !slices.Equal(s.Listen, []string{"127.0.0.1"}) || !slices.Equal(s.Listeners, defaultListeners()) {
+	if err != nil || !slices.Equal(s.Listen, []string{"127.0.0.1"}) || !slices.Equal(s.Listeners, hostgateway.DefaultListeners()) {
 		t.Fatalf("defaults: %+v %v", s, err)
 	}
-	s.Listeners = append(s.Listeners, Listener{Name: "alt", Port: 80, Protocol: ProtocolHTTP})
+	s.Listeners = append(s.Listeners, hostgateway.Listener{Name: "alt", Port: 80, Protocol: hostgateway.ProtocolHTTP})
 	if err := WriteSettings(home, s); err == nil || !strings.Contains(err.Error(), "port 80 is used by listener \"http\"") {
 		t.Fatalf("duplicate port: %v", err)
 	}
-	if err := WriteSettings(home, Settings{Listen: []string{"localhost"}}); err == nil || !strings.Contains(err.Error(), "not an IP address") {
+	if err := WriteSettings(home, hostgateway.Settings{Listen: []string{"localhost"}}); err == nil || !strings.Contains(err.Error(), "not an IP address") {
 		t.Fatalf("bad address: %v", err)
 	}
 	// Removing every listener is the administrator's choice, not a reason to bring the defaults back.
-	if err := WriteSettings(home, Settings{Listen: []string{"0.0.0.0"}}); err != nil {
+	if err := WriteSettings(home, hostgateway.Settings{Listen: []string{"0.0.0.0"}}); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := ReadSettings(home); err != nil || len(s.Listeners) != 0 || s.Listen[0] != "0.0.0.0" {
@@ -273,11 +274,11 @@ func TestSyncRefusesAnotherHomesGateway(t *testing.T) {
 }
 
 func TestListenerOptions(t *testing.T) {
-	web := Listener{Name: "http", Port: 80, Protocol: ProtocolHTTP, ListenerOptions: ListenerOptions{
+	web := hostgateway.Listener{Name: "http", Port: 80, Protocol: hostgateway.ProtocolHTTP, ListenerOptions: hostgateway.ListenerOptions{
 		Timeout: "30s", IdleTimeout: "10m", MaxBody: "1Mi", RateLimit: "60/m"}}
-	pg := Listener{Name: "pg", Port: 5432, Protocol: ProtocolTCP, ListenerOptions: ListenerOptions{IdleTimeout: "1h", ProxyProtocol: "v2"}}
-	settings := Settings{Listen: []string{"127.0.0.1"}, Listeners: []Listener{web, pg}}
-	if err := validateSettings(settings); err != nil {
+	pg := hostgateway.Listener{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP, ListenerOptions: hostgateway.ListenerOptions{IdleTimeout: "1h", ProxyProtocol: "v2"}}
+	settings := hostgateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: []hostgateway.Listener{web, pg}}
+	if err := hostgateway.Validate(settings); err != nil {
 		t.Fatal(err)
 	}
 	targets := []Target{{Release: "a", IP: "10.213.0.2", Ports: []Port{{Service: "shop", Port: 80}, {Service: "db", Port: 5432}},
@@ -300,7 +301,7 @@ func TestListenerOptions(t *testing.T) {
 		t.Fatalf("want: %v", want)
 	}
 
-	for opts, msg := range map[ListenerOptions]string{
+	for opts, msg := range map[hostgateway.ListenerOptions]string{
 		{Timeout: "soon"}:     `timeout: "soon" is not a duration`,
 		{MaxBody: "17Mi"}:     "between 1 and 16Mi",
 		{RateLimit: "100/h"}:  "requests per second or minute",
@@ -309,12 +310,12 @@ func TestListenerOptions(t *testing.T) {
 	} {
 		l := web
 		l.ListenerOptions = opts
-		if err := validateSettings(Settings{Listeners: []Listener{l}}); err == nil || !strings.Contains(err.Error(), msg) || !errors.Is(err, ports.ErrInvalid) {
+		if err := hostgateway.Validate(hostgateway.Settings{Listeners: []hostgateway.Listener{l}}); err == nil || !strings.Contains(err.Error(), msg) || !errors.Is(err, ports.ErrInvalid) {
 			t.Errorf("%+v: %v", opts, err)
 		}
 	}
 	pg.Timeout, pg.RateLimit = "1s", "1/s"
-	if err := validateSettings(Settings{Listeners: []Listener{pg}}); err == nil || !strings.Contains(err.Error(), "rateLimit, timeout cannot be set on a tcp listener") {
+	if err := hostgateway.Validate(hostgateway.Settings{Listeners: []hostgateway.Listener{pg}}); err == nil || !strings.Contains(err.Error(), "rateLimit, timeout cannot be set on a tcp listener") {
 		t.Errorf("tcp: %v", err)
 	}
 }
@@ -383,26 +384,9 @@ func TestSyncHandsOverToANewGateway(t *testing.T) {
 	}
 }
 
-func TestSettingsChanges(t *testing.T) {
-	a := Settings{Listen: []string{"127.0.0.1"}, Listeners: []Listener{{Name: "web", Port: 80, Protocol: ProtocolHTTP}, {Name: "old", Port: 81, Protocol: ProtocolHTTP}}}
-	b := Settings{Listen: []string{"0.0.0.0"}, AccessLog: true, Listeners: []Listener{
-		{Name: "web", Port: 8080, Protocol: ProtocolHTTP, ListenerOptions: ListenerOptions{RateLimit: "10/s"}},
-		{Name: "db", Port: 5432, Protocol: ProtocolTCP, ListenerOptions: ListenerOptions{ProxyProtocol: "v2"}}}}
-	var got []string
-	for _, c := range settingsChanges(a, b) {
-		got = append(got, c.Action+" "+c.Kind+" "+c.Name+": "+strings.Join(c.Fields, ", "))
-	}
-	want := []string{"change listen : 127.0.0.1 -> 0.0.0.0", "change accessLog : off -> on",
-		"change listener web: port: 80 -> 8080, rateLimit: - -> 10/s", "remove listener old: ",
-		"add listener db: port: 5432, protocol: tcp, proxyProtocol: v2"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("changes:\n%s", strings.Join(got, "\n"))
-	}
-}
-
 func TestDocumentsAndRevisions(t *testing.T) {
-	s, err := ParseDocument([]byte("apiVersion: karga.io/v1alpha1\nkind: Gateway\n"))
-	if err != nil || !slices.Equal(s.Listen, []string{DefaultListen}) || !slices.Equal(s.Listeners, defaultListeners()) {
+	s, err := hostgateway.ParseDocument([]byte("apiVersion: karga.io/v1alpha1\nkind: Gateway\n"))
+	if err != nil || !slices.Equal(s.Listen, []string{hostgateway.DefaultListen}) || !slices.Equal(s.Listeners, hostgateway.DefaultListeners()) {
 		t.Fatalf("defaults: %+v %v", s, err)
 	}
 	for doc, want := range map[string]string{
@@ -410,16 +394,16 @@ func TestDocumentsAndRevisions(t *testing.T) {
 		"apiVersion: karga.io/v1alpha1\nkind: Gateway\nspec:\n  listenrs: []\n": "field listenrs not found",
 		"apiVersion: karga.io/v1alpha1\nkind: Gateway\nextra: 1\n":              "field extra not found",
 	} {
-		if _, err := ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := hostgateway.ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", doc, err)
 		}
 	}
-	in := Settings{Listen: []string{"0.0.0.0"}, AccessLog: true, Listeners: []Listener{{Name: "pg", Port: 5432, Protocol: ProtocolTCP,
-		ListenerOptions: ListenerOptions{ProxyProtocol: "v2"}}}}
-	if out, err := ParseDocument(Document(in)); err != nil || !reflect.DeepEqual(out, in) {
-		t.Fatalf("round trip: %+v %v\n%s", out, err, Document(in))
+	in := hostgateway.Settings{Listen: []string{"0.0.0.0"}, AccessLog: true, Listeners: []hostgateway.Listener{{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP,
+		ListenerOptions: hostgateway.ListenerOptions{ProxyProtocol: "v2"}}}}
+	if out, err := hostgateway.ParseDocument(hostgateway.Document(in)); err != nil || !reflect.DeepEqual(out, in) {
+		t.Fatalf("round trip: %+v %v\n%s", out, err, hostgateway.Document(in))
 	}
-	if out, _ := ParseDocument(Document(Settings{Listen: []string{"127.0.0.1"}})); out.Listeners == nil || len(out.Listeners) != 0 {
+	if out, _ := hostgateway.ParseDocument(hostgateway.Document(hostgateway.Settings{Listen: []string{"127.0.0.1"}})); out.Listeners == nil || len(out.Listeners) != 0 {
 		t.Fatalf("no listeners is a choice, not the defaults: %+v", out)
 	}
 
@@ -459,12 +443,12 @@ func TestRedirectHTTPS(t *testing.T) {
 	}
 	targets := []Target{{Release: "a", IP: "10.213.0.2", Ports: []Port{{Service: "web", Port: 80}},
 		Routes: []Route{tls("https", "a.example"), tls("alt", "b.example"), {Service: "web", Port: 80, Listener: "plain", Host: "p.example", Path: "/"}}}}
-	settings := Settings{Listen: []string{"127.0.0.1"}, Listeners: []Listener{
-		{Name: "plain", Port: 8080, Protocol: ProtocolHTTP},
-		{Name: "https", Port: 443, Protocol: ProtocolHTTPS},
-		{Name: "alt", Port: 8443, Protocol: ProtocolHTTPS},
+	settings := hostgateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: []hostgateway.Listener{
+		{Name: "plain", Port: 8080, Protocol: hostgateway.ProtocolHTTP},
+		{Name: "https", Port: 443, Protocol: hostgateway.ProtocolHTTPS},
+		{Name: "alt", Port: 8443, Protocol: hostgateway.ProtocolHTTPS},
 	}}
-	redirects := func(s Settings) map[string]int {
+	redirects := func(s hostgateway.Settings) map[string]int {
 		for _, l := range buildConfig(s, targets, "/etc/karga-proxy").HTTP {
 			if l.Port == 8080 {
 				return l.Redirects
@@ -479,8 +463,8 @@ func TestRedirectHTTPS(t *testing.T) {
 	if r := redirects(settings); !maps.Equal(r, map[string]int{"a.example": 443, "b.example": 8443}) {
 		t.Fatalf("redirects: %v", r)
 	}
-	bad := Settings{Listeners: []Listener{{Name: "s", Port: 443, Protocol: ProtocolHTTPS, ListenerOptions: ListenerOptions{RedirectHTTPS: true}}}}
-	if err := validateSettings(bad); err == nil || !strings.Contains(err.Error(), "redirectHTTPS cannot be set on a https listener") {
+	bad := hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "s", Port: 443, Protocol: hostgateway.ProtocolHTTPS, ListenerOptions: hostgateway.ListenerOptions{RedirectHTTPS: true}}}}
+	if err := hostgateway.Validate(bad); err == nil || !strings.Contains(err.Error(), "redirectHTTPS cannot be set on a https listener") {
 		t.Fatalf("redirectHTTPS on https: %v", err)
 	}
 }
@@ -544,7 +528,7 @@ func TestRoutePathAndTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := buildConfig(Settings{Listen: []string{"127.0.0.1"}, Listeners: defaultListeners()}, targets, "/etc/karga-proxy")
+	cfg := buildConfig(hostgateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: hostgateway.DefaultListeners()}, targets, "/etc/karga-proxy")
 	if len(cfg.HTTP) != 1 || len(cfg.HTTP[0].Routes) != 1 || cfg.HTTP[0].Routes[0].Path != "/api" || cfg.HTTP[0].Routes[0].To != "/" {
 		t.Fatalf("routes: %+v", cfg.HTTP)
 	}

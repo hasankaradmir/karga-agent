@@ -20,6 +20,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -343,7 +344,7 @@ func (g *Gateway) targetsOf(ctx context.Context, self string) ([]Target, error) 
 
 // writeConfig writes the gateway's configuration and certificates into dir. Certificates go first:
 // a listener referencing a missing file would be rejected.
-func (g *Gateway) writeConfig(ctx context.Context, dir string, settings Settings, targets []Target) error {
+func (g *Gateway) writeConfig(ctx context.Context, dir string, settings hostgateway.Settings, targets []Target) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -374,7 +375,7 @@ func (g *Gateway) create(ctx context.Context, want ports.WorkloadRequest) error 
 // gateway binds the same ports (SO_REUSEPORT) and takes traffic once it routes; the old one stops
 // accepting, its connections finish, and it goes. A new gateway (not have) that does not get ready
 // is removed.
-func (g *Gateway) handOver(ctx context.Context, settings Settings, targets []Target, name string, have bool, old []string) error {
+func (g *Gateway) handOver(ctx context.Context, settings hostgateway.Settings, targets []Target, name string, have bool, old []string) error {
 	rt, home := g.rt, g.home
 	all := Want(settings, targets, func(t Target) bool { return len(t.Routes) > 0 })
 	if err := g.host.Proxies.WaitReady(ctx, adminDir(home, name), all, proxyops.ProxyReadyTimeout); err != nil {
@@ -417,13 +418,6 @@ func (g *Gateway) Wait(ctx context.Context, rel string, targets []Target) error 
 	}
 	return h.Proxies.WaitReady(ctx, adminDir(home, name), want, proxyops.ProxyReadyTimeout)
 }
-
-// Listener protocols.
-const (
-	ProtocolTCP   = "tcp"
-	ProtocolHTTP  = "http"
-	ProtocolHTTPS = "https"
-)
 
 // State is the health of the host gateway.
 type State struct {
@@ -496,7 +490,7 @@ func (g *Gateway) Routes(ctx context.Context) ([]Exposed, error) {
 	for _, t := range targets {
 		for _, r := range t.Routes {
 			up, ok := t.upstream(r.Service, r.Port)
-			l, defined := listenerOf(settings, r.Listener)
+			l, defined := hostgateway.ListenerOf(settings, r.Listener)
 			if !ok || !defined {
 				continue
 			}
