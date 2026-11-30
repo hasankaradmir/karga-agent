@@ -124,3 +124,20 @@ func manifestDocs(js json.RawMessage) (map[Key]json.RawMessage, error) {
 	}
 	return out, nil
 }
+
+// DecodeManifest parses a stored manifest. Secret values are still digests; the release service restores them (RestoreSecrets).
+func DecodeManifest(js json.RawMessage) ([]resource.Resource, error) {
+	var docs []json.RawMessage
+	if err := json.Unmarshal(js, &docs); err != nil {
+		return nil, err
+	}
+	rs := make([]resource.Resource, len(docs))
+	for i, d := range docs {
+		r, err := resource.Decode(d) // JSON is YAML
+		if err != nil {
+			return nil, err
+		}
+		rs[i] = r
+	}
+	return rs, nil
+}

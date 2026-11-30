@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -25,7 +25,7 @@ const resumeRetryMax = 5 * time.Minute
 // deploy their revision again: the executor skips what is already done. Uninstall runs again. Each
 // resumes with the options its request gave (--delete-volumes, --keep-history, --strategy,
 // --timeout), recorded with the operation. Other operations are aborted; an interrupted volume
-// backup starts what it stopped again (resumeBackup), the reconciler what a repair left.
+// backup starts what it stopped again (volumes.Service.ResumeBackup), the reconciler what a repair left.
 //
 // It takes the lock of every release it resumes before it returns, then resumes them one by one in
 // the background: a command on one of them waits for its resume; commands on the others run at once.
@@ -139,67 +139,12 @@ func (s *Recovery) resume(ctx context.Context, rel release.Release, op release.O
 			KeepHistory: op.Options.KeepHistory, DeleteVolumes: op.Options.DeleteVolumes})
 		return err
 	case release.OpVolumeRestore:
-		return s.resumeRestore(ctx, rel, op)
+		return s.vols.ResumeRestore(ctx, rel, op)
 	case release.OpVolumeBackup:
-		return s.resumeBackup(ctx, rel, op)
+		return s.vols.ResumeBackup(ctx, rel, op)
 	}
 	if err := op.Abort("interrupted: karga-server stopped"); err != nil {
 		return err
-	}
-	return s.Store.FinishOperation(ctx, op)
-}
-
-// resumeRestore finishes an interrupted volume restore from the backup it kept: stopped before it,
-// the volume may be empty or half written. Without the backup the release is paused, so that the
-// reconciler does not start its workloads on such a volume.
-func (s *Recovery) resumeRestore(ctx context.Context, rel release.Release, op release.Operation) error {
-	o := op.Options.Restore
-	if o != nil {
-		if _, err := os.Stat(o.From); err == nil {
-			taken := slices.ContainsFunc(op.Steps, func(st release.Step) bool { return st.Action == restorePointStep })
-			_, err := s.vols.restore(ctx, restoreInput{Release: rel.Name, Volume: o.Volume, Name: o.Name, From: o.From, Force: true,
-				Merge: o.Merge, NoRestorePoint: o.NoRestorePoint, Undo: o.Undo, pointTaken: taken}, emitter(nil), true)
-			return err
-		}
-	}
-	rel.Paused, rel.UpdatedAt = true, s.Now()
-	if err := op.Abort("interrupted, and its backup is gone: the release is paused. " +
-		"Restore the volume again (or 'karga volume undo-restore'), then 'karga resume'"); err != nil {
-		return err
-	}
-	return errors.Join(s.Store.FinishOperation(ctx, op), s.Store.SaveRelease(ctx, rel))
-}
-
-// resumeBackup starts again, in dependsOn order, the workloads an interrupted volume backup had
-// stopped (SA-19): the reconciler would start them out of order, and not at all on a paused or
-// failed release. The copy is not made again; the operation is aborted. A backup recorded without
-// its volume (an older karga-server's) leaves them to the reconciler, as before.
-func (s *Recovery) resumeBackup(ctx context.Context, rel release.Release, op release.Operation) error {
-	if err := op.Abort("interrupted: karga-server stopped"); err != nil {
-		return err
-	}
-	if v := op.Options.BackupVolume; v != "" {
-		vs := s.vols
-		ms, err := vs.mounters(ctx, rel.Name, v)
-		var sc scope
-		if err == nil {
-			sc, err = vs.scopeOf(ctx, rel.Name, ms, true)
-		}
-		var stopped []string
-		if err == nil {
-			stopped, err = notRunning(ctx, s.rt, sc)
-		}
-		if errors.Is(err, ports.ErrUnavailable) {
-			return err // stays running: the next try starts them
-		}
-		if err == nil {
-			err = vs.start(ctx, s.rt, sc, stopped, emitter(nil))
-		}
-		if err != nil {
-			op.Error += "; starting the workloads it stopped: " + err.Error()
-		} else if len(stopped) > 0 {
-			op.Error += "; the workloads it stopped run again"
-		}
 	}
 	return s.Store.FinishOperation(ctx, op)
 }
@@ -226,9 +171,9 @@ func (s *Recovery) redeploy(ctx context.Context, rel release.Release, op release
 	if err != nil {
 		return err
 	}
-	rs, err := decodeManifest(rev.Manifest)
+	rs, err := deployment.DecodeManifest(rev.Manifest)
 	if err == nil {
-		err = s.restoreSecrets(rel.Name, rev.Number, rs)
+		err = s.RestoreSecrets(rel.Name, rev.Number, rs)
 	}
 	if err != nil {
 		// Cannot deploy it again: the release is left failed, for the next upgrade or rollback.

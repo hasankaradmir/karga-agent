@@ -21,6 +21,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
 
@@ -84,7 +85,7 @@ func classify(err error) error {
 		return conflict(api.ReasonPortInUse)
 	case errors.Is(err, ports.ErrConflict):
 		return api.ErrConflict
-	case errors.Is(err, releases.ErrNotReady):
+	case errors.Is(err, volumes.ErrNotReady):
 		return api.ErrNotReady
 	case errors.Is(err, ports.ErrUnavailable):
 		return api.ErrUnavailable

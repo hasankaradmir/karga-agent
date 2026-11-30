@@ -16,6 +16,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -565,7 +566,7 @@ func TestDeletedVolumeLosesItsRestorePoint(t *testing.T) {
 	ctx := context.Background()
 	pkgDir := scratchPkg(t)
 	must[*Result](t)(e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "s", Package: pkgDir}, nil))
-	point, other := restorePointPath(e.svc.home, "s", "scratch"), restorePointPath(e.svc.home, "s", "kept")
+	point, other := volumes.RestorePointPath(e.svc.home, "s", "scratch"), volumes.RestorePointPath(e.svc.home, "s", "kept")
 	for _, p := range []string{point, other} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)

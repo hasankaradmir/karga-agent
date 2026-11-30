@@ -86,7 +86,7 @@ func (s *Reads) Manifest(ctx context.Context, name string, revision int) ([]reso
 	if err != nil {
 		return nil, err
 	}
-	rs, err := decodeManifest(rev.Manifest)
+	rs, err := deployment.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
