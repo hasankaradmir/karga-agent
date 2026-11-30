@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -177,6 +178,62 @@ func TestShutdownEndsLogStreams(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the shutdown waited for the log stream")
+	}
+}
+
+// A watch of the events (karga events -f) does not hold the server's shutdown either: it ends, and
+// its client hears that the server went away.
+func TestShutdownEndsEventWatches(t *testing.T) {
+	home := t.TempDir()
+	dir, err := os.MkdirTemp("", "ksrv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "karga.sock")
+	s, err := New(context.Background(), Config{Home: home, Socket: sock, NoReconcile: true}, fakeruntime.New().WithGateway())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	l, err := s.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, l, time.Minute) }()
+	c := api.NewClient(sock)
+	if _, err := c.Install(context.Background(), api.InstallRequest{CommonOptions: api.CommonOptions{Timeout: api.Duration(time.Second)},
+		Name: "cache", Package: redisPkg, Values: withValues()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	watching, watched := make(chan struct{}), make(chan error, 1)
+	go func() {
+		var once sync.Once
+		watched <- c.WatchEvents(context.Background(), api.EventsRequest{}, func(api.Operation) error {
+			once.Do(func() { close(watching) }) // the install: the watch runs
+			return nil
+		})
+	}()
+	<-watching
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil || time.Since(start) > 10*time.Second {
+			t.Fatalf("serve: %v after %s", err, time.Since(start))
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the shutdown waited for the event watch")
+	}
+	select {
+	case err := <-watched:
+		if !errors.Is(err, api.ErrDisconnected) {
+			t.Fatalf("the watch ended with %v, not ErrDisconnected", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the event watch outlived the server")
 	}
 }
 
