@@ -112,13 +112,13 @@ func (e *env) start() {
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		out, err := e.try("version")
+		out, err := e.try("list")
 		if err == nil && !strings.Contains(out, "not running") {
 			return
 		}
 		if time.Now().After(deadline) {
-			// The last CLI output names the cause, such as an API version mismatch.
-			e.t.Fatalf("karga-agent did not start; last `karga version`: %v\n%s", err, out)
+			// The last CLI output names the cause.
+			e.t.Fatalf("karga-agent did not start; last `karga list`: %v\n%s", err, out)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

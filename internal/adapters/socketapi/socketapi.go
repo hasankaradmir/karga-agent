@@ -18,7 +18,6 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
 	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
-	"github.com/hasankaradmir/karga-agent/internal/version"
 )
 
 // unknownPeer is the actor of a request whose user the kernel did not report.
@@ -38,7 +37,7 @@ func NewHTTPServer(svc *releases.Service, streams context.Context, o Options) *h
 	if o.Mask == nil {
 		o.Mask = func(v string) string { return v }
 	}
-	h := apiserver.New(NewBackend(svc, streams), version.Current().Version, apiserver.Options{TempDir: o.TempDir, Classify: classify, Redact: o.Mask})
+	h := apiserver.New(NewBackend(svc, streams), apiserver.Options{TempDir: o.TempDir, Classify: classify, Redact: o.Mask})
 	// The client is named in the operations log (its User-Agent).
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(journal.WithAgent(r.Context(), r.UserAgent())))

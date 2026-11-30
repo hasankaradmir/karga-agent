@@ -5,6 +5,12 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Removed (breaking)
+- **The API has no version** (D50): karga-agent serves the karga-sdk API without the `Karga-Api`
+  header check, the `/v1/server/version` endpoint or the `/v1` path prefix. Build karga and
+  karga-agent with the same karga-sdk; a request the server does not know is refused as
+  incompatible. ADR-0012 and ADR-0014 say so.
+
 ### Changed (names)
 - **karga-server is now karga-agent**: the repository (github.com/hasankaradmir/karga-agent, the Go
   module path), the binary, the systemd unit (`karga-agent.service`), the release archives and the
