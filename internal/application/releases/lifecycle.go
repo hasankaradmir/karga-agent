@@ -15,7 +15,7 @@ import (
 )
 
 func (s *core) getRelease(ctx context.Context, name string) (*release.Release, error) {
-	rel, err := s.store.GetRelease(ctx, name)
+	rel, err := s.Store.GetRelease(ctx, name)
 	if errors.Is(err, ports.ErrNotFound) {
 		return nil, nil
 	}
@@ -51,7 +51,7 @@ func valuesOptions(v Values) packages.Options {
 
 // Install installs a package. Installing again with the same package and values is a no-op.
 func (s *Lifecycle) Install(ctx context.Context, req InstallRequest, progress func(deployment.Event)) (*Result, error) {
-	unlock, err := s.locks.lock(ctx, req.Name)
+	unlock, err := s.Locks.Lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in 
 	if existing == nil || existing.Status != release.StatusDeployed {
 		return false, nil
 	}
-	cur, err := s.store.GetRevision(ctx, existing.Name, existing.CurrentRevision)
+	cur, err := s.Store.GetRevision(ctx, existing.Name, existing.CurrentRevision)
 	if err != nil {
 		return false, err
 	}
@@ -101,7 +101,7 @@ func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in 
 
 // Upgrade renders the package with new values and applies the difference.
 func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress func(deployment.Event)) (*Result, error) {
-	unlock, err := s.locks.lock(ctx, req.Name)
+	unlock, err := s.Locks.Lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +121,7 @@ func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress fu
 	}
 	opts := valuesOptions(req.Values)
 	if req.ReuseValues && existing.CurrentRevision > 0 {
-		cur, err := s.store.GetRevision(ctx, req.Name, existing.CurrentRevision)
+		cur, err := s.Store.GetRevision(ctx, req.Name, existing.CurrentRevision)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +154,7 @@ func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress fu
 
 // Rollback re-applies the desired state of an earlier revision as a new revision.
 func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress func(deployment.Event)) (*Result, error) {
-	unlock, err := s.locks.lock(ctx, req.Name)
+	unlock, err := s.Locks.Lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 	}
 	target := req.Revision
 	if target == 0 {
-		revs, err := s.store.ListRevisions(ctx, req.Name)
+		revs, err := s.Store.ListRevisions(ctx, req.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -179,7 +179,7 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 			return nil, err
 		}
 	}
-	rev, err := s.store.GetRevision(ctx, req.Name, target)
+	rev, err := s.Store.GetRevision(ctx, req.Name, target)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 // Uninstall removes the release's workloads and networks; volumes are kept unless DeleteVolumes or
 // retention: delete. With KeepHistory the revisions stay and the release is marked uninstalled.
 func (s *Lifecycle) Uninstall(ctx context.Context, req UninstallRequest) (*Result, error) {
-	unlock, err := s.locks.lock(ctx, req.Name)
+	unlock, err := s.Locks.Lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -234,13 +234,13 @@ func (s *Lifecycle) uninstallRelease(ctx context.Context, req UninstallRequest) 
 		res.Plan, err = s.env.DeletePlan(ctx, rt, req.Name, req.DeleteVolumes)
 		return res, err
 	}
-	op, err := s.begin(ctx, req.Name, release.OpUninstall, existing.CurrentRevision, req.Force,
+	op, err := s.Begin(ctx, req.Name, release.OpUninstall, existing.CurrentRevision, req.Force,
 		release.Options{DeleteVolumes: req.DeleteVolumes, KeepHistory: req.KeepHistory})
 	if err != nil {
 		return nil, err
 	}
 	err = s.uninstall(ctx, rt, *existing, req)
-	s.finish(ctx, op, err)
+	s.Finish(ctx, op, err)
 	if err != nil {
 		return nil, err
 	}
@@ -253,18 +253,18 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 	if err := rel.StartUninstall(); err != nil {
 		return err
 	}
-	rel.UpdatedAt = s.now()
-	if err := s.store.SaveRelease(ctx, rel); err != nil {
+	rel.UpdatedAt = s.Now()
+	if err := s.Store.SaveRelease(ctx, rel); err != nil {
 		return err
 	}
 	bg := context.WithoutCancel(ctx)
 	if err := s.env.Delete(ctx, rt, req.Name, req.DeleteVolumes); err != nil {
 		rel.Broke()
-		return errors.Join(err, s.store.SaveRelease(bg, rel))
+		return errors.Join(err, s.Store.SaveRelease(bg, rel))
 	}
 	// The release is gone: a gateway that cannot drop its routes now does at its next sync.
 	if err := s.env.SyncGateway(ctx, rt); err != nil {
-		s.log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
+		s.Log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
 	}
 	s.repairs.reset(req.Name) // what was repaired, or given up on, is no more
 	if req.DeleteVolumes {
@@ -274,11 +274,11 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 		}
 	}
 	if !req.KeepHistory {
-		return s.store.DeleteRelease(bg, req.Name)
+		return s.Store.DeleteRelease(bg, req.Name)
 	}
 	rel.Uninstalled()
-	rel.UpdatedAt = s.now()
-	return s.store.InTx(bg, func(st ports.StateStore) error {
+	rel.UpdatedAt = s.Now()
+	return s.Store.InTx(bg, func(st ports.StateStore) error {
 		applied, err := st.ListResources(bg, req.Name)
 		if err != nil {
 			return err

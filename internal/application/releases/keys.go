@@ -83,9 +83,9 @@ func writeNewFile(path string, data []byte) error {
 func (s *Service) RegisterSecrets(ctx context.Context) { s.registerSecrets(ctx) }
 
 func (s *core) registerSecrets(ctx context.Context) {
-	rels, err := s.store.ListReleases(ctx)
+	rels, err := s.Store.ListReleases(ctx)
 	if err != nil {
-		s.log.Warn("register secrets: list releases", "error", err)
+		s.Log.Warn("register secrets: list releases", "error", err)
 		return
 	}
 	for _, rel := range rels {
@@ -96,7 +96,7 @@ func (s *core) registerSecrets(ctx context.Context) {
 		for _, f := range files {
 			b, err := os.ReadFile(f)
 			if err != nil {
-				s.log.Warn("register secrets: read", "release", rel.Name, "file", f, "error", err)
+				s.Log.Warn("register secrets: read", "release", rel.Name, "file", f, "error", err)
 				continue
 			}
 			s.redact(string(b))

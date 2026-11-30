@@ -14,6 +14,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -36,7 +37,7 @@ func (f *failingProxies) WaitReady(context.Context, string, map[string]string, t
 // TestGatewayDocuments: a gateway document is diffed and applied as a revision; a failed apply
 // drops it and the revision before keeps serving; the history says who applied what.
 func TestGatewayDocuments(t *testing.T) {
-	ctx := WithActor(context.Background(), "alice")
+	ctx := journal.WithActor(context.Background(), "alice")
 	home := t.TempDir()
 	store, err := filestore.Open(home)
 	if err != nil {

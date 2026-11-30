@@ -13,6 +13,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -25,7 +26,7 @@ type mounter struct {
 
 // mounters lists the workloads of a release that mount volume.
 func (s *Volumes) mounters(ctx context.Context, rel, volume string) ([]mounter, error) {
-	applied, err := s.store.ListResources(ctx, rel)
+	applied, err := s.Store.ListResources(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +68,11 @@ type scope struct {
 // that depends on them through dependsOn. The dependencies come from the current revision's
 // manifest (the applied specs leave dependsOn out); containers and specs from what is applied.
 func (s *Volumes) scopeOf(ctx context.Context, rel string, ms []mounter, writers bool) (scope, error) {
-	r, err := s.store.GetRelease(ctx, rel)
+	r, err := s.Store.GetRelease(ctx, rel)
 	if err != nil {
 		return scope{}, err
 	}
-	rev, err := s.store.GetRevision(ctx, rel, r.CurrentRevision)
+	rev, err := s.Store.GetRevision(ctx, rel, r.CurrentRevision)
 	if err != nil {
 		return scope{}, err
 	}
@@ -79,7 +80,7 @@ func (s *Volumes) scopeOf(ctx context.Context, rel string, ms []mounter, writers
 	if err != nil {
 		return scope{}, err
 	}
-	applied, err := s.store.ListResources(ctx, rel)
+	applied, err := s.Store.ListResources(ctx, rel)
 	if err != nil {
 		return scope{}, err
 	}
@@ -192,7 +193,7 @@ func (s *Volumes) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writ
 		if err != nil {
 			return nil, err
 		}
-		s.log.Info("volume backup", "release", req.Release, "volume", req.Volume, "user", actorOf(ctx))
+		s.Log.Info("volume backup", "release", req.Release, "volume", req.Volume, "user", journal.ActorOf(ctx))
 		return res, s.write(ctx, req, ms[0], w)
 	}
 	dir := homedir.Layout(s.home).Tmp()
@@ -223,7 +224,7 @@ func (s *Volumes) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writ
 // stopped copies req.Volume to w with the workloads writing to it, and those that depend on them,
 // stopped, as an operation holding the release; they run again before it returns.
 func (s *Volumes) stopped(ctx context.Context, req VolumeBackupRequest, w io.Writer, res *VolumeResult, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) (err error) {
-	unlock, err := s.locks.lock(ctx, req.Release)
+	unlock, err := s.Locks.Lock(ctx, req.Release)
 	if err != nil {
 		return err
 	}
@@ -236,17 +237,17 @@ func (s *Volumes) stopped(ctx context.Context, req VolumeBackupRequest, w io.Wri
 	if err != nil {
 		return err
 	}
-	rel, err := s.store.GetRelease(ctx, req.Release)
+	rel, err := s.Store.GetRelease(ctx, req.Release)
 	if err != nil {
 		return err
 	}
-	op, err := s.begin(ctx, req.Release, release.OpVolumeBackup, rel.CurrentRevision, false, release.Options{BackupVolume: req.Volume})
+	op, err := s.Begin(ctx, req.Release, release.OpVolumeBackup, rel.CurrentRevision, false, release.Options{BackupVolume: req.Volume})
 	if err != nil {
 		return err
 	}
-	defer func() { op.Downtime = res.Downtime; s.finish(ctx, op, err) }()
+	defer func() { op.Downtime = res.Downtime; s.Finish(ctx, op, err) }()
 	rt := s.rt
-	began := s.now()
+	began := s.Now()
 	res.Stopped, err = stop(ctx, rt, sc, emit)
 	if err == nil {
 		emit(resource.KindVolume, req.Volume, deployment.PhaseCreate, "copying")
@@ -255,7 +256,7 @@ func (s *Volumes) stopped(ctx context.Context, req VolumeBackupRequest, w io.Wri
 	// The workloads run again also when the client went away mid-copy (Ctrl-C): that stops the copy only.
 	err = errors.Join(err, s.start(context.WithoutCancel(ctx), rt, sc, res.Stopped, emit))
 	if len(res.Stopped) > 0 {
-		res.Downtime = s.now().Sub(began)
+		res.Downtime = s.Now().Sub(began)
 	}
 	return err
 }
@@ -283,7 +284,7 @@ func (s *Volumes) Restore(ctx context.Context, req VolumeRestoreRequest, r io.Re
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := s.locks.lock(ctx, req.Release)
+	unlock, err := s.Locks.Lock(ctx, req.Release)
 	if err != nil {
 		_ = os.Remove(from)
 		return nil, err
@@ -296,7 +297,7 @@ func (s *Volumes) Restore(ctx context.Context, req VolumeRestoreRequest, r io.Re
 // UndoRestore puts back the files req.Volume had before its last restore, the way a restore does.
 // It keeps no restore point of its own, and the restore point stays.
 func (s *Volumes) UndoRestore(ctx context.Context, release, volume string, progress func(deployment.Event)) (*VolumeResult, error) {
-	unlock, err := s.locks.lock(ctx, release)
+	unlock, err := s.Locks.Lock(ctx, release)
 	if err != nil {
 		return nil, err
 	}
@@ -352,15 +353,15 @@ func (s *Volumes) restore(ctx context.Context, in restoreInput, emit func(kind r
 		return nil, err
 	}
 	rel, sc := p.rel, p.sc
-	op, err := s.begin(ctx, in.Release, release.OpVolumeRestore, rel.CurrentRevision, resumed, release.Options{Restore: &release.RestoreOptions{
+	op, err := s.Begin(ctx, in.Release, release.OpVolumeRestore, rel.CurrentRevision, resumed, release.Options{Restore: &release.RestoreOptions{
 		Volume: in.Volume, From: in.From, Name: in.Name, Merge: in.Merge, NoRestorePoint: in.NoRestorePoint, Undo: in.Undo}})
 	if err != nil {
 		return nil, err
 	}
 	begun = true
-	defer func() { op.Downtime = res.Downtime; s.finish(ctx, op, err) }()
+	defer func() { op.Downtime = res.Downtime; s.Finish(ctx, op, err) }()
 	rt := s.rt
-	began := s.now()
+	began := s.Now()
 	defer func() {
 		if errors.Is(err, errWrite) {
 			err = s.keepStopped(ctx, rel, in, res, err)
@@ -368,7 +369,7 @@ func (s *Volumes) restore(ctx context.Context, in restoreInput, emit func(kind r
 		}
 		err = errors.Join(err, s.start(ctx, rt, sc, res.Stopped, emit))
 		if len(res.Stopped) > 0 {
-			res.Downtime = s.now().Sub(began)
+			res.Downtime = s.Now().Sub(began)
 		}
 		if errors.Is(err, ErrNotReady) {
 			err = fmt.Errorf("volume %s of %s restored, but %w", in.Volume, in.Release, err)
@@ -412,7 +413,7 @@ func (s *Volumes) planRestore(ctx context.Context, in restoreInput, point bool) 
 	if err := s.checkBackup(in); err != nil {
 		return p, err
 	}
-	if p.rel, err = s.store.GetRelease(ctx, in.Release); err != nil {
+	if p.rel, err = s.Store.GetRelease(ctx, in.Release); err != nil {
 		return p, err
 	}
 	if !in.Merge {
@@ -440,7 +441,7 @@ func (s *Volumes) restorePoint(ctx context.Context, in restoreInput, op *release
 			return path, err
 		}
 		op.Steps = append(op.Steps, release.Step{Kind: resource.KindVolume, Name: in.Volume, Action: restorePointStep, Status: release.StepDone})
-		return path, s.store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps)
+		return path, s.Store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps)
 	case in.pointTaken:
 		return restorePointPath(s.home, in.Release, in.Volume), nil
 	case !in.Undo:
@@ -474,7 +475,7 @@ func toEvent(emit func(kind resource.Kind, name string, phase deployment.Phase, 
 // recreatePlan is what emptying the volume recreates: its Docker volume as applied, and the
 // workloads mounting it as applied, with their revisions' files.
 func (s *Volumes) recreatePlan(ctx context.Context, rel, volume string) (ports.VolumeRequest, []deployment.Mounter, error) {
-	applied, err := s.store.ListResources(ctx, rel)
+	applied, err := s.Store.ListResources(ctx, rel)
 	if err != nil {
 		return ports.VolumeRequest{}, nil, err
 	}
@@ -509,7 +510,7 @@ func (s *Volumes) recreatePlan(ctx context.Context, rel, volume string) (ports.V
 // revisionFiles materializes a revision's Config and Secret files again (they are its own: the
 // containers of that revision mount them) and returns where they are.
 func (s *Volumes) revisionFiles(ctx context.Context, rel string, revision int) (map[deployment.Key]string, error) {
-	rev, err := s.store.GetRevision(ctx, rel, revision)
+	rev, err := s.Store.GetRevision(ctx, rel, revision)
 	if err != nil {
 		return nil, fmt.Errorf("revision %d: %w", revision, err)
 	}
@@ -527,12 +528,12 @@ func (s *Volumes) revisionFiles(ctx context.Context, rel string, revision int) (
 // written, so its workloads stay stopped and the release is paused, which keeps the reconciler from
 // starting them, as an interrupted restore that cannot be finished does (resumeRestore).
 func (s *Volumes) keepStopped(ctx context.Context, rel release.Release, in restoreInput, res *VolumeResult, err error) error {
-	rel.Paused, rel.UpdatedAt = true, s.now()
+	rel.Paused, rel.UpdatedAt = true, s.Now()
 	again := "restore it again"
 	if res.RestorePoint != "" || in.Undo {
 		again += fmt.Sprintf(" (or 'karga volume undo-restore %s %s')", in.Release, in.Volume)
 	}
 	err = fmt.Errorf("%w; volume %s may be empty or half written, so %s stay stopped and %s is paused: %s, then 'karga resume %s'",
 		err, in.Volume, strings.Join(res.Stopped, ", "), in.Release, again, in.Release)
-	return errors.Join(err, s.store.SaveRelease(context.WithoutCancel(ctx), rel))
+	return errors.Join(err, s.Store.SaveRelease(context.WithoutCancel(ctx), rel))
 }

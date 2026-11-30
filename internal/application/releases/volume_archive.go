@@ -38,8 +38,8 @@ func (s *Volumes) write(ctx context.Context, req VolumeBackupRequest, src mounte
 	rt := s.rt
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
-	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.path, Created: s.now().UTC()})
-	if err := tw.WriteHeader(&tar.Header{Name: backupManifest, Mode: 0o600, Size: int64(len(man)), ModTime: s.now()}); err != nil {
+	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.path, Created: s.Now().UTC()})
+	if err := tw.WriteHeader(&tar.Header{Name: backupManifest, Mode: 0o600, Size: int64(len(man)), ModTime: s.Now()}); err != nil {
 		return err
 	}
 	if _, err := tw.Write(man); err != nil {
