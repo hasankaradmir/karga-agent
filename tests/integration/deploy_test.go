@@ -1,6 +1,6 @@
 //go:build integration
 
-// Package integration deploys the example packages on a real Docker Engine (tech design §19.3).
+// Package integration deploys the example packages on a real Docker Engine (docs/design.md §11).
 package integration
 
 import (

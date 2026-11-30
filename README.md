@@ -1,6 +1,6 @@
 # karga-agent
 
-The server of [karga](https://github.com/hasankaradmir/karga-cli), package management for containers
+The per-host agent of [karga](https://github.com/hasankaradmir/karga-cli), package management for containers
 on a **single host** without Kubernetes. karga-agent owns the state (YAML files), talks to Docker,
 runs installs, upgrades and rollbacks, and keeps every release running as declared: it repairs
 removed, stopped, unhealthy or hand-changed containers. The **karga** CLI is its client on a local
@@ -9,7 +9,7 @@ unix socket; both use the API of [karga-sdk](https://github.com/hasankaradmir/ka
 How to use karga (packages, resources, commands): the CLI's
 [README](https://github.com/hasankaradmir/karga-cli#readme) and
 [USAGE.md](https://github.com/hasankaradmir/karga-cli/blob/master/USAGE.md). This repository is about
-running the server.
+running karga-agent.
 
 ## Requirements
 
@@ -41,7 +41,7 @@ unit file is `deploy/systemd/karga-agent.service`.
 
 ```console
 $ systemctl status karga-agent
-$ journalctl -u karga-agent -f          # the server's log, one line per operation with its user
+$ journalctl -u karga-agent -f          # karga-agent's log, one line per operation with its user
 ```
 
 ## Running it
@@ -58,11 +58,11 @@ $ journalctl -u karga-agent -f          # the server's log, one line per operati
   `info`, the default, `warn` or `error`). It logs to stderr (the journal), with every
   secret value it knows masked: each operation's start and its end with status and duration (a
   failed one at `warn`, with its error: `journalctl -u karga-agent -p warning` finds them). It
-  waits up to 30 seconds for Docker to answer when it starts. One server owns a `KARGA_HOME`.
-- **Compatibility:** the API has no version until the first release: build the CLI and the server
-  with the same karga-sdk. A server refuses a request it does not know as incompatible.
-- **Operations** run in the server: a client that goes away (Ctrl-C) does not stop them. Operations
-  on one release run one after the other, from planning to the end. On `systemctl stop` the server
+  waits up to 30 seconds for Docker to answer when it starts. One karga-agent owns a `KARGA_HOME`.
+- **Compatibility:** the API has no version until the first release: build the CLI and karga-agent
+  with the same karga-sdk. karga-agent refuses a request it does not know as incompatible.
+- **Operations** run in karga-agent: a client that goes away (Ctrl-C) does not stop them. Operations
+  on one release run one after the other, from planning to the end. On `systemctl stop` karga-agent
   waits up to `--shutdown-grace` (5 minutes) for running operations (the unit's `TimeoutStopSec` allows it);
   open `logs -f` streams and `exec` sessions end at once, and a second signal exits without
   waiting. When it starts it removes what an earlier process left under `tmp` and `restores`. Killed in
@@ -74,7 +74,7 @@ $ journalctl -u karga-agent -f          # the server's log, one line per operati
   default (`CHOWN`, `NET_BIND_SERVICE`, `SETUID`, ...; usually after `capDrop: [ALL]`). Others give
   a container power over the host and are refused unless the administrator allows them:
   `--allow-capabilities NET_ADMIN,SYS_PTRACE` (`ALL` allows any).
-- **Repairs:** on Docker events and every reconcile interval the server brings each release back to
+- **Repairs:** on Docker events and every reconcile interval karga-agent brings each release back to
   its current revision, without a new revision; `karga pause <release>` stops that for maintenance.
 
 ## Operating karga-agent
@@ -83,9 +83,9 @@ $ journalctl -u karga-agent -f          # the server's log, one line per operati
   and the unit, and restarts the service only if either changed; the restart waits for running
   operations (up to `--shutdown-grace`), and open `logs -f` and `exec` sessions end. Read the
   CHANGELOG first, and update the CLI from the same karga-sdk: the API has no version.
-- **Go back to an older version:** back up `$KARGA_HOME` first (below). An older karga-agent
+- **Go back to an older build:** back up `$KARGA_HOME` first (below). An older karga-agent
   refuses state written by a newer one in another format; restore the backup taken before the
-  update, then install the older version.
+  update, then install the older build.
 - **Remove karga:** uninstall the releases first (`karga uninstall <release>`, `--delete-volumes`
   for their data); the gateway goes with the last exposure. Then:
 
@@ -151,7 +151,7 @@ $ journalctl -u karga-agent -f          # the server's log, one line per operati
 
 karga runs two kinds of Envoy (Envoy 1.36.13 distroless, pinned by digest, about 150MB, one worker
 thread, about 15MB RAM each, limited to 128Mi, 0.5 CPU and 256 processes). Envoy updates ship with
-karga releases; a new image recreates the gateway and the release proxies on the next apply, a short
+new karga-agent builds; a new image recreates the gateway and the release proxies on the next apply, a short
 interruption. `KARGA_PROXY_IMAGE` overrides the image.
 
 - **Release proxy** (`<release>-karga-proxy-<hash>`, one per release with Services): answers to the release's
@@ -228,8 +228,8 @@ Secrets (and what mounts them) once more on its next upgrade.
   travel from the CLI over the socket). Its only capability is `CAP_NET_BIND_SERVICE`: before the
   gateway takes a listener's port it binds it for a moment to see that it is free, also below 1024.
 - Packages cannot open ports: workloads publish nothing, and only the gateway's listeners, which the
-  host's administrator defines, are reachable from outside, on `127.0.0.1` unless `karga gateway set
-  listen` says otherwise.
+  host's administrator defines, are reachable from outside, on `127.0.0.1` unless the gateway
+  document's `listen` says otherwise.
 - Containers are never privileged and never join the host PID, network or IPC namespaces, except the
   gateway, which uses the host network (see above). Release proxies run as the karga user. Proxy and
   gateway configuration and admin sockets are in `0700` directories under `$KARGA_HOME/proxies/` and
@@ -255,11 +255,11 @@ make lint               # golangci-lint
 make test-integration   # Linux with Docker: adapter contract and deployments
 make test-e2e           # Linux with Docker: builds karga-agent and the CLI, runs the lifecycle
 make scenario           # Linux with Docker: the real-run scenario (scripts/scenario.sh)
-make test-linux         # both in a Linux VM (OrbStack or Lima; KARGA_VM names it, default karga-linux)
+make test-linux         # integration and e2e tests in a Linux VM (OrbStack or Lima; KARGA_VM names it, default karga-linux)
 ```
 
 `make scenario` drives the built binaries through what a user does: a replace upgrade, a volume
-backup, restore and undo-restore, repairs, a rollback, a server killed mid-upgrade and its resume,
+backup, restore and undo-restore, repairs, a rollback, karga-agent killed mid-upgrade and its resume,
 the host gateway, gateway documents and uninstalls, and leaves nothing behind. Run it before a
 merge that changes behavior; from macOS, `make test-linux TARGETS=scenario`.
 

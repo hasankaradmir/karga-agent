@@ -1,5 +1,5 @@
 // Package reconciler decides when karga-agent reconciles a release: on Docker events, on a timer
-// and when told to. What a reconciliation does is releases.Lifecycle.Repair.
+// and when told to. What a reconciliation does is releases.Repairs.Repair.
 package reconciler
 
 import (

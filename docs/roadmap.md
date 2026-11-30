@@ -20,9 +20,9 @@ What karga does not do yet, what it does with known limits, and the open questio
 | Log shipping | A Docker log driver per workload (journald, syslog, fluentd); today logs rotate in json-file and are read with `karga logs`. |
 | `karga doctor` | One command checking the Docker version, gateway support, `KARGA_HOME` permissions, ports 80/443 and the Envoy image. |
 | Remote management | The API is on a local unix socket only; managing another host means logging in to it. |
-| Private registries | Image pulls are anonymous today. Credentials would come from the server user's Docker login (`sudo -u karga docker login <host>`) and be passed with each pull. |
+| Private registries | Image pulls are anonymous today. Credentials would come from the karga user's Docker login (`sudo -u karga docker login <host>`) and be passed with each pull. |
 | Encrypted secret store | Values that are not `writeOnly` are stored as written. |
-| UDP | Services carry TCP only. TCP backends see the client address only with a listener's `--proxy-protocol` (HTTP and HTTPS listeners pass `x-forwarded-for`). |
+| UDP | Services carry TCP only. TCP backends see the client address only with a listener's `proxyProtocol` option (HTTP and HTTPS listeners pass `x-forwarded-for`). |
 | Network policy | Workloads of a release on the same network can reach each other by IP; only Service names are resolved. |
 | Services across releases | A Service is reachable only inside its release; other releases go through the gateway. |
 | Podman adapter | REST API or Quadlet; the runtime contract suite defines what it must do. It also needs the gateway and release proxy to work with it. |
@@ -40,7 +40,7 @@ What karga does not do yet, what it does with known limits, and the open questio
 
 ## Known limitations
 
-- **One karga-agent per host.** The gateway is shared by the host: a server whose `KARGA_HOME`
+- **One karga-agent per host.** The gateway is shared by the host: a karga-agent whose `KARGA_HOME`
   is not the gateway's refuses to expose anything (and never removes the other's gateway); remove
   it with Docker when moving to another home
   (`docker rm -f $(docker ps -aq --filter label=io.karga.component=gateway)`).
@@ -64,7 +64,7 @@ What karga does not do yet, what it does with known limits, and the open questio
   a volume has one restore point.
 - **Anonymous volumes** (image `VOLUME` paths no Volume covers) move to the new container on
   upgrades, but `uninstall` deletes them and `volume backup` cannot reach them; karga warns.
-- **Backups** of the state are copies of `$KARGA_HOME` with the server stopped; copy `state.key`
+- **Backups** of the state are copies of `$KARGA_HOME` with karga-agent stopped; copy `state.key`
   with it, or every Secret is applied once more after a restore.
 - **Secrets** that are not marked `writeOnly` in the schema are stored as written in the state.
 - **Images** are pulled anonymously.
@@ -78,7 +78,7 @@ What karga does not do yet, what it does with known limits, and the open questio
 | Access to the Docker socket is root-equivalent. | Documented; containers are never privileged; `no-new-privileges` by default. |
 | The gateway runs as root (to bind low ports in the host namespace). | Every capability but `NET_BIND_SERVICE` and `DAC_OVERRIDE` is dropped, `no-new-privileges`, digest-pinned image. |
 | A failed recreate leaves the workload down. | Pre-flight checks and image pulls happen before anything stops; the plan says recreate; replace where possible; `rollback`. |
-| An interrupted operation leaves a release locked or half applied. | Operations run in karga-agent, independent of the client; a restarted server resumes the ones it left; `--force` aborts one an earlier process left; interrupted replaces are repaired before the next plan. |
+| An interrupted operation leaves a release locked or half applied. | Operations run in karga-agent, independent of the client; a restarted karga-agent resumes the ones it left; `--force` aborts one an earlier process left; interrupted replaces are repaired before the next plan. |
 | A Podman adapter may not fit the Docker-shaped capability model. | The contract suite and capabilities are runtime-agnostic. |
 
 ## Open questions

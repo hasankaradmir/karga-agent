@@ -48,7 +48,7 @@ jobs:
         if: failure()
         run: |
           docker ps -a
-          docker logs karga-gateway 2>&1 | tail -50 || true
+          for c in $(docker ps -aq --filter label=io.karga.component=gateway); do docker logs "$c" 2>&1 | tail -50; done || true
 
   e2e:
     runs-on: ubuntu-latest
@@ -56,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # The e2e tests drive the karga CLI, built from its repository's master. The repository
-      # variable KARGA_CLI_REF pins another ref; it must use the same API major as this server.
+      # variable KARGA_CLI_REF pins another ref; it must be built with the same karga-sdk as karga-agent.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: hasankaradmir/karga-cli

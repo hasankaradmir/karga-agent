@@ -30,11 +30,11 @@ karga CLI, and karga-sdk, the Go module both use. **karga-agent** owns the state
 runtime; it serves the release operations on a local unix socket (`/run/karga/karga.sock`, HTTP and
 JSON, no remote API). The **karga** CLI is its client: it packs packages and values files and sends
 them, and streams progress, logs, `exec` (an upgraded connection carrying frames) and backups. Only
-`create`, `lint`, `template` and `show` work without the server. The API is karga-sdk's `api`: a
-`Backend` interface that `internal/adapters/socketapi`'s `Backend` implements on the server (mapping it to the
-release service) and `api.Client` in the CLI, the HTTP handler and the client. Each endpoint takes
-its own request type, which the handler validates (release names are DNS labels that do not start
-with `karga`) before the backend sees it. The API has no version:
+`create`, `lint`, `template` and `show` work without karga-agent. The API is karga-sdk's `api`: a
+`Backend` interface that `internal/adapters/socketapi`'s `Backend` implements in karga-agent (mapping it to the
+release service) and `api.Client` in the CLI; the HTTP handler is `api/server`. Each request type
+carries only what its endpoints read, and the handler validates it (release names are DNS labels
+other than `karga` that do not start with `karga-`) before the backend sees it. The API has no version:
 the CLI and the server are built with the same karga-sdk, and the server refuses a field or
 endpoint it does not know (ADR-0014, D50). The server reads each client's user from the socket (`SO_PEERCRED`) and records it on the
 operations it starts.
@@ -116,7 +116,7 @@ internal/testing/fakeruntime    the in-memory Runtime the unit tests use
 internal/infrastructure/{logging,config}
 internal/{fsutil,home}  crash-safe writes, the KARGA_HOME layout
 
-karga-sdk: api (the wire contract: types, error kinds, Backend, client, HTTP handler),
+karga-sdk: api (the wire contract: types, error kinds, Backend, client), api/server (the HTTP handler),
 packages (the package engine and metadata), resource (the resource kinds); values, templates and
 archives are internal to it. The server keeps its own state model (internal/domain/release) and its
 own request and result types; only internal/adapters/socketapi knows the API and maps between them.
@@ -240,10 +240,10 @@ shows every changed field.
 
 ## 7. Applying
 
-`deployment.Execute`:
+`deployment.Env.Execute`:
 
-1. Pre-flight: runtime support, capabilities, host ports and routes (against other releases and
-   other processes); pulls every image before touching anything running.
+1. Pre-flight: runtime support, capabilities, exposures on gateway listeners (against other
+   releases and host processes); pulls every image before touching anything running.
 2. Materializes Config and Secret files under `$KARGA_HOME/releases/<release>/<revision>/`.
 3. Deletes removed workloads, then creates and updates resources in dependency order. Before a
    workload with `dependsOn`, the workloads changed so far are waited for, the release proxy is
@@ -339,7 +339,7 @@ Services is refused.
 - **Gateway** (`karga-gateway-<hash>`, one per host, host network, found by its label
   `io.karga.component=gateway`) is configured by the host's
   administrator (D40): a document of kind `Gateway` the user keeps and applies (`karga gateway
-  apply -f`), or the gateway commands. Each apply is a revision in `$KARGA_HOME/gateway-settings/`
+  apply -f`, `edit` or `rollback`, D47). Each apply is a revision in `$KARGA_HOME/gateway-settings/`
   (`<n>.yaml` and `history.yaml`: when, who, from what; the last 10 kept; the highest is in force).
   An apply is checked first (strict YAML, values, listeners in use, ports, risks needing
   confirmation, then Envoy's own `--mode validate` on the configuration as static resources, in a
@@ -374,7 +374,7 @@ Services is refused.
   the bytes through). They only rewrite the gateway's files.
 
 The gateway container is named after what it is made from (`karga-gateway-<8 hex>` of its
-`KARGA_HOME`, image and limits). When that changes (a karga version with a new Envoy, another
+`KARGA_HOME`, image and limits). When that changes (a karga-agent build with a new Envoy, another
 `KARGA_PROXY_IMAGE`) the gateway is handed over without an outage (D38): the new one starts with
 its own bootstrap and admin socket in `gateway/<hash>/` and binds the same ports, which every
 listener opens with `SO_REUSEPORT` (Envoy runs with `--disable-hot-restart`, whose socket two

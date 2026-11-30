@@ -1,6 +1,6 @@
 // Package gateway runs the host gateway (ADR-0011): one Envoy in the host network namespace that
-// serves the listeners the host's administrator defines and forwards to the release proxies'
-// loopback upstream ports. Packages only attach Services to listeners; they cannot open one.
+// serves the listeners the host's administrator defines and forwards to the release proxies
+// on the karga-edge network (D42). Packages only attach Services to listeners; they cannot open one.
 package gateway
 
 import (

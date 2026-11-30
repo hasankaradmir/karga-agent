@@ -3,8 +3,8 @@
 Report a vulnerability privately through GitHub: **Security → Report a vulnerability** on this
 repository. Do not open a public issue for it.
 
-Include what is affected (version or commit), how to reproduce it and what an attacker gains. You
-get an answer within a week. Fixes go to the latest release only.
+Include what is affected (the karga-agent and karga-sdk commits), how to reproduce it and what an
+attacker gains. You get an answer within a week. Fixes go to master.
 
 karga-agent is meant to be reached only through its local unix socket by members of the `karga`
 group, who are as powerful as the Docker socket's users (see the README's security notes). Reports

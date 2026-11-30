@@ -6,12 +6,12 @@
 
 - **Release lock.** An operation holds its release from reading its state (planning) to recording
   its end, inside the server process. A user's command waits for it (bounded by the request's
-  context: the client's, `api.ClientContext`, though the operation itself runs on one its going away
-  does not cancel); the reconciler tries it and skips a busy release. Entries of idle releases are
+  context: the client's, `server.ClientContext`; the operation itself runs on a context the client
+  going away does not cancel); the reconciler tries it and skips a busy release. Entries of idle releases are
   freed.
 - **Gateway lock.** Changes to the host gateway (what releases expose, its settings, the pre-flight
-  check of host ports and routes) run under one host-wide lock, and the check runs again under it
-  just before an exposure is written, so two releases cannot claim the same port or route.
+  check of exposures) run under one host-wide lock, and the check runs again under it just before
+  an exposure is written, so two releases cannot claim the same listener port, host or path.
 - **Operations.** Every mutating command records an operation, with its options (delete volumes,
   strategy, timeout, keep history), before it changes anything, and its steps as it goes. An
   operation whose process is gone blocks the release until it is resumed or aborted (`--force`).
