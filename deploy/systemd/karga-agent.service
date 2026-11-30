@@ -1,7 +1,7 @@
 # karga-agent: owns karga's state and talks to Docker; the karga CLI connects to its socket.
 # Members of the karga group may use the CLI. Install with KARGA_SYSTEMD=1 (see install.sh).
 [Unit]
-Description=karga server (releases, desired state and reconciliation)
+Description=karga agent (releases, desired state and reconciliation)
 Documentation=https://github.com/hasankaradmir/karga-agent
 # Wants, not Requires: a Docker that starts late or fails does not fail karga-agent's start for
 # good; karga-agent waits for it (it exits until Docker answers, and is restarted).

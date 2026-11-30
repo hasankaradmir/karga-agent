@@ -39,11 +39,6 @@ Built elsewhere, copy `dist/` and `scripts/install.sh` to the server host and ru
 with that path (`make dist` prints the line). `make build` alone produces `bin/karga-agent`; the
 unit file is `deploy/systemd/karga-agent.service`.
 
-karga-agent was called karga-server. On a host that runs it under the old name, the script stops and
-removes `karga-server.service` and its binary and starts `karga-agent`: the state
-(`/var/lib/karga`), the socket and the releases stay; operations recorded before keep the actor
-`karga-server`.
-
 ```console
 $ systemctl status karga-agent
 $ journalctl -u karga-agent -f          # the server's log, one line per operation with its user
