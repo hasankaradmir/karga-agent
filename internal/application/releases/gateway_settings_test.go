@@ -52,7 +52,7 @@ func TestGatewayDocuments(t *testing.T) {
 	host := &proxyops.Host{Proxies: px, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestApplyAtTheDiffsRevision(t *testing.T) {
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}

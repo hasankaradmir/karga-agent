@@ -6,6 +6,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: volume backup copies, kept uploads and restore points are behind `ports.VolumeFiles`
+  (homefs); the application layer has no KARGA_HOME path and no file call left (depguard and
+  forbidigo keep it so).
 - Code layout: the gateway's files (its directory, exposures, certificates, edge addresses, lock) and
   its settings revisions are behind `ports.GatewayFiles` and `ports.GatewaySettings` (homefs).
 - Code layout: the state key and the releases' files (revisions' Config and Secret files, proxy

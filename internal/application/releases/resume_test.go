@@ -268,7 +268,7 @@ func TestUninstallRemovesFilesLast(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true"))
-	edge := filepath.Join(e.svc.home, "edge.yaml")
+	edge := filepath.Join(e.home, "edge.yaml")
 	if data, _ := os.ReadFile(edge); !strings.Contains(string(data), "cache") {
 		t.Fatalf("no edge addresses for cache: %s", data)
 	}
@@ -276,7 +276,7 @@ func TestUninstallRemovesFilesLast(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache"}); err == nil {
 		t.Fatal("uninstall succeeded")
 	}
-	if _, err := os.Stat(filepath.Join(e.svc.home, "releases", "cache")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.home, "releases", "cache")); err != nil {
 		t.Fatalf("the release's files went though its container stays: %v", err)
 	}
 	delete(e.rt.Fail, "DeleteWorkload:cache-redis")

@@ -2,6 +2,8 @@ package ports
 
 import (
 	"context"
+	"io"
+	"os"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
@@ -95,10 +97,37 @@ type GatewaySettings interface {
 	RevertPending() (prev int, reverted bool, err error)
 }
 
+// VolumeFiles are the files volume operations keep: copies of backups on their way out, uploaded
+// backups an interrupted restore finishes from, and the restore points a restore leaves.
+type VolumeFiles interface {
+	// BackupCopy creates a private file for a backup on its way to the client; the caller closes
+	// it and removes it (Remove).
+	BackupCopy() (*os.File, error)
+	// Keep copies an uploaded backup where an interrupted restore finds it again, and returns its
+	// path.
+	Keep(r io.Reader) (string, error)
+	// Open opens a kept backup or a restore point; Exists reports whether one is there, Size how
+	// large it is; Remove removes it (a missing one is fine).
+	Open(path string) (io.ReadSeekCloser, error)
+	Exists(path string) bool
+	Size(path string) (int64, error)
+	Remove(path string) error
+	// RestorePoint is where a restore keeps the previous files of vol of rel. SaveRestorePoint
+	// writes it with write, replacing the last one only once the copy is complete;
+	// RemoveRestorePoints removes rel's.
+	RestorePoint(rel, vol string) string
+	SaveRestorePoint(rel, vol string, write func(io.Writer) error) (string, error)
+	RemoveRestorePoints(rel string) error
+	// FreeSpace is how many bytes can still be written where these files are kept, Where.
+	FreeSpace() (uint64, error)
+	Where() string
+}
+
 // Files are the file ports as the composition root wires them.
 type Files struct {
 	Keys            KeyStore
 	Releases        ReleaseFiles
 	Gateway         GatewayFiles
 	GatewaySettings GatewaySettings
+	Volumes         VolumeFiles
 }

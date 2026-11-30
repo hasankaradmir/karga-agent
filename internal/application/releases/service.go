@@ -89,12 +89,12 @@ type Containers struct{ *core }
 type core struct {
 	*journal.Journal
 	// env plans and applies deployments on this host; gw is the host gateway.
-	env    *deployment.Env
-	gw     *gateway.Gateway
-	rt     ports.Runtime
-	home   string
-	files  ports.ReleaseFiles
-	redact func(string) // registers secret values with the log redactor
+	env      *deployment.Env
+	gw       *gateway.Gateway
+	rt       ports.Runtime
+	files    ports.ReleaseFiles
+	volFiles ports.VolumeFiles
+	redact   func(string) // registers secret values with the log redactor
 	// notify is told the name of a release an install, upgrade or rollback changed.
 	notify func(name string)
 
@@ -109,8 +109,6 @@ type Deps struct {
 	Runtime ports.Runtime
 	// Host is where deployments run: its proxies and network.
 	Host *proxyops.Host
-	// Home is $KARGA_HOME (the gateway's and the volumes' files, until they have ports of their own).
-	Home string
 	// Files are the files under KARGA_HOME besides the state: the digest key, the revisions' Config
 	// and Secret files, the release proxies' and the gateway's files.
 	Files ports.Files
@@ -141,7 +139,7 @@ func New(d Deps) (*Service, error) {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	env := deployment.NewEnv(d.Host, deployment.EnvConfig{Home: d.Home, Files: d.Files, DigestKey: key, Redact: d.Redact, AllowedCaps: d.AllowedCaps, Log: d.Log})
+	env := deployment.NewEnv(d.Host, deployment.EnvConfig{Files: d.Files, DigestKey: key, Redact: d.Redact, AllowedCaps: d.AllowedCaps, Log: d.Log})
 	// Watchers get operations as stored: published below the masking, never with a secret in them.
 	broker := &events.Broker{}
 	d.Store = events.Publishing(d.Store, broker)
@@ -152,10 +150,10 @@ func New(d Deps) (*Service, error) {
 		d.Notify = func(string) {}
 	}
 	c := &core{Journal: &journal.Journal{Store: d.Store, Log: d.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname},
-		env: env, gw: gateway.New(d.Runtime, d.Host, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases}).WithLog(d.Log), rt: d.Runtime, home: d.Home, files: d.Files.Releases, redact: d.Redact,
+		env: env, gw: gateway.New(d.Runtime, d.Host, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases}).WithLog(d.Log), rt: d.Runtime, files: d.Files.Releases, volFiles: d.Files.Volumes, redact: d.Redact,
 		notify: d.Notify}
 	life := &Lifecycle{c}
-	vols := volumes.New(volumes.Deps{Journal: c.Journal, Runtime: c.rt, Env: c.env, Home: c.home, Redact: c.redact, Secrets: c})
+	vols := volumes.New(volumes.Deps{Journal: c.Journal, Runtime: c.rt, Env: c.env, Files: d.Files.Volumes, Redact: c.redact, Secrets: c})
 	return &Service{Lifecycle: life, Repairs: &Repairs{c}, Recovery: &Recovery{c, life, vols}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: vols,
 		Gateway: gatewaysettings.New(c.gw, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases}, c.rt, c.Log, journal.ActorOf), core: c, events: broker}, nil
 }

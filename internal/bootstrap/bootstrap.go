@@ -111,7 +111,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		notify = nil
 	}
 	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt,
-		Host: host, Home: cfg.Home, Files: homefs.Files(cfg.Home), Redact: redact, Mask: mask, Log: cfg.Log, AllowedCaps: cfg.AllowedCaps, Notify: notify})
+		Host: host, Files: homefs.Files(cfg.Home), Redact: redact, Mask: mask, Log: cfg.Log, AllowedCaps: cfg.AllowedCaps, Notify: notify})
 	if err != nil {
 		_ = store.Close()
 		unlock()
