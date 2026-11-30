@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
+
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 )
 
 func cfgRes(name string, files map[string]string) resource.Resource {
@@ -42,7 +44,7 @@ func TestMaterialize(t *testing.T) {
 	base := filepath.Join(home, "releases", "web", "3")
 	cfgDir := filepath.Join(base, "configs", "redis-config")
 	secDir := filepath.Join(base, "secrets", "db")
-	if paths[Key{resource.KindConfig, "redis-config"}] != cfgDir || paths[Key{resource.KindSecret, "db"}] != secDir || len(paths) != 2 {
+	if paths[planning.Key{Kind: resource.KindConfig, Name: "redis-config"}] != cfgDir || paths[planning.Key{Kind: resource.KindSecret, Name: "db"}] != secDir || len(paths) != 2 {
 		t.Fatalf("paths: %v", paths)
 	}
 	if b, _ := os.ReadFile(filepath.Join(secDir, "password")); string(b) != "hunter2" {
@@ -112,18 +114,18 @@ func TestEnvironmentFromSecret(t *testing.T) {
 		Image: "busybox:1.37", Environment: map[string]string{"MODE": "prod"},
 		EnvironmentFrom: []resource.EnvFrom{{Name: "DB_PASSWORD", Secret: "db", Key: "password"}},
 	}}
-	specs := func(password string) (map[Key]string, string, string) {
+	specs := func(password string) (map[planning.Key]string, string, string) {
 		t.Helper()
 		rs := []resource.Resource{secretRes("db", map[string]string{"password": password}), w}
 		paths, err := Materialize(home, "web", 1, rs, func(string) {})
 		if err != nil {
 			t.Fatal(err)
 		}
-		applied, err := testEnv.specs(rs)
+		applied, err := planning.Specs(rs, testEnv.Digest)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := applied[Key{resource.KindWorkload, "app"}]
+		a := applied[planning.Key{Kind: resource.KindWorkload, Name: "app"}]
 		return paths, a.Digest, string(a.Spec)
 	}
 	paths, d1, spec := specs("s3cret")

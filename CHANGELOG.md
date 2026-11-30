@@ -6,6 +6,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: planning is domain code (`internal/domain/planning`: digests, diff, order, update
+  strategy, the release proxy's spec; `planning.Make`), runtime names are `release.RuntimeName` and
+  `release.WorkloadName`; the domain may not import ports, use cases, adapters or files (depguard).
 - Code layout: `internal/server` is split into the composition root (`internal/bootstrap`) and the
   API adapter (`internal/adapters/socketapi`), the only package that knows karga-sdk/api.
 - Code layout: the Envoy and host-network adapters moved to `internal/adapters` (from

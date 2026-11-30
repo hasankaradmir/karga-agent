@@ -1,4 +1,4 @@
-package proxyops
+package release
 
 import "testing"
 

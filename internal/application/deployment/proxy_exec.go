@@ -14,6 +14,8 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
+	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -69,7 +71,7 @@ func proxyClusters(svcs services, workload string) []string {
 // proxyConfig listens on every service port and routes it to the backend alias of the container
 // running the service's workload (override names another alias per workload, for a replace). A
 // service whose workload has no container yet is left out until it has one.
-func proxyConfig(ctx context.Context, rt ports.Runtime, plan Plan, svcs services, override map[string]string) ports.ProxyConfig {
+func proxyConfig(ctx context.Context, rt ports.Runtime, plan planning.Plan, svcs services, override map[string]string) ports.ProxyConfig {
 	var cfg ports.ProxyConfig
 	for _, n := range svcs.names() {
 		s := svcs.svc[n]
@@ -79,11 +81,11 @@ func proxyConfig(ctx context.Context, rt ports.Runtime, plan Plan, svcs services
 		}
 		alias, ok := override[s.Workload]
 		if !ok {
-			rev, err := revisionOf(ctx, rt, plan.containers(s.Workload))
+			rev, err := revisionOf(ctx, rt, plan.Containers(s.Workload))
 			if err != nil {
 				continue
 			}
-			alias = BackendAlias(s.Workload, rev)
+			alias = planning.BackendAlias(s.Workload, rev)
 		}
 		for _, p := range s.Ports {
 			port, ok := svcs.target(n, p)
@@ -104,7 +106,7 @@ func (e *Env) writeProxy(ctx context.Context, rt ports.Runtime, req ExecRequest,
 
 // exposeRoutes is what the release exposes on the gateway, written next to the proxy's
 // configuration for the gateway to read.
-func exposeRoutes(svcs services, paths map[Key]string) []gateway.Route {
+func exposeRoutes(svcs services, paths map[planning.Key]string) []gateway.Route {
 	var out []gateway.Route
 	for _, n := range svcs.names() {
 		s := svcs.svc[n]
@@ -115,7 +117,7 @@ func exposeRoutes(svcs services, paths map[Key]string) []gateway.Route {
 			}
 			r := gateway.Route{Service: n, Port: p.Port, Listener: e.Listener, Host: e.Host, Path: e.Path, PathType: e.PathType, To: e.To}
 			if e.TLS != nil {
-				r.TLSSecret, r.CertDir = e.TLS.Secret, paths[Key{resource.KindSecret, e.TLS.Secret}]
+				r.TLSSecret, r.CertDir = e.TLS.Secret, paths[planning.Key{Kind: resource.KindSecret, Name: e.TLS.Secret}]
 			}
 			out = append(out, r)
 		}
@@ -126,11 +128,11 @@ func exposeRoutes(svcs services, paths map[Key]string) []gateway.Route {
 // proxyRequest is the release's Envoy container. It runs as the karga user so it can read its 0700
 // directory and karga can reach its admin socket. It joins its first network at creation; the
 // others are connected with their own aliases (connectProxy).
-func (e *Env) proxyRequest(req ExecRequest, name string, spec ProxySpec, dir, edgeIP string) (ports.WorkloadRequest, error) {
+func (e *Env) proxyRequest(req ExecRequest, name string, spec planning.ProxySpec, dir, edgeIP string) (ports.WorkloadRequest, error) {
 	rel := req.Release
 	wr := ports.WorkloadRequest{
 		Name:    name,
-		Labels:  labels(rel, req.Revision, KindProxy, ProxyResource),
+		Labels:  labels(rel, req.Revision, planning.KindProxy, planning.ProxyResource),
 		Image:   spec.Image,
 		Command: e.host.Proxies.Command(proxyInstance(rel, name)),
 		User:    req.ProxyUser,
@@ -147,14 +149,14 @@ func (e *Env) proxyRequest(req ExecRequest, name string, spec ProxySpec, dir, ed
 		LogMaxFiles:     resource.DefaultLogMaxFiles,
 	}
 	if nets := sortedNetworks(spec); len(nets) > 0 {
-		wr.Networks, wr.Aliases = []string{proxyops.RuntimeName(rel, nets[0])}, spec.Networks[nets[0]]
+		wr.Networks, wr.Aliases = []string{release.RuntimeName(rel, nets[0])}, spec.Networks[nets[0]]
 	}
 	// It publishes nothing: the gateway reaches it at its edge address (D42).
 	wr.Labels[gateway.LabelEdgeIP] = edgeIP
 	return wr, nil
 }
 
-func sortedNetworks(spec ProxySpec) []string {
+func sortedNetworks(spec planning.ProxySpec) []string {
 	var out []string
 	for n := range spec.Networks {
 		out = append(out, n)
@@ -166,7 +168,7 @@ func sortedNetworks(spec ProxySpec) []string {
 // createProxy writes the configuration for what runs now and starts the release proxy c names, next
 // to the one it replaces if any (both serve the same files; each has its own admin socket). A
 // container of that name left by an interrupted operation is removed first.
-func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, c Change, svcs services, owned map[string]bool) error {
+func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, c planning.Change, svcs services, owned map[string]bool) error {
 	if err := e.writeProxy(ctx, rt, req, svcs, nil); err != nil {
 		return err
 	}
@@ -201,7 +203,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 		return err
 	}
 	for _, n := range sortedNetworks(*c.Proxy)[1:] {
-		if err := rt.ConnectNetwork(ctx, wr.Name, proxyops.RuntimeName(req.Release, n), c.Proxy.Networks[n], ""); err != nil {
+		if err := rt.ConnectNetwork(ctx, wr.Name, release.RuntimeName(req.Release, n), c.Proxy.Networks[n], ""); err != nil {
 			return err
 		}
 	}
@@ -212,7 +214,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 }
 
 // removeProxy deletes a proxy container; with dropConfig the release's proxy files go too.
-func removeProxy(ctx context.Context, rt ports.Runtime, home, rel string, c Change, dropConfig bool) error {
+func removeProxy(ctx context.Context, rt ports.Runtime, home, rel string, c planning.Change, dropConfig bool) error {
 	if err := removeProxyContainer(ctx, rt, home, rel, c.Applied.RuntimeName); err != nil {
 		return err
 	}
@@ -267,7 +269,7 @@ func (e *Env) routedTo(ctx context.Context, rt ports.Runtime, rel, name, next st
 	}
 	eps, _ := e.host.Proxies.Endpoints(ProxyDir(e.home, rel))
 	for _, ep := range eps {
-		if strings.HasPrefix(ep, BackendAlias(name, rev)+":") {
+		if strings.HasPrefix(ep, planning.BackendAlias(name, rev)+":") {
 			return true
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
 )
@@ -146,11 +147,11 @@ func TestContainerClash(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	plan := Plan{Changes: []Change{
-		{Summary: Summary{Kind: resource.KindWorkload, Name: "app", Action: ActionCreate}, RuntimeName: "a-app-111111"},
-		{Summary: Summary{Kind: resource.KindWorkload, Name: "db", Action: ActionUpdate}, RuntimeName: "a-db-222222"},
-		{Summary: Summary{Kind: resource.KindWorkload, Name: "own", Action: ActionCreate}, RuntimeName: "a-own-333333"},
-		{Summary: Summary{Kind: resource.KindWorkload, Name: "same", Action: ActionUnchanged}, RuntimeName: "a-app-111111"},
+	plan := planning.Plan{Changes: []planning.Change{
+		{Summary: planning.Summary{Kind: resource.KindWorkload, Name: "app", Action: planning.ActionCreate}, RuntimeName: "a-app-111111"},
+		{Summary: planning.Summary{Kind: resource.KindWorkload, Name: "db", Action: planning.ActionUpdate}, RuntimeName: "a-db-222222"},
+		{Summary: planning.Summary{Kind: resource.KindWorkload, Name: "own", Action: planning.ActionCreate}, RuntimeName: "a-own-333333"},
+		{Summary: planning.Summary{Kind: resource.KindWorkload, Name: "same", Action: planning.ActionUnchanged}, RuntimeName: "a-app-111111"},
 	}}
 	err := containerClash(ctx, rt, ExecRequest{Release: "a", Plan: plan})
 	if !errors.Is(err, ports.ErrConflict) || !strings.Contains(err.Error(), `belongs to release "b"`) || !strings.Contains(err.Error(), "is not karga's") ||

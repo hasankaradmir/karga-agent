@@ -9,6 +9,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -63,24 +64,24 @@ func deletesVolume(o ports.Object, deleteVolumes bool) bool {
 }
 
 // DeletePlan is what Delete would do to the runtime objects of release.
-func (e *Env) DeletePlan(ctx context.Context, rt ports.Runtime, release string, deleteVolumes bool) ([]Summary, error) {
+func (e *Env) DeletePlan(ctx context.Context, rt ports.Runtime, release string, deleteVolumes bool) ([]planning.Summary, error) {
 	objs, err := rt.ListManaged(ctx, release)
 	if err != nil {
 		return nil, err
 	}
-	plan := []Summary{}
+	plan := []planning.Summary{}
 	kinds := map[string]resource.Kind{ports.ObjectWorkload: resource.KindWorkload, ports.ObjectNetwork: resource.KindNetwork, ports.ObjectVolume: resource.KindVolume}
 	for _, kind := range []string{ports.ObjectWorkload, ports.ObjectNetwork, ports.ObjectVolume} {
 		for _, o := range objs {
 			if o.Kind != kind {
 				continue
 			}
-			c := Summary{Kind: kinds[kind], Name: o.Name, Action: ActionDelete}
+			c := planning.Summary{Kind: kinds[kind], Name: o.Name, Action: planning.ActionDelete}
 			if kind == ports.ObjectVolume {
 				if deletesVolume(o, deleteVolumes) {
 					c.Notice = "its data is deleted"
 				} else {
-					c.Action, c.Notice = ActionUnchanged, "kept with its data (--delete-volumes deletes it)"
+					c.Action, c.Notice = planning.ActionUnchanged, "kept with its data (--delete-volumes deletes it)"
 				}
 			}
 			plan = append(plan, c)

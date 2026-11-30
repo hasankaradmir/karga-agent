@@ -6,7 +6,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 )
 
@@ -80,7 +80,7 @@ type Result struct {
 	// NoOp is set when an install or an upgrade found the release deployed with the same package and
 	// values (and, for an upgrade, nothing to change on the runtime): no revision was made.
 	NoOp bool
-	Plan []deployment.Summary
+	Plan []planning.Summary
 	// Warnings are problems that did not stop the operation.
 	Warnings []string
 	// Notes is the package's NOTES.txt for this revision.
@@ -137,8 +137,8 @@ type ReconcileStatus struct {
 type RevisionDiff struct {
 	Release         string
 	From, To        int
-	Package, Values []deployment.FieldChange
-	Resources       []deployment.ResourceDiff
+	Package, Values []planning.FieldChange
+	Resources       []planning.ResourceDiff
 }
 
 // SkippedBusy is ReconcileResult.Skipped while a command works on the release: it leaves the

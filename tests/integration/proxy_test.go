@@ -19,6 +19,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
@@ -48,7 +49,7 @@ func TestGatewayReplaceWithoutLoss(t *testing.T) {
 	}
 	var proxyCreated bool
 	for _, c := range res.Plan {
-		proxyCreated = proxyCreated || (c.Kind == deployment.KindProxy && c.Action == "create")
+		proxyCreated = proxyCreated || (c.Kind == planning.KindProxy && c.Action == "create")
 	}
 	if !proxyCreated {
 		t.Fatalf("no release proxy in the plan: %+v", res.Plan)
@@ -107,11 +108,11 @@ func TestGatewayReplaceWithoutLoss(t *testing.T) {
 	}
 	var backend string
 	for _, r := range rep.Resources {
-		if r.Kind == deployment.KindProxy {
+		if r.Kind == planning.KindProxy {
 			backend = r.Backend
 		}
 	}
-	if backend != deployment.BackendAlias("api", 2)+", "+deployment.BackendAlias("web", 2) {
+	if backend != planning.BackendAlias("api", 2)+", "+planning.BackendAlias("web", 2) {
 		t.Fatalf("proxy backends: %q", backend)
 	}
 
@@ -506,7 +507,7 @@ func TestProxyReplaceWithoutDowntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range res.Plan {
-			if c.Kind == deployment.KindProxy && (c.Strategy == "replace") != replace {
+			if c.Kind == planning.KindProxy && (c.Strategy == "replace") != replace {
 				t.Fatalf("%v: proxy %+v", more, c)
 			}
 		}

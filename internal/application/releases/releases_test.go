@@ -25,6 +25,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/application/volumes"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
@@ -488,7 +489,7 @@ func TestUpgradeRecreatesWhatWasRemoved(t *testing.T) {
 	res := must[*Result](t)(e.upgrade())
 	var created []string
 	for _, c := range res.Plan {
-		if c.Action == deployment.ActionCreate {
+		if c.Action == planning.ActionCreate {
 			created = append(created, string(c.Kind)+"/"+c.Name)
 		}
 	}

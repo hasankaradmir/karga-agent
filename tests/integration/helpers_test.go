@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
@@ -287,7 +288,7 @@ func containerName(t *testing.T, rt ports.Runtime, release, workload string) str
 // its spec's digest.
 func proxyName(t *testing.T, rt ports.Runtime, release string) string {
 	t.Helper()
-	return labeledContainer(t, rt, release, deployment.KindProxy, deployment.ProxyResource)
+	return labeledContainer(t, rt, release, planning.KindProxy, planning.ProxyResource)
 }
 
 func labeledContainer(t *testing.T, rt ports.Runtime, release, kind, workload string) string {

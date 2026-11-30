@@ -12,6 +12,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -86,7 +87,7 @@ func (s *Reads) Manifest(ctx context.Context, name string, revision int) ([]reso
 	if err != nil {
 		return nil, err
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +167,7 @@ func (s *Reads) resourceStatus(ctx context.Context, name string, a release.Appli
 		st.Desired = "failed"
 	}
 	switch a.Kind {
-	case resource.KindWorkload, deployment.KindProxy:
+	case resource.KindWorkload, planning.KindProxy:
 		tracked[ports.ObjectWorkload+"/"+a.RuntimeName] = true
 		ws, err := s.rt.GetWorkload(ctx, a.RuntimeName)
 		switch {
@@ -182,7 +183,7 @@ func (s *Reads) resourceStatus(ctx context.Context, name string, a release.Appli
 				}
 			}
 		}
-		if a.Kind == deployment.KindProxy {
+		if a.Kind == planning.KindProxy {
 			st.Backend = s.backends(deployment.ProxyDir(s.home, name), "")
 		}
 	case resource.KindService:
@@ -233,17 +234,17 @@ func (s *Reads) Diff(ctx context.Context, name string, from, to int) (*RevisionD
 	if err != nil {
 		return nil, err
 	}
-	res, err := deployment.CompareManifests(a.Manifest, b.Manifest)
+	res, err := planning.CompareManifests(a.Manifest, b.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	d := &RevisionDiff{Release: name, From: a.Number, To: b.Number, Resources: res,
-		Values: deployment.CompareValues(a.ValuesAll, b.ValuesAll)}
+		Values: planning.CompareValues(a.ValuesAll, b.ValuesAll)}
 	if d.Resources == nil {
-		d.Resources = []deployment.ResourceDiff{}
+		d.Resources = []planning.ResourceDiff{}
 	}
 	if a.PackageName != b.PackageName || a.PackageVersion != b.PackageVersion {
-		d.Package = []deployment.FieldChange{{Path: "package", Old: a.PackageName + " " + a.PackageVersion, New: b.PackageName + " " + b.PackageVersion}}
+		d.Package = []planning.FieldChange{{Path: "package", Old: a.PackageName + " " + a.PackageVersion, New: b.PackageName + " " + b.PackageVersion}}
 	}
 	return d, nil
 }

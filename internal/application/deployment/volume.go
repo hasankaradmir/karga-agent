@@ -9,7 +9,8 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
+	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -33,11 +34,11 @@ func WithDependents(rs []resource.Resource, names []string) ([]string, error) {
 			ws = append(ws, r)
 		}
 	}
-	ordered, err := order(ws, func(r resource.Resource) []Key {
-		var deps []Key
+	ordered, err := planning.OrderBy(ws, func(r resource.Resource) []planning.Key {
+		var deps []planning.Key
 		for _, s := range r.Spec.(*resource.WorkloadSpec).DependsOn {
 			if w, ok := target[s]; ok {
-				deps = append(deps, Key{resource.KindWorkload, w})
+				deps = append(deps, planning.Key{Kind: resource.KindWorkload, Name: w})
 			}
 		}
 		return deps
@@ -80,10 +81,10 @@ func (e *Env) WaitReady(ctx context.Context, rt ports.Runtime, containers map[st
 }
 
 // VolumeRequest is the Docker volume of Volume name, applied at revision.
-func VolumeRequest(release string, revision int, name string, s *resource.VolumeSpec) ports.VolumeRequest {
-	lbl := labels(release, revision, resource.KindVolume, name)
+func VolumeRequest(rel string, revision int, name string, s *resource.VolumeSpec) ports.VolumeRequest {
+	lbl := labels(rel, revision, resource.KindVolume, name)
 	lbl[ports.LabelRetention] = s.Retention
-	return ports.VolumeRequest{Name: proxyops.RuntimeName(release, name), Labels: lbl, Driver: s.Driver}
+	return ports.VolumeRequest{Name: release.RuntimeName(rel, name), Labels: lbl, Driver: s.Driver}
 }
 
 // Mounter is an applied workload that mounts a volume, as RecreateVolume creates it again.
@@ -92,7 +93,7 @@ type Mounter struct {
 	Revision                int
 	Spec                    *resource.WorkloadSpec
 	// Paths are the materialized Config and Secret files of its revision.
-	Paths map[Key]string
+	Paths map[planning.Key]string
 }
 
 // RecreateVolume empties a volume. It removes the containers that mount it (Docker keeps a volume

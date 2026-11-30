@@ -18,6 +18,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -144,7 +145,7 @@ func (s *Service) scopeOf(ctx context.Context, rel string, ms []mounter, writers
 	if err != nil {
 		return scope{}, err
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return scope{}, err
 	}
@@ -549,7 +550,7 @@ func (s *Service) recreatePlan(ctx context.Context, rel, volume string) (ports.V
 	}
 	var vol ports.VolumeRequest
 	var out []deployment.Mounter
-	paths := map[int]map[deployment.Key]string{}
+	paths := map[int]map[planning.Key]string{}
 	for _, a := range applied {
 		r, err := resource.DecodeStored(a.Spec)
 		if err != nil && (a.Kind == resource.KindVolume || a.Kind == resource.KindWorkload) {
@@ -577,12 +578,12 @@ func (s *Service) recreatePlan(ctx context.Context, rel, volume string) (ports.V
 
 // revisionFiles materializes a revision's Config and Secret files again (they are its own: the
 // containers of that revision mount them) and returns where they are.
-func (s *Service) revisionFiles(ctx context.Context, rel string, revision int) (map[deployment.Key]string, error) {
+func (s *Service) revisionFiles(ctx context.Context, rel string, revision int) (map[planning.Key]string, error) {
 	rev, err := s.Store.GetRevision(ctx, rel, revision)
 	if err != nil {
 		return nil, fmt.Errorf("revision %d: %w", revision, err)
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}

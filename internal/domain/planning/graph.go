@@ -1,4 +1,4 @@
-package deployment
+package planning
 
 import (
 	"fmt"
@@ -44,7 +44,7 @@ func dependencies(r resource.Resource) []Key {
 
 // Order returns rs in creation order (dependencies first). Delete uses the reverse.
 func Order(rs []resource.Resource) ([]resource.Resource, error) {
-	return order(rs, dependencies)
+	return OrderBy(rs, dependencies)
 }
 
 // reverse returns a reversed copy of s.
@@ -54,15 +54,15 @@ func reverse[T any](s []T) []T {
 	return out
 }
 
-func order(rs []resource.Resource, deps func(resource.Resource) []Key) ([]resource.Resource, error) {
+func OrderBy(rs []resource.Resource, deps func(resource.Resource) []Key) ([]resource.Resource, error) {
 	byKey := map[Key]resource.Resource{}
 	for _, r := range rs {
-		byKey[keyOf(r)] = r
+		byKey[KeyOf(r)] = r
 	}
 	indegree := map[Key]int{}
 	dependents := map[Key][]Key{}
 	for _, r := range rs {
-		k := keyOf(r)
+		k := KeyOf(r)
 		indegree[k] += 0
 		for _, d := range deps(r) {
 			if _, ok := byKey[d]; !ok {

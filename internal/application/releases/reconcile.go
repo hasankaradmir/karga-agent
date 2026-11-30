@@ -14,6 +14,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -387,7 +388,7 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 // workloadRepair is the repair of applied workload or proxy a, if it needs one: started when it
 // does not run, restarted when unhealthy (Docker's healthcheck, or karga's probe failing again).
 func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.AppliedResource) (planned, bool) {
-	if a.Kind != resource.KindWorkload && a.Kind != deployment.KindProxy {
+	if a.Kind != resource.KindWorkload && a.Kind != planning.KindProxy {
 		return planned{}, false
 	}
 	key := repairKey{name, string(a.Kind) + "/" + a.Name}
@@ -479,7 +480,7 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 	if err != nil {
 		return nil, err
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -491,8 +492,8 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 		return nil, err
 	}
 	for i := range plan.Changes {
-		if c := &plan.Changes[i]; c.Action != deployment.ActionCreate {
-			c.Action = deployment.ActionUnchanged
+		if c := &plan.Changes[i]; c.Action != planning.ActionCreate {
+			c.Action = planning.ActionUnchanged
 		}
 	}
 	in := deployInput{Name: rel.Name, Type: ReconcileOperation, Revision: rel.CurrentRevision, Resources: rs,
@@ -502,7 +503,7 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 	err = s.env.Execute(ctx, rt, deployment.ExecRequest{
 		Release: rel.Name, Revision: rel.CurrentRevision, Supported: rev.RuntimeSupported,
 		Resources: rs, Plan: plan, Timeout: in.Timeout, PullTimeout: repairPullTimeout,
-		OnStep: func(c deployment.Change, st release.Step) error { return s.record(ctx, op, in, c, st) },
+		OnStep: func(c planning.Change, st release.Step) error { return s.record(ctx, op, in, c, st) },
 	})
 	return slices.Clone(op.Steps[start:]), err
 }
