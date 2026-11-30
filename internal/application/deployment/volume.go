@@ -107,7 +107,7 @@ func (e *Env) RecreateVolume(ctx context.Context, rt ports.Runtime, release stri
 	for i, m := range mounters {
 		lbl := labels(release, m.Revision, resource.KindWorkload, m.Name)
 		lbl[ports.LabelDigest] = m.Digest
-		wr, err := workloadRequest(release, m.Name, m.Container, m.Spec, lbl, m.Paths)
+		wr, err := e.workloadRequest(release, m.Name, m.Container, m.Spec, lbl, m.Paths)
 		if err != nil {
 			return err
 		}

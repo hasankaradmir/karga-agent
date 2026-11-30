@@ -13,6 +13,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
@@ -45,7 +46,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
@@ -51,7 +52,7 @@ func TestGatewayDocuments(t *testing.T) {
 	host := &proxyops.Host{Proxies: px, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +190,7 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +252,7 @@ func TestApplyAtTheDiffsRevision(t *testing.T) {
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
 	if err != nil {
 		t.Fatal(err)
 	}

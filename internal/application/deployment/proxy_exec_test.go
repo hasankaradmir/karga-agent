@@ -16,6 +16,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
@@ -256,10 +257,10 @@ func TestProxyReplacedNextToOld(t *testing.T) {
 	if slices.Contains(c, "StopWorkload:cache-redis") {
 		t.Fatalf("the workload must not be touched: %v", c)
 	}
-	if data, err := os.ReadFile(filepath.Join(ProxyDir(r.home, "cache"), "expose.yaml")); err != nil || !strings.Contains(string(data), "proxy: "+now[0]+"\n") {
+	if data, err := os.ReadFile(filepath.Join(homefs.Releases{Home: r.home}.ProxyDir("cache"), "expose.yaml")); err != nil || !strings.Contains(string(data), "proxy: "+now[0]+"\n") {
 		t.Fatalf("the expose file must name %s: %s %v", now[0], data, err)
 	}
-	if _, err := os.Stat(ProxyAdminDir(r.home, "cache", old[0])); !os.IsNotExist(err) {
+	if _, err := os.Stat(envAt(r.home).ProxyAdminDir("cache", old[0])); !os.IsNotExist(err) {
 		t.Fatalf("the old proxy's instance directory is left: %v", err)
 	}
 }
@@ -278,7 +279,7 @@ func TestReplaceRevertsWhenProxyNotReady(t *testing.T) {
 	if slices.Contains(r.rt.Raw, "StopWorkload:"+old) {
 		t.Fatalf("old container stopped although the proxy never got ready: %v", r.rt.Raw)
 	}
-	if eps, _ := testHost.Proxies.Endpoints(ProxyDir(r.home, "cache")); eps[proxyCluster("redis", r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
+	if eps, _ := testHost.Proxies.Endpoints(homefs.Releases{Home: r.home}.ProxyDir("cache")); eps[proxyCluster("redis", r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
 		t.Fatalf("old backend not restored: %v", eps)
 	}
 	for _, n := range r.rt.Containers("cache", "redis") {
@@ -316,7 +317,7 @@ func TestGatewayRejectionIsReported(t *testing.T) {
 		t.Fatalf("want the gateway's rejection in the error, got %v", err)
 	}
 	// What the gateway refused is taken back, not applied again by every later sync (SA-10).
-	if _, err := os.Stat(filepath.Join(ProxyDir(r.home, r.req.Release), "expose.yaml")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(homefs.Releases{Home: r.home}.ProxyDir(r.req.Release), "expose.yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the refused exposure stays: %v", err)
 	}
 }
@@ -357,7 +358,7 @@ func TestReconcileKeepsWhatTheProxyRoutesTo(t *testing.T) {
 	create("web-app-aaaaaa", "1")
 	create("web-app-bbbbbb", "2")
 	cfg := ports.ProxyConfig{Clusters: []ports.ProxyCluster{{Name: "app-p8080", Host: planning.BackendAlias("app", 2), Port: 8080, DNS: true}}}
-	if err := envoy.Write(context.Background(), ProxyDir(home, "web"), cfg); err != nil {
+	if err := envoy.Write(context.Background(), homefs.Releases{Home: home}.ProxyDir("web"), cfg); err != nil {
 		t.Fatal(err)
 	}
 	repaired, err := envAt(home).RepairReplace(ctx, rt, "web", applied)

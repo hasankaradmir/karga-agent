@@ -103,10 +103,12 @@ internal/domain/hostgateway     the gateway settings: document, validation, list
 internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid)
 internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,
                                 the release proxy's spec (planning.Make; no runtime, no files)
-internal/ports                  Runtime, StateStore, ProxyControl and HostNet; contract suites
+internal/ports                  Runtime, StateStore, ProxyControl and HostNet; the file ports (KeyStore,
+                                ReleaseFiles); contract suites
 internal/adapters/socketapi     the API on the unix socket: maps karga-sdk/api to the release service,
                                 the errors' kinds, each request's actor and agent
-internal/adapters/{docker,filestore,envoy,hostnet}  the ports' implementations (envoy.Offline: no Envoy, for tests)
+internal/adapters/{docker,filestore,envoy,hostnet,homefs}  the ports' implementations (homefs: the
+                                files under KARGA_HOME) (envoy.Offline: no Envoy, for tests)
 internal/testing/fakeruntime    the in-memory Runtime the unit tests use
 internal/infrastructure/{logging,config}
 internal/{fsutil,home,version}  crash-safe writes, the KARGA_HOME layout, the build version

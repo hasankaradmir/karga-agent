@@ -14,6 +14,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
@@ -145,7 +146,7 @@ func TestSecretReadableByNonRoot(t *testing.T) {
 	home := t.TempDir()
 	secret := resource.Resource{Kind: resource.KindSecret, Metadata: resource.Metadata{Name: "creds"},
 		Spec: &resource.SecretSpec{Values: map[string]string{"password": "s3cret"}}}
-	paths, err := deployment.Materialize(home, release, 1, []resource.Resource{secret}, func(string) {})
+	paths, err := homefs.Releases{Home: home}.Materialize(release, 1, []resource.Resource{secret})
 	if err != nil {
 		t.Fatal(err)
 	}

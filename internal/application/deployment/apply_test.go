@@ -514,7 +514,7 @@ func TestFailedReplaceWaitsForEarlierRecreates(t *testing.T) {
 
 func TestWorkloadSecurityRequest(t *testing.T) {
 	s := manifest(0)[0].Spec.(*resource.WorkloadSpec)
-	wr, err := workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[planning.Key]string{{Kind: resource.KindConfig, Name: "conf"}: "/x"})
+	wr, err := testEnv.workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[planning.Key]string{{Kind: resource.KindConfig, Name: "conf"}: "/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestWorkloadSecurityRequest(t *testing.T) {
 	}
 	off := false
 	s.Security = &resource.Security{NoNewPrivileges: &off, ReadOnlyRootFilesystem: true, CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN"}, User: "999:999"}
-	wr, err = workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[planning.Key]string{{Kind: resource.KindConfig, Name: "conf"}: "/x"})
+	wr, err = testEnv.workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[planning.Key]string{{Kind: resource.KindConfig, Name: "conf"}: "/x"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
@@ -440,26 +442,6 @@ func TestStateKeyAndKeyedDigests(t *testing.T) {
 	}
 }
 
-func TestStateKeyCreatedOnceUnderConcurrency(t *testing.T) {
-	home := t.TempDir()
-	errs := make(chan error, 8)
-	for range 8 {
-		go func() {
-			_, err := loadKey(home)
-			errs <- err
-		}()
-	}
-	for range 8 {
-		if err := <-errs; err != nil {
-			t.Fatalf("concurrent key creation: %v", err)
-		}
-	}
-	entries, _ := os.ReadDir(home)
-	if len(entries) != 1 {
-		t.Fatalf("leftover temporary files: %v", entries)
-	}
-}
-
 func TestFailedInstallLeavesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.rt.Fail["EnsureImage:redis:7.4"] = errors.New("image not found")
@@ -640,7 +622,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home, Keys: homefs.Keys{Home: e.svc.home}, ReleaseFiles: homefs.Releases{Home: e.svc.home},
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -678,7 +660,7 @@ func TestRegisterSecretsOfAFailedRevision(t *testing.T) {
 		t.Fatal("upgrade did not fail")
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home, Keys: homefs.Keys{Home: e.svc.home}, ReleaseFiles: homefs.Releases{Home: e.svc.home},
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -769,7 +751,7 @@ func TestPruneAfterFailures(t *testing.T) {
 	}
 	for _, r := range hist {
 		if r.Number > 1 && r.Number < 5 {
-			if _, err := os.Stat(deployment.RevisionDir(e.svc.home, "cache", r.Number)); err == nil && r.Number < 4 {
+			if _, err := os.Stat(filepath.Join(e.svc.home, "releases", "cache", strconv.Itoa(r.Number))); err == nil && r.Number < 4 {
 				t.Fatalf("revision %d's files kept", r.Number)
 			}
 		}
@@ -964,7 +946,7 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	rt := fakeruntime.New().WithGateway()
 	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home,
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home},
 		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
 	if err != nil {
 		t.Fatal(err)

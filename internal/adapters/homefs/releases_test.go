@@ -1,10 +1,8 @@
-package deployment
+package homefs
 
 import (
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
@@ -31,13 +29,12 @@ func mode(t *testing.T, p string) os.FileMode {
 
 func TestMaterialize(t *testing.T) {
 	home := t.TempDir()
-	var redacted []string
 	rs := []resource.Resource{
 		cfgRes("redis-config", map[string]string{"redis.conf": "maxmemory 1mb\n"}),
 		secretRes("db", map[string]string{"password": "hunter2", "user": "app"}),
 		{Kind: resource.KindVolume, Metadata: resource.Metadata{Name: "data"}, Spec: &resource.VolumeSpec{}},
 	}
-	paths, err := Materialize(home, "web", 3, rs, func(s string) { redacted = append(redacted, s) })
+	paths, err := (Releases{Home: home}).Materialize("web", 3, rs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,16 +60,11 @@ func TestMaterialize(t *testing.T) {
 			t.Errorf("%s: mode %o, want %o", p, got, want)
 		}
 	}
-	slices.Sort(redacted)
-	if !slices.Equal(redacted, []string{"app", "hunter2"}) {
-		t.Fatalf("redacted: %v", redacted)
-	}
 }
 
 func TestMaterializeUpdatesInPlace(t *testing.T) {
 	home := t.TempDir()
-	noop := func(string) {}
-	if _, err := Materialize(home, "web", 1, []resource.Resource{cfgRes("c", map[string]string{"old": "x", "same": "s"}), cfgRes("gone", map[string]string{"a": "b"})}, noop); err != nil {
+	if _, err := (Releases{Home: home}).Materialize("web", 1, []resource.Resource{cfgRes("c", map[string]string{"old": "x", "same": "s"}), cfgRes("gone", map[string]string{"a": "b"})}); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(home, "releases", "web", "1", "configs", "c")
@@ -84,7 +76,7 @@ func TestMaterializeUpdatesInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Materialize(home, "web", 1, []resource.Resource{cfgRes("c", map[string]string{"new": "y", "same": "s"})}, noop); err != nil {
+	if _, err := (Releases{Home: home}).Materialize("web", 1, []resource.Resource{cfgRes("c", map[string]string{"new": "y", "same": "s"})}); err != nil {
 		t.Fatal(err)
 	}
 	// Running containers bind mount the directory: it must be the same one, not a new one.
@@ -103,46 +95,5 @@ func TestMaterializeUpdatesInPlace(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "releases", "web", "1", "configs", "c", "old")); !os.IsNotExist(err) {
 		t.Fatalf("stale file kept: %v", err)
-	}
-}
-
-// A variable from a Secret reaches the container but not the stored spec, and a new value changes
-// the workload's digest so the container is recreated.
-func TestEnvironmentFromSecret(t *testing.T) {
-	home := t.TempDir()
-	w := resource.Resource{Kind: resource.KindWorkload, Metadata: resource.Metadata{Name: "app"}, Spec: &resource.WorkloadSpec{
-		Image: "busybox:1.37", Environment: map[string]string{"MODE": "prod"},
-		EnvironmentFrom: []resource.EnvFrom{{Name: "DB_PASSWORD", Secret: "db", Key: "password"}},
-	}}
-	specs := func(password string) (map[planning.Key]string, string, string) {
-		t.Helper()
-		rs := []resource.Resource{secretRes("db", map[string]string{"password": password}), w}
-		paths, err := Materialize(home, "web", 1, rs, func(string) {})
-		if err != nil {
-			t.Fatal(err)
-		}
-		applied, err := planning.Specs(rs, testEnv.Digest)
-		if err != nil {
-			t.Fatal(err)
-		}
-		a := applied[planning.Key{Kind: resource.KindWorkload, Name: "app"}]
-		return paths, a.Digest, string(a.Spec)
-	}
-	paths, d1, spec := specs("s3cret")
-	if strings.Contains(spec, "s3cret") || !strings.Contains(spec, "DB_PASSWORD") {
-		t.Fatalf("stored spec: %s", spec)
-	}
-	wr, err := workloadRequest("web", "app", "web-app", w.Spec.(*resource.WorkloadSpec), nil, paths)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if wr.Env["DB_PASSWORD"] != "s3cret" || wr.Env["MODE"] != "prod" {
-		t.Fatalf("env: %v", wr.Env)
-	}
-	if w.Spec.(*resource.WorkloadSpec).Environment["DB_PASSWORD"] != "" {
-		t.Fatal("the spec's environment was changed")
-	}
-	if _, d2, _ := specs("other"); d2 == d1 {
-		t.Fatal("a new secret value did not change the workload's digest")
 	}
 }

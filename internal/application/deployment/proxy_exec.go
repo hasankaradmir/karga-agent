@@ -2,10 +2,7 @@ package deployment
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -101,7 +98,7 @@ func proxyConfig(ctx context.Context, rt ports.Runtime, plan planning.Plan, svcs
 }
 
 func (e *Env) writeProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, svcs services, override map[string]string) error {
-	return e.host.Proxies.Write(ctx, ProxyDir(e.home, req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
+	return e.host.Proxies.Write(ctx, e.files.ProxyDir(req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
 }
 
 // exposeRoutes is what the release exposes on the gateway, written next to the proxy's
@@ -172,7 +169,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 	if err := e.writeProxy(ctx, rt, req, svcs, nil); err != nil {
 		return err
 	}
-	dir := ProxyDir(e.home, req.Release)
+	dir := e.files.ProxyDir(req.Release)
 	if err := e.host.Proxies.WriteInstance(dir, proxyInstance(req.Release, c.RuntimeName), req.Release, 0o600); err != nil {
 		return err
 	}
@@ -214,8 +211,8 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 }
 
 // removeProxy deletes a proxy container; with dropConfig the release's proxy files go too.
-func removeProxy(ctx context.Context, rt ports.Runtime, home, rel string, c planning.Change, dropConfig bool) error {
-	if err := removeProxyContainer(ctx, rt, home, rel, c.Applied.RuntimeName); err != nil {
+func removeProxy(ctx context.Context, rt ports.Runtime, home string, files ports.ReleaseFiles, rel string, c planning.Change, dropConfig bool) error {
+	if err := removeProxyContainer(ctx, rt, files, rel, c.Applied.RuntimeName); err != nil {
 		return err
 	}
 	if !dropConfig {
@@ -224,20 +221,15 @@ func removeProxy(ctx context.Context, rt ports.Runtime, home, rel string, c plan
 	if err := gateway.ReleaseEdge(ctx, home, rel); err != nil { // the release's last proxy went
 		return err
 	}
-	for _, f := range []string{"lds.yaml", "cds.yaml", "expose.yaml"} {
-		if err := os.Remove(filepath.Join(ProxyDir(home, rel), f)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
+	return files.RemoveProxyConfig(rel)
 }
 
 // removeProxyContainer deletes a release proxy container and its instance directory.
-func removeProxyContainer(ctx context.Context, rt ports.Runtime, home, rel, name string) error {
+func removeProxyContainer(ctx context.Context, rt ports.Runtime, files ports.ReleaseFiles, rel, name string) error {
 	if err := proxyops.RemoveWorkload(ctx, rt, name); err != nil {
 		return err
 	}
-	return os.RemoveAll(filepath.Join(ProxyDir(home, rel), proxyInstance(rel, name)))
+	return files.RemoveProxyInstance(rel, proxyInstance(rel, name))
 }
 
 // gatewayRoutesTo reports whether the host gateway sends traffic to proxy container o (to its
@@ -267,7 +259,7 @@ func (e *Env) routedTo(ctx context.Context, rt ports.Runtime, rel, name, next st
 	if err != nil {
 		return false
 	}
-	eps, _ := e.host.Proxies.Endpoints(ProxyDir(e.home, rel))
+	eps, _ := e.host.Proxies.Endpoints(e.files.ProxyDir(rel))
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, planning.BackendAlias(name, rev)+":") {
 			return true
