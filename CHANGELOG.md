@@ -47,6 +47,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   the gateway. `SetGatewayListener` changes them on an existing listener.
 
 ### Changed
+- An upgrade with the package and values the release runs, and nothing to change on the runtime,
+  makes no revision (`NoOp`, like such an install); one that finds something gone puts it back as a
+  new revision, and `--force` makes one anyway. A revision that changed nothing moved the release
+  away from the revision its workloads were created from.
 - **API 6.0 (breaking, karga-sdk):** errors reach the client with a reason (`locked`,
   `interrupted`, `exists`, `port-in-use`, `needs-confirmation`), and a runtime that cannot be
   reached or refuses karga-server is reported as such (`unavailable`, `permission`) instead of an
