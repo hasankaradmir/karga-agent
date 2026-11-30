@@ -5,7 +5,8 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // DefaultTimeout bounds how long Execute waits for workloads to become ready.
@@ -32,12 +33,12 @@ type ExecRequest struct {
 	Supported []string
 	// Resources is the full desired manifest (pre-flight and materialization need all of it).
 	Resources []resource.Resource
-	Plan      Plan
+	Plan      planning.Plan
 	Timeout   time.Duration
 	// PullTimeout bounds each image pull (0: none, the runtime's own limit).
 	PullTimeout time.Duration
 	// OnStep is called after every runtime step so the caller can record applied state and progress.
-	OnStep func(Change, release.Step) error
+	OnStep func(planning.Change, release.Step) error
 	// OnProgress, if set, receives what is going on as it happens (for display only).
 	OnProgress func(Event)
 	ProxyUser  string

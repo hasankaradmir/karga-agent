@@ -12,8 +12,8 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Logs writes container logs to w. Several containers are prefixed "name | " per line; without
@@ -71,7 +71,7 @@ func (s *Containers) logTargets(ctx context.Context, req LogsRequest) ([]logTarg
 		switch {
 		case a.Kind == resource.KindWorkload:
 			all = append(all, logTarget{a.Name, a.RuntimeName})
-		case a.Kind == deployment.KindProxy && a.Name == deployment.ProxyResource:
+		case a.Kind == planning.KindProxy && a.Name == planning.ProxyResource:
 			proxy = &logTarget{"proxy", a.RuntimeName}
 		}
 	}

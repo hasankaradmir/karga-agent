@@ -24,19 +24,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/docker"
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/docker"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports/runtimetest"
 )
 
 // webPkg is a small HTTP server package; see testdata/web/values.yaml for its knobs.
@@ -60,7 +63,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "integration tests run on Linux with a local Docker: use make test-linux")
 		os.Exit(1)
 	}
-	// The host has one gateway, and karga-server leaves another home's alone: one an earlier run
+	// The host has one gateway, and karga-agent leaves another home's alone: one an earlier run
 	// left behind would stop this run's exposures.
 	removeGateway()
 	code := m.Run()
@@ -214,7 +217,7 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 		t.Fatal(err)
 	}
 	testHost.UseRuntime(info)
-	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: testHost, Home: home})
+	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: testHost, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,23 +228,23 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 // host's administrator would, and returns its name and port. Listeners outlive the test.
 func listener(t *testing.T, protocol string) (string, int) {
 	t.Helper()
-	_, unlock, err := gateway.Lock(context.Background(), sharedHome)
+	_, unlock, err := gateway.Lock(context.Background(), homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
-	settings, err := gateway.ReadSettings(sharedHome)
+	settings, err := gateway.ReadSettings(homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A free port may already be another test's listener: nothing binds it until it is used.
 	port := runtimetest.FreePort(t)
-	for slices.ContainsFunc(settings.Listeners, func(l gateway.Listener) bool { return l.Port == port }) {
+	for slices.ContainsFunc(settings.Listeners, func(l hostgateway.Listener) bool { return l.Port == port }) {
 		port = runtimetest.FreePort(t)
 	}
 	name := fmt.Sprintf("l%d", port)
-	settings.Listeners = append(settings.Listeners, gateway.Listener{Name: name, Port: port, Protocol: protocol})
-	if err := gateway.WriteSettings(sharedHome, settings); err != nil {
+	settings.Listeners = append(settings.Listeners, hostgateway.Listener{Name: name, Port: port, Protocol: protocol})
+	if err := writeSettings(sharedHome, settings); err != nil {
 		t.Fatal(err)
 	}
 	return name, port
@@ -249,7 +252,7 @@ func listener(t *testing.T, protocol string) (string, int) {
 
 // changeGateway applies the gateway settings in force as change leaves them, as the host's
 // administrator does with karga gateway edit.
-func changeGateway(ctx context.Context, s *releases.Service, change func(*gateway.Settings)) error {
+func changeGateway(ctx context.Context, s *releases.Service, change func(*hostgateway.Settings)) error {
 	settings, _, err := s.Gateway.Settings(ctx)
 	if err != nil {
 		return err
@@ -257,13 +260,13 @@ func changeGateway(ctx context.Context, s *releases.Service, change func(*gatewa
 	settings.Listen = slices.Clone(settings.Listen)
 	settings.Listeners = slices.Clone(settings.Listeners)
 	change(&settings)
-	_, err = s.Gateway.Apply(ctx, gateway.Document(settings), "test", true, 0)
+	_, err = s.Gateway.Apply(ctx, hostgateway.Document(settings), "test", true, 0)
 	return err
 }
 
 // listenerOptions sets the options of listener name.
-func listenerOptions(name string, opts gateway.ListenerOptions) func(*gateway.Settings) {
-	return func(g *gateway.Settings) {
+func listenerOptions(name string, opts hostgateway.ListenerOptions) func(*hostgateway.Settings) {
+	return func(g *hostgateway.Settings) {
 		for i := range g.Listeners {
 			if g.Listeners[i].Name == name {
 				g.Listeners[i].ListenerOptions = opts
@@ -287,7 +290,7 @@ func containerName(t *testing.T, rt ports.Runtime, release, workload string) str
 // its spec's digest.
 func proxyName(t *testing.T, rt ports.Runtime, release string) string {
 	t.Helper()
-	return labeledContainer(t, rt, release, deployment.KindProxy, deployment.ProxyResource)
+	return labeledContainer(t, rt, release, planning.KindProxy, planning.ProxyResource)
 }
 
 func labeledContainer(t *testing.T, rt ports.Runtime, release, kind, workload string) string {
@@ -451,5 +454,11 @@ var testHost = &proxyops.Host{Proxies: envoy.Proxies{}, Net: hostnet.Net{}}
 
 // hostEnv deploys on testHost with home as the state home.
 func hostEnv(home string) *deployment.Env {
-	return deployment.NewEnv(testHost, deployment.EnvConfig{Home: home})
+	return deployment.NewEnv(testHost, deployment.EnvConfig{Files: homefs.Files(home)})
+}
+
+// writeSettings stores s as the gateway settings of home, as setup.
+func writeSettings(home string, s hostgateway.Settings) error {
+	_, err := (homefs.Gateway{Home: home}).WriteRevision(s, "", "settings")
+	return err
 }

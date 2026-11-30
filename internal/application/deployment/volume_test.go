@@ -5,35 +5,14 @@ import (
 	"bytes"
 	"context"
 	"maps"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
-
-func TestWithDependents(t *testing.T) {
-	wl := func(name string, deps ...string) resource.Resource {
-		return resource.Resource{Kind: resource.KindWorkload, Metadata: resource.Metadata{Name: name}, Spec: &resource.WorkloadSpec{Image: "i", DependsOn: deps}}
-	}
-	svc := func(name, workload string) resource.Resource {
-		return resource.Resource{Kind: resource.KindService, Metadata: resource.Metadata{Name: name}, Spec: &resource.ServiceSpec{Workload: workload}}
-	}
-	rs := []resource.Resource{
-		wl("worker", "app"), wl("app", "db"), wl("db"), wl("web"), wl("cache"),
-		svc("db", "db"), svc("app", "app"), svc("cache", "cache"),
-	}
-	got, err := WithDependents(rs, []string{"db"})
-	if err != nil || !slices.Equal(got, []string{"db", "app", "worker"}) {
-		t.Fatalf("dependents of db: %v %v", got, err)
-	}
-	if got, _ := WithDependents(rs, []string{"web"}); !slices.Equal(got, []string{"web"}) {
-		t.Fatalf("nothing depends on web: %v", got)
-	}
-}
 
 // RecreateVolume leaves an empty volume and the same containers, created and not started, with
 // their anonymous volumes.
@@ -49,7 +28,7 @@ func TestRecreateVolume(t *testing.T) {
 	m := Mounter{Name: "redis", Container: "shop-redis-1a2b3c4d", Digest: "d1", Revision: 2, Spec: spec}
 	lbl := labels("shop", 2, resource.KindWorkload, "redis")
 	lbl[ports.LabelDigest] = "d1"
-	wr, err := workloadRequest("shop", "redis", m.Container, spec, lbl, nil)
+	wr, err := testEnv.workloadRequest("shop", "redis", m.Container, spec, lbl, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,9 +14,11 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 func render(t *testing.T, example, release string, sets ...string) []resource.Resource {
@@ -80,7 +82,7 @@ func TestRedis(t *testing.T) {
 	rt := newRuntime(t)
 	ctx := context.Background()
 	release := releaseName("it-redis")
-	l, _ := listener(t, gateway.ProtocolTCP)
+	l, _ := listener(t, hostgateway.ProtocolTCP)
 	_, err := deploy(t, rt, "redis", release, "service.listener="+l)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +146,7 @@ func TestSecretReadableByNonRoot(t *testing.T) {
 	home := t.TempDir()
 	secret := resource.Resource{Kind: resource.KindSecret, Metadata: resource.Metadata{Name: "creds"},
 		Spec: &resource.SecretSpec{Values: map[string]string{"password": "s3cret"}}}
-	paths, err := deployment.Materialize(home, release, 1, []resource.Resource{secret}, func(string) {})
+	paths, err := homefs.Releases{Home: home}.Materialize(release, 1, []resource.Resource{secret})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +159,7 @@ func TestSecretReadableByNonRoot(t *testing.T) {
 		Name: name, Image: "busybox:1.37", User: "999:999", RestartPolicy: "never",
 		Labels:  map[string]string{ports.LabelManaged: "true", ports.LabelRelease: release},
 		Command: []string{"sh", "-c", "test \"$(cat /run/secrets/creds/password)\" = s3cret"},
-		Mounts:  []ports.Mount{{Type: ports.MountBind, Source: paths[deployment.Key{Kind: resource.KindSecret, Name: "creds"}], Target: "/run/secrets/creds", ReadOnly: true}},
+		Mounts:  []ports.Mount{{Type: ports.MountBind, Source: paths[planning.Key{Kind: resource.KindSecret, Name: "creds"}], Target: "/run/secrets/creds", ReadOnly: true}},
 	}); err != nil {
 		t.Fatal(err)
 	}

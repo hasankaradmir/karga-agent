@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 // slowPull pulls for 80ms, reporting 12MB of 31MB downloaded after 10ms.

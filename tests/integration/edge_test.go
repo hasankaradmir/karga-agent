@@ -13,9 +13,10 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // TestEdgeNetwork: a release proxy is on the edge network at its release's address, which the host
@@ -26,7 +27,7 @@ func TestEdgeNetwork(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-edge")
 	s, rt := service(t, name)
-	l, _ := listener(t, gateway.ProtocolHTTP)
+	l, _ := listener(t, hostgateway.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"route=edge.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)

@@ -8,7 +8,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // labelSource records what a gateway container was created from; another KARGA_HOME or image
@@ -30,7 +30,9 @@ func containerName(source string) string {
 func instance(name string) string { return strings.TrimPrefix(name, ContainerName+"-") }
 
 // adminDir is the directory with the admin socket of gateway container name.
-func adminDir(home, name string) string { return filepath.Join(Dir(home), instance(name)) }
+func (g *Gateway) adminDir(name string) string {
+	return filepath.Join(g.files.Gateway.Dir(), instance(name))
+}
 
 func request(h ports.ProxyControl, dir string) ports.WorkloadRequest {
 	c := h.Container()

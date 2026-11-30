@@ -9,14 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // A volume backup is a gzipped tar: a manifest entry, then the volume's files below "data/".
@@ -34,11 +34,11 @@ type BackupManifest struct {
 }
 
 // write copies the volume, through the workload src that mounts it, to w as a backup archive.
-func (s *Service) write(ctx context.Context, req VolumeBackupRequest, src mounter, w io.Writer) error {
+func (s *Service) write(ctx context.Context, req VolumeBackupRequest, src mounts.Mounter, w io.Writer) error {
 	rt := s.rt
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
-	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.path, Created: s.Now().UTC()})
+	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.Path, Created: s.Now().UTC()})
 	if err := tw.WriteHeader(&tar.Header{Name: backupManifest, Mode: 0o600, Size: int64(len(man)), ModTime: s.Now()}); err != nil {
 		return err
 	}
@@ -47,10 +47,10 @@ func (s *Service) write(ctx context.Context, req VolumeBackupRequest, src mounte
 	}
 	pr, pw := io.Pipe()
 	exported := make(chan struct{})
-	go func() { defer close(exported); pw.CloseWithError(rt.ExportPath(ctx, src.runtime, src.path, pw)) }()
+	go func() { defer close(exported); pw.CloseWithError(rt.ExportPath(ctx, src.Runtime, src.Path, pw)) }()
 	// The export ends before this returns: closing the reader makes a write it is blocked on fail.
 	defer func() { _ = pr.Close(); <-exported }()
-	if err := retar(tar.NewReader(pr), tw, path.Base(src.path), backupRoot); err != nil {
+	if err := retar(tar.NewReader(pr), tw, path.Base(src.Path), backupRoot); err != nil {
 		_ = pr.CloseWithError(err)
 		return fmt.Errorf("copy volume %s: %w", req.Volume, err)
 	}
@@ -62,7 +62,7 @@ func (s *Service) write(ctx context.Context, req VolumeBackupRequest, src mounte
 
 // checkBackup refuses a file that is not a karga volume backup, or one of another volume without Force.
 func (s *Service) checkBackup(in restoreInput) error {
-	f, err := os.Open(in.From)
+	f, err := s.files.Open(in.From)
 	if err != nil {
 		return err
 	}
@@ -108,8 +108,8 @@ func openBackup(r io.Reader, name string) (BackupManifest, *tar.Reader, error) {
 
 // importBackup writes the backup's files into the volume, through dst (stopped or created). It
 // writes at the mount itself, not its parent: that works with a read-only root filesystem too.
-func (s *Service) importBackup(ctx context.Context, in restoreInput, dst mounter) error {
-	f, err := os.Open(in.From)
+func (s *Service) importBackup(ctx context.Context, in restoreInput, dst mounts.Mounter) error {
+	f, err := s.files.Open(in.From)
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func (s *Service) importBackup(ctx context.Context, in restoreInput, dst mounter
 		}
 		pw.CloseWithError(err)
 	}()
-	if err := s.rt.ImportPath(ctx, dst.runtime, dst.path, pr); err != nil {
+	if err := s.rt.ImportPath(ctx, dst.Runtime, dst.Path, pr); err != nil {
 		_ = pr.CloseWithError(err)
 		return err
 	}

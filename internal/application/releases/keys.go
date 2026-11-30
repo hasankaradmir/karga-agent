@@ -2,16 +2,7 @@ package releases
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
 )
 
 // digestJSON is the keyed digest of v's JSON: values and manifests may hold secret material.
@@ -23,62 +14,8 @@ func (s *core) digestJSON(v any) (string, []byte, error) {
 	return s.env.Digest(js), js, nil
 }
 
-// loadKey reads home/state.key, the digest key, creating it (32 random bytes, 0600) on first use.
-// Losing it only means secrets are re-applied once.
-func loadKey(home string) ([]byte, error) {
-	path := homedir.Layout(home).StateKey()
-	key, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		key = make([]byte, 32)
-		if _, err = rand.Read(key); err == nil {
-			err = writeNewFile(path, key)
-			if errors.Is(err, os.ErrExist) { // created meanwhile
-				key, err = os.ReadFile(path)
-			}
-		}
-	}
-	if err == nil && len(key) < 16 {
-		err = fmt.Errorf("%s is too short; remove it to create a new key", path)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("state key: %w", err)
-	}
-	return key, nil
-}
-
-// writeNewFile creates path with data atomically: the data is written to a temporary file that is
-// then linked into place, so a concurrent reader never sees it half written. It fails with
-// os.ErrExist when path exists.
-func writeNewFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	// On disk before it is linked: after a power loss the file is whole or absent, never empty.
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Link(tmp.Name(), path); err != nil {
-		return err
-	}
-	return fsutil.SyncDir(filepath.Dir(path))
-}
-
 // RegisterSecrets gives the log redactor the Secret values of every revision of every release kept
-// on disk, as Materialize wrote them. karga-server calls it when it starts, so values are masked before
+// on disk, as Materialize wrote them. karga-agent calls it when it starts, so values are masked before
 // any release is applied again. A revision without secret files (none, or pruned) is skipped.
 func (s *Service) RegisterSecrets(ctx context.Context) { s.registerSecrets(ctx) }
 
@@ -91,14 +28,11 @@ func (s *core) registerSecrets(ctx context.Context) {
 	for _, rel := range rels {
 		// Every revision on disk, not only the current one: a failed upgrade's values may be in its
 		// errors and logs too.
-		revisions := filepath.Dir(deployment.RevisionDir(s.home, rel.Name, 1))
-		files, _ := filepath.Glob(filepath.Join(revisions, "*", "secrets", "*", "*"))
-		for _, f := range files {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				s.Log.Warn("register secrets: read", "release", rel.Name, "file", f, "error", err)
-				continue
-			}
+		values, err := s.files.SecretValues(rel.Name)
+		if err != nil {
+			s.Log.Warn("register secrets: read", "release", rel.Name, "error", err)
+		}
+		for _, b := range values {
 			s.redact(string(b))
 		}
 	}

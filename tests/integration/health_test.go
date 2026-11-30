@@ -10,9 +10,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // TestKargaHealthChecks: tcp and http health checks need no tool in the image; karga runs them
@@ -83,7 +83,7 @@ func TestReplaceWithHTTPHealth(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-hc-replace")
 	s, rt := service(t, name)
-	l, port := listener(t, gateway.ProtocolTCP)
+	l, port := listener(t, hostgateway.ProtocolTCP)
 	common := opts()
 	common.Timeout = 30 * time.Second
 	sets := func(extra ...string) releases.Values {

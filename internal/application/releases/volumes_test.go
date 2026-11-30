@@ -15,10 +15,11 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 const volPkg = "testdata/volapp"
@@ -176,14 +177,14 @@ func TestVolumeRestoreReplacesAndUndoes(t *testing.T) {
 	if got := volumeFiles(e); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("after restore: %v", got)
 	}
-	if res.RestorePoint != volumes.RestorePointPath(e.svc.home, "vol", "data") {
+	if res.RestorePoint != (homefs.Volumes{Home: e.home}).RestorePoint("vol", "data") {
 		t.Fatalf("restore point %q", res.RestorePoint)
 	}
 	// The containers are the same, created again and running.
 	if st, _ := e.rt.GetWorkload(ctx, e.rt.Containers("vol", "db")[0]); st.State != ports.StateRunning {
 		t.Fatalf("db: %+v", st)
 	}
-	if left, _ := os.ReadDir(filepath.Join(e.svc.home, "restores")); len(left) != 0 {
+	if left, _ := os.ReadDir(filepath.Join(e.home, "restores")); len(left) != 0 {
 		t.Fatalf("the upload is kept after the restore: %v", left)
 	}
 	undo, err := e.svc.Volumes.UndoRestore(ctx, "vol", "data", nil)
@@ -217,7 +218,7 @@ func TestVolumeRestoreMergeKeepsOtherFiles(t *testing.T) {
 	if err != nil || !slices.Equal(volumeFiles(e), []string{"a", "b"}) || res.RestorePoint != "" || len(calls(e, "DeleteVolume")) != 0 {
 		t.Fatalf("merge: %v %v %+v", volumeFiles(e), err, res)
 	}
-	if _, err := os.Stat(volumes.RestorePointPath(e.svc.home, "vol", "data")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat((homefs.Volumes{Home: e.home}).RestorePoint("vol", "data")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("--no-restore-point kept one: %v", err)
 	}
 }
@@ -233,7 +234,7 @@ func TestRestoreWithoutPointRemovesTheOldOne(t *testing.T) {
 	if _, err := e.svc.Volumes.Restore(ctx, volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Name: "a.tgz"}, first, nil); err != nil {
 		t.Fatal(err)
 	}
-	point := volumes.RestorePointPath(e.svc.home, "vol", "data")
+	point := (homefs.Volumes{Home: e.home}).RestorePoint("vol", "data")
 	if _, err := os.Stat(point); err != nil {
 		t.Fatalf("no restore point after the first restore: %v", err)
 	}
@@ -256,7 +257,7 @@ func TestVolumeRestoreNoRoom(t *testing.T) {
 	put(t, e, "a")
 	backup := liveBackup(t, e)
 	put(t, e, "b")
-	e.svc.Volumes.FreeSpace = func(string) (uint64, error) { return 10, nil }
+	e.svc.Volumes.FreeSpace = func() (uint64, error) { return 10, nil }
 	_, err := e.svc.Volumes.Restore(context.Background(), volumes.VolumeRestoreRequest{Release: "vol", Volume: "data"}, backup, nil)
 	if !errors.Is(err, ports.ErrInvalid) || !strings.Contains(err.Error(), "--no-restore-point") {
 		t.Fatalf("error: %v", err)
@@ -307,7 +308,7 @@ func TestVolumeRestoreWriteFailureKeepsTheWorkloadsStopped(t *testing.T) {
 	}
 }
 
-// A restore karga-server stopped in the middle is finished when it starts again, from the backup it
+// A restore karga-agent stopped in the middle is finished when it starts again, from the backup it
 // kept, without taking the restore point again from a volume that may be half written.
 func TestVolumeRestoreResumes(t *testing.T) {
 	e := installVolApp(t)
@@ -318,7 +319,7 @@ func TestVolumeRestoreResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	point := volumes.RestorePointPath(e.svc.home, "vol", "data")
+	point := (homefs.Volumes{Home: e.home}).RestorePoint("vol", "data")
 	if err := os.MkdirAll(filepath.Dir(point), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +379,7 @@ func TestVolumeRestoreResumeKeepsBackupOnEarlyError(t *testing.T) {
 		t.Fatal(err)
 	}
 	statfs := e.svc.Volumes.FreeSpace
-	e.svc.Volumes.FreeSpace = func(string) (uint64, error) { return 0, errors.New("statfs: input/output error") }
+	e.svc.Volumes.FreeSpace = func() (uint64, error) { return 0, errors.New("statfs: input/output error") }
 	if err := e.svc.Recovery.resumeRelease(ctx, "vol"); err == nil {
 		t.Fatal("resume did not fail")
 	}
@@ -422,7 +423,7 @@ func TestVolumeRestoreResumeWithoutBackup(t *testing.T) {
 }
 
 // TestResumedBackupStartsWhatItStopped: the workloads an interrupted backup stopped run again when
-// karga-server starts, in dependsOn order, on a paused release too (SA-19).
+// karga-agent starts, in dependsOn order, on a paused release too (SA-19).
 func TestResumedBackupStartsWhatItStopped(t *testing.T) {
 	e := installVolApp(t)
 	ctx := context.Background()

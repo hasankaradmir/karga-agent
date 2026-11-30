@@ -3,21 +3,20 @@ package deployment
 import (
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-func labels(release string, revision int, kind resource.Kind, name string) map[string]string {
+func labels(rel string, revision int, kind resource.Kind, name string) map[string]string {
 	return map[string]string{
 		ports.LabelManaged:  "true",
-		ports.LabelRelease:  release,
+		ports.LabelRelease:  rel,
 		ports.LabelKind:     string(kind),
 		ports.LabelName:     name,
 		ports.LabelRevision: strconv.Itoa(revision),
@@ -27,7 +26,7 @@ func labels(release string, revision int, kind resource.Kind, name string) map[s
 // workloadRequest builds the container of a workload. It publishes no port and gets no alias of its
 // name: it answers to its revision's backend alias, meant for the release proxy, whether a Service
 // targets it yet or not (a Service added later then needs no new container).
-func workloadRequest(release, name, container string, s *resource.WorkloadSpec, lbl map[string]string, paths map[Key]string) (ports.WorkloadRequest, error) {
+func (e *Env) workloadRequest(rel, name, container string, s *resource.WorkloadSpec, lbl map[string]string, paths map[planning.Key]string) (ports.WorkloadRequest, error) {
 	wr := ports.WorkloadRequest{
 		Name:          container,
 		Labels:        lbl,
@@ -45,35 +44,35 @@ func workloadRequest(release, name, container string, s *resource.WorkloadSpec, 
 		}
 		// The values come from the Secret's materialized files: the stored manifest holds only the
 		// reference, and Materialize has registered them with the log redactor.
-		for _, e := range s.EnvironmentFrom {
-			dir, ok := paths[Key{resource.KindSecret, e.Secret}]
+		for _, ef := range s.EnvironmentFrom {
+			dir, ok := paths[planning.Key{Kind: resource.KindSecret, Name: ef.Secret}]
 			if !ok {
-				return wr, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", e.Name, e.Secret)
+				return wr, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", ef.Name, ef.Secret)
 			}
-			v, err := os.ReadFile(filepath.Join(dir, e.Key))
+			v, err := e.files.Releases.ReadMounted(dir, ef.Key)
 			if err != nil {
-				return wr, fmt.Errorf("environmentFrom %s: %w", e.Name, err)
+				return wr, fmt.Errorf("environmentFrom %s: %w", ef.Name, err)
 			}
-			wr.Env[e.Name] = string(v)
+			wr.Env[ef.Name] = string(v)
 		}
 	}
 	for _, n := range s.Networks {
-		wr.Networks = append(wr.Networks, proxyops.RuntimeName(release, n))
+		wr.Networks = append(wr.Networks, release.RuntimeName(rel, n))
 	}
 	for _, m := range s.Mounts {
 		kind, target := m.Target()
 		if kind == resource.KindVolume {
-			wr.Mounts = append(wr.Mounts, ports.Mount{Type: ports.MountVolume, Source: proxyops.RuntimeName(release, target), Target: m.MountPath, ReadOnly: m.ReadOnly})
+			wr.Mounts = append(wr.Mounts, ports.Mount{Type: ports.MountVolume, Source: release.RuntimeName(rel, target), Target: m.MountPath, ReadOnly: m.ReadOnly})
 			continue
 		}
-		dir, ok := paths[Key{kind, target}]
+		dir, ok := paths[planning.Key{Kind: kind, Name: target}]
 		if !ok {
 			return wr, fmt.Errorf("mount %s: %s %q was not materialized", m.MountPath, kind, target)
 		}
 		wr.Mounts = append(wr.Mounts, ports.Mount{Type: ports.MountBind, Source: dir, Target: m.MountPath, ReadOnly: true})
 	}
 	rev, _ := strconv.Atoi(lbl[ports.LabelRevision])
-	wr.Aliases = []string{BackendAlias(name, rev)}
+	wr.Aliases = []string{planning.BackendAlias(name, rev)}
 	if hc := s.HealthCheck; hc != nil && hc.Type == resource.HealthExec {
 		// Durations were validated when the resource was decoded.
 		interval, _ := time.ParseDuration(hc.Interval)

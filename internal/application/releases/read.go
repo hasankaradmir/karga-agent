@@ -10,10 +10,10 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // List returns every release.
@@ -86,7 +86,7 @@ func (s *Reads) Manifest(ctx context.Context, name string, revision int) ([]reso
 	if err != nil {
 		return nil, err
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (s *Reads) Status(ctx context.Context, name string) (*StatusReport, error) 
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return nil, err
 	}
-	rep.Reconcile = &ReconcileStatus{GaveUp: s.repairs.gaveUp(name, s.Now())}
+	rep.Reconcile = &ReconcileStatus{GaveUp: s.repairs.GaveUp(name, s.Now())}
 	if ops, err := s.Store.ListOperations(ctx, name, 0, 50); err == nil {
 		for _, op := range ops {
 			if op.StartedAt.Before(rel.CreatedAt) {
@@ -166,7 +166,7 @@ func (s *Reads) resourceStatus(ctx context.Context, name string, a release.Appli
 		st.Desired = "failed"
 	}
 	switch a.Kind {
-	case resource.KindWorkload, deployment.KindProxy:
+	case resource.KindWorkload, planning.KindProxy:
 		tracked[ports.ObjectWorkload+"/"+a.RuntimeName] = true
 		ws, err := s.rt.GetWorkload(ctx, a.RuntimeName)
 		switch {
@@ -182,13 +182,13 @@ func (s *Reads) resourceStatus(ctx context.Context, name string, a release.Appli
 				}
 			}
 		}
-		if a.Kind == deployment.KindProxy {
-			st.Backend = s.backends(deployment.ProxyDir(s.home, name), "")
+		if a.Kind == planning.KindProxy {
+			st.Backend = s.backends(s.files.ProxyDir(name), "")
 		}
 	case resource.KindService:
 		// A Service has no container: it is routed when the release proxy sends its ports somewhere.
 		st.Actual = "not routed"
-		if b := s.backends(deployment.ProxyDir(s.home, name), a.Name+"-p"); b != "" {
+		if b := s.backends(s.files.ProxyDir(name), a.Name+"-p"); b != "" {
 			st.Actual, st.Backend = "routed", b
 		}
 	case resource.KindNetwork, resource.KindVolume:
@@ -233,17 +233,17 @@ func (s *Reads) Diff(ctx context.Context, name string, from, to int) (*RevisionD
 	if err != nil {
 		return nil, err
 	}
-	res, err := deployment.CompareManifests(a.Manifest, b.Manifest)
+	res, err := planning.CompareManifests(a.Manifest, b.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	d := &RevisionDiff{Release: name, From: a.Number, To: b.Number, Resources: res,
-		Values: deployment.CompareValues(a.ValuesAll, b.ValuesAll)}
+		Values: planning.CompareValues(a.ValuesAll, b.ValuesAll)}
 	if d.Resources == nil {
-		d.Resources = []deployment.ResourceDiff{}
+		d.Resources = []planning.ResourceDiff{}
 	}
 	if a.PackageName != b.PackageName || a.PackageVersion != b.PackageVersion {
-		d.Package = []deployment.FieldChange{{Path: "package", Old: a.PackageName + " " + a.PackageVersion, New: b.PackageName + " " + b.PackageVersion}}
+		d.Package = []planning.FieldChange{{Path: "package", Old: a.PackageName + " " + a.PackageVersion, New: b.PackageName + " " + b.PackageVersion}}
 	}
 	return d, nil
 }

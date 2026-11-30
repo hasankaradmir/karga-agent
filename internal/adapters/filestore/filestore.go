@@ -30,9 +30,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-agent/internal/home"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // formatVersion is the layout this package reads and writes; Open converts older ones (migrate).
@@ -77,13 +77,13 @@ func Open(home string) (*Store, error) {
 	case err != nil:
 		return nil, err
 	case v.Version > formatVersion:
-		return nil, fmt.Errorf("state written by a newer karga-server (format %d, this one knows %d); upgrade karga-server", v.Version, formatVersion)
+		return nil, fmt.Errorf("state written by a newer karga-agent (format %d, this one knows %d); upgrade karga-agent", v.Version, formatVersion)
 	case v.Version < 1: // empty or cut short: nothing says what the state's format is (SI-11)
 		return nil, fmt.Errorf("%s has no valid format version; it should read 'version: %d'",
 			filepath.Join(root, "version.yaml"), formatVersion)
 	}
 	// Under the store's mutex: no write of this process is in progress (another process may not use
-	// the home: karga-server's lock file).
+	// the home: karga-agent's lock file).
 	s.mu.Lock()
 	err := fsutil.RemoveTemporary(root)
 	s.mu.Unlock()
@@ -102,7 +102,7 @@ func Open(home string) (*Store, error) {
 }
 
 // locks holds one mutex per state directory: every Store opened on the same directory in this
-// process shares it (one karga-server per home holds the home's file lock against other processes).
+// process shares it (one karga-agent per home holds the home's file lock against other processes).
 var (
 	locksMu sync.Mutex
 	locks   = map[string]*sync.Mutex{}

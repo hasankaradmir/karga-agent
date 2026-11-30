@@ -9,60 +9,13 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // WithProgress sends the progress events of what runs with the returned context to fn.
 func WithProgress(ctx context.Context, fn func(Event)) context.Context { return withProgress(ctx, fn) }
-
-// WithDependents returns the workloads among names and those that depend on them through
-// dependsOn (one of their Services), at any depth, in start order: dependencies first. Stopping
-// them goes the other way.
-func WithDependents(rs []resource.Resource, names []string) ([]string, error) {
-	target := map[string]string{} // Service -> its workload
-	for _, r := range rs {
-		if s, ok := r.Spec.(*resource.ServiceSpec); ok {
-			target[r.Metadata.Name] = s.Workload
-		}
-	}
-	// Workloads only, ordered by dependsOn alone: rs need not hold networks, volumes or files.
-	var ws []resource.Resource
-	for _, r := range rs {
-		if _, ok := r.Spec.(*resource.WorkloadSpec); ok {
-			ws = append(ws, r)
-		}
-	}
-	ordered, err := order(ws, func(r resource.Resource) []Key {
-		var deps []Key
-		for _, s := range r.Spec.(*resource.WorkloadSpec).DependsOn {
-			if w, ok := target[s]; ok {
-				deps = append(deps, Key{resource.KindWorkload, w})
-			}
-		}
-		return deps
-	})
-	if err != nil {
-		return nil, err
-	}
-	in := map[string]bool{}
-	for _, n := range names {
-		in[n] = true
-	}
-	for _, r := range ordered { // dependencies come first, so one pass reaches every depth
-		w := r.Spec.(*resource.WorkloadSpec)
-		if slices.ContainsFunc(w.DependsOn, func(s string) bool { return in[target[s]] }) {
-			in[r.Metadata.Name] = true
-		}
-	}
-	var out []string
-	for _, r := range ordered {
-		if in[r.Metadata.Name] {
-			out = append(out, r.Metadata.Name)
-		}
-	}
-	return out, nil
-}
 
 // WaitReady waits until each container (name -> its workload's spec) is ready, as a deployment
 // waits: Docker's health for exec checks, karga's probes for tcp and http, a crash loop or the
@@ -80,10 +33,10 @@ func (e *Env) WaitReady(ctx context.Context, rt ports.Runtime, containers map[st
 }
 
 // VolumeRequest is the Docker volume of Volume name, applied at revision.
-func VolumeRequest(release string, revision int, name string, s *resource.VolumeSpec) ports.VolumeRequest {
-	lbl := labels(release, revision, resource.KindVolume, name)
+func VolumeRequest(rel string, revision int, name string, s *resource.VolumeSpec) ports.VolumeRequest {
+	lbl := labels(rel, revision, resource.KindVolume, name)
 	lbl[ports.LabelRetention] = s.Retention
-	return ports.VolumeRequest{Name: proxyops.RuntimeName(release, name), Labels: lbl, Driver: s.Driver}
+	return ports.VolumeRequest{Name: release.RuntimeName(rel, name), Labels: lbl, Driver: s.Driver}
 }
 
 // Mounter is an applied workload that mounts a volume, as RecreateVolume creates it again.
@@ -92,7 +45,7 @@ type Mounter struct {
 	Revision                int
 	Spec                    *resource.WorkloadSpec
 	// Paths are the materialized Config and Secret files of its revision.
-	Paths map[Key]string
+	Paths map[planning.Key]string
 }
 
 // RecreateVolume empties a volume. It removes the containers that mount it (Docker keeps a volume
@@ -106,7 +59,7 @@ func (e *Env) RecreateVolume(ctx context.Context, rt ports.Runtime, release stri
 	for i, m := range mounters {
 		lbl := labels(release, m.Revision, resource.KindWorkload, m.Name)
 		lbl[ports.LabelDigest] = m.Digest
-		wr, err := workloadRequest(release, m.Name, m.Container, m.Spec, lbl, m.Paths)
+		wr, err := e.workloadRequest(release, m.Name, m.Container, m.Spec, lbl, m.Paths)
 		if err != nil {
 			return err
 		}

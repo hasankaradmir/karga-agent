@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// crash leaves cache as a karga-server that stopped while running op of revision would: the release
+// crash leaves cache as a karga-agent that stopped while running op of revision would: the release
 // in progress, the revision pending, the operation running with a process that is gone.
 // crash records the operation without options.
 func (e *env) crash(op string, revision int, status release.Status) {
@@ -158,7 +158,7 @@ func TestResumeKeepsAFailedRelease(t *testing.T) {
 	}
 }
 
-// An uninstall stopped after it removed its release is closed when karga-server starts: a new
+// An uninstall stopped after it removed its release is closed when karga-agent starts: a new
 // install of the name is not taken for interrupted.
 func TestResumeClosesAnUninstallWhoseReleaseIsGone(t *testing.T) {
 	e := newEnv(t)
@@ -233,7 +233,7 @@ func TestOperationsRecordTheirUser(t *testing.T) {
 }
 
 // Resume holds the releases it resumes from the start, resumes them in the background, and tries
-// again while the runtime is unavailable (karga-server started before Docker).
+// again while the runtime is unavailable (karga-agent started before Docker).
 func TestResumeWaitsForTheRuntime(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
@@ -268,7 +268,7 @@ func TestUninstallRemovesFilesLast(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true"))
-	edge := filepath.Join(e.svc.home, "edge.yaml")
+	edge := filepath.Join(e.home, "edge.yaml")
 	if data, _ := os.ReadFile(edge); !strings.Contains(string(data), "cache") {
 		t.Fatalf("no edge addresses for cache: %s", data)
 	}
@@ -276,7 +276,7 @@ func TestUninstallRemovesFilesLast(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache"}); err == nil {
 		t.Fatal("uninstall succeeded")
 	}
-	if _, err := os.Stat(filepath.Join(e.svc.home, "releases", "cache")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.home, "releases", "cache")); err != nil {
 		t.Fatalf("the release's files went though its container stays: %v", err)
 	}
 	delete(e.rt.Fail, "DeleteWorkload:cache-redis")

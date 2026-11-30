@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 type revisionFile struct {

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,15 +19,17 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 // Tests run without Envoy: proxy and gateway configuration is written, readiness is assumed.
@@ -157,7 +160,7 @@ func TestInterruptedOperation(t *testing.T) {
 		}
 	}
 
-	// Only one karga-server runs on a home, and only it runs operations: one left running is from an
+	// Only one karga-agent runs on a home, and only it runs operations: one left running is from an
 	// earlier process, even when another live process got its PID since (a reboot).
 	live := exec.Command("sleep", "60")
 	if err := live.Start(); err != nil {
@@ -415,7 +418,7 @@ func TestStateKeyAndKeyedDigests(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: CommonOptions{}, Name: "cache", Package: redisPkg, Values: e.opts()}, nil); err != nil {
 		t.Fatal(err)
 	}
-	keyPath := filepath.Join(e.svc.home, "state.key")
+	keyPath := filepath.Join(e.home, "state.key")
 	info, err := os.Stat(keyPath)
 	if err != nil || info.Mode().Perm() != 0o600 || info.Size() != 32 {
 		t.Fatalf("state key: %v %v", info, err)
@@ -438,26 +441,6 @@ func TestStateKeyAndKeyedDigests(t *testing.T) {
 	}
 }
 
-func TestStateKeyCreatedOnceUnderConcurrency(t *testing.T) {
-	home := t.TempDir()
-	errs := make(chan error, 8)
-	for range 8 {
-		go func() {
-			_, err := loadKey(home)
-			errs <- err
-		}()
-	}
-	for range 8 {
-		if err := <-errs; err != nil {
-			t.Fatalf("concurrent key creation: %v", err)
-		}
-	}
-	entries, _ := os.ReadDir(home)
-	if len(entries) != 1 {
-		t.Fatalf("leftover temporary files: %v", entries)
-	}
-}
-
 func TestFailedInstallLeavesNothing(t *testing.T) {
 	e := newEnv(t)
 	e.rt.Fail["EnsureImage:redis:7.4"] = errors.New("image not found")
@@ -469,7 +452,7 @@ func TestFailedInstallLeavesNothing(t *testing.T) {
 		t.Fatalf("failed install left a release: %v", err)
 	}
 	// Its Config and Secret files were written before the image pull failed; they go too.
-	if _, err := os.Stat(filepath.Join(e.svc.home, "releases", "cache")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(e.home, "releases", "cache")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed install left its files: %v", err)
 	}
 	delete(e.rt.Fail, "EnsureImage:redis:7.4")
@@ -487,7 +470,7 @@ func TestUpgradeRecreatesWhatWasRemoved(t *testing.T) {
 	res := must[*Result](t)(e.upgrade())
 	var created []string
 	for _, c := range res.Plan {
-		if c.Action == deployment.ActionCreate {
+		if c.Action == planning.ActionCreate {
 			created = append(created, string(c.Kind)+"/"+c.Name)
 		}
 	}
@@ -574,7 +557,7 @@ func TestDeletedVolumeLosesItsRestorePoint(t *testing.T) {
 	ctx := context.Background()
 	pkgDir := scratchPkg(t)
 	must[*Result](t)(e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "s", Package: pkgDir}, nil))
-	point, other := volumes.RestorePointPath(e.svc.home, "s", "scratch"), volumes.RestorePointPath(e.svc.home, "s", "kept")
+	point, other := (homefs.Volumes{Home: e.home}).RestorePoint("s", "scratch"), (homefs.Volumes{Home: e.home}).RestorePoint("s", "kept")
 	for _, p := range []string{point, other} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -638,7 +621,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -648,7 +631,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatalf("registered %d values, not the password", len(got))
 	}
 	// A release whose revision directory is gone (pruned, or a copied state) is skipped.
-	if err := os.RemoveAll(filepath.Join(e.svc.home, "releases")); err != nil {
+	if err := os.RemoveAll(filepath.Join(e.home, "releases")); err != nil {
 		t.Fatal(err)
 	}
 	got = nil
@@ -676,7 +659,7 @@ func TestRegisterSecretsOfAFailedRevision(t *testing.T) {
 		t.Fatal("upgrade did not fail")
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -767,7 +750,7 @@ func TestPruneAfterFailures(t *testing.T) {
 	}
 	for _, r := range hist {
 		if r.Number > 1 && r.Number < 5 {
-			if _, err := os.Stat(deployment.RevisionDir(e.svc.home, "cache", r.Number)); err == nil && r.Number < 4 {
+			if _, err := os.Stat(filepath.Join(e.home, "releases", "cache", strconv.Itoa(r.Number))); err == nil && r.Number < 4 {
 				t.Fatalf("revision %d's files kept", r.Number)
 			}
 		}
@@ -961,8 +944,8 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	rt := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home,
+	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home),
 		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
 	if err != nil {
 		t.Fatal(err)

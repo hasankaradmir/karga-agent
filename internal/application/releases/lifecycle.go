@@ -5,15 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 func (s *core) getRelease(ctx context.Context, name string) (*release.Release, error) {
@@ -91,7 +90,7 @@ func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress fu
 	return s.deploy(ctx, in)
 }
 
-// sameAsCurrent reports whether existing is deployed with in's package and values.
+// sameAsCurrent reports whether existing is deployed with in's package and values (release.Unchanged).
 func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in deployInput) (bool, error) {
 	if existing == nil || existing.Status != release.StatusDeployed {
 		return false, nil
@@ -104,7 +103,7 @@ func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in 
 	if err != nil {
 		return false, err
 	}
-	return cur.PackageDigest == in.PackageDigest && cur.ValuesDigest == valuesDigest, nil
+	return release.Unchanged(existing, cur, in.PackageDigest, valuesDigest), nil
 }
 
 // Upgrade renders the package with new values and applies the difference.
@@ -194,7 +193,7 @@ func (s *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress 
 	if rev.Status != release.RevisionDeployed {
 		return nil, fmt.Errorf("revision %d of %s is %s; only deployed revisions can be rolled back to", target, req.Name, rev.Status)
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -274,10 +273,10 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 	if err := s.env.SyncGateway(ctx, rt); err != nil {
 		s.Log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
 	}
-	s.repairs.reset(req.Name) // what was repaired, or given up on, is no more
+	s.repairs.Reset(req.Name) // what was repaired, or given up on, is no more
 	if req.DeleteVolumes {
 		// The volumes' restore points go with them.
-		if err := os.RemoveAll(volumes.RestorePointsDir(s.home, req.Name)); err != nil {
+		if err := s.volFiles.RemoveRestorePoints(req.Name); err != nil {
 			return err
 		}
 	}

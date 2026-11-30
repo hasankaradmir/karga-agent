@@ -117,7 +117,7 @@ const (
 )
 
 // Operation types: what a user's command (install, upgrade, rollback, uninstall, volume backup and
-// restore) or karga-server itself (reconcile, resume) does to a release.
+// restore) or karga-agent itself (reconcile, resume) does to a release.
 const (
 	OpInstall       = "install"
 	OpUpgrade       = "upgrade"
@@ -138,7 +138,7 @@ type Operation struct {
 	Status   OperationStatus
 	PID      int
 	Hostname string
-	// Actor is who asked for it: a user of the karga CLI, or karga-server (repairs, resumes).
+	// Actor is who asked for it: a user of the karga CLI, or karga-agent (repairs, resumes).
 	Actor string
 	// Options are the request's choices, so an interrupted operation resumes as it was asked.
 	Options Options

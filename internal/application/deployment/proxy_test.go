@@ -7,22 +7,29 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // testHost is where the tests deploy: fake proxies and the host's network.
-var testHost = &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
+var testHost = &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
 
 // testEnv deploys on testHost with a short poll interval, for tests that need no state home.
 var testEnv = envAt("")
 
 // envAt deploys on testHost with home as the state home, allowing caps.
 func envAt(home string, caps ...string) *Env {
-	return NewEnv(testHost, EnvConfig{Home: home, AllowedCaps: caps, PollInterval: time.Millisecond})
+	var files ports.Files
+	if home != "" {
+		files = homefs.Files(home)
+	}
+	return NewEnv(testHost, EnvConfig{Files: files, AllowedCaps: caps, PollInterval: time.Millisecond})
 }
 
 // withProxySupport pretends to run on Linux (or not) for the duration of a test.
@@ -74,14 +81,14 @@ func serviceRes(name, workload string, port int, target string, expose ...resour
 		Workload: workload, Ports: []resource.ServicePort{{Name: "p", Port: port, TargetPort: target}}, Expose: expose}}
 }
 
-func changeOf(t *testing.T, p Plan, kind resource.Kind, name string) Change {
+func changeOf(t *testing.T, p planning.Plan, kind resource.Kind, name string) planning.Change {
 	t.Helper()
 	for _, c := range p.Changes {
 		if c.Kind == kind && (name == "" || c.Name == name) {
 			return c
 		}
 	}
-	return Change{}
+	return planning.Change{}
 }
 
 // appliedWithProxy is the applied state after installing rs, proxy rows included.
@@ -106,8 +113,8 @@ func TestProxyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	px := changeOf(t, p, KindProxy, "")
-	if px.Action != ActionCreate || px.Name != ProxyResource || px.RuntimeName != ProxyName("cache", px.Digest) || !strings.HasPrefix(px.RuntimeName, "cache-karga-proxy-") ||
+	px := changeOf(t, p, planning.KindProxy, "")
+	if px.Action != planning.ActionCreate || px.Name != planning.ProxyResource || px.RuntimeName != planning.ProxyName("cache", px.Digest) || !strings.HasPrefix(px.RuntimeName, "cache-karga-proxy-") ||
 		strings.Join(px.Proxy.Networks["net"], ",") != "redis" {
 		t.Fatalf("proxy create: %+v %+v", px, px.Proxy)
 	}
@@ -118,7 +125,7 @@ func TestProxyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Action != ActionUnchanged {
+	if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Action != planning.ActionUnchanged {
 		t.Fatalf("service added: %+v", w)
 	}
 
@@ -134,7 +141,7 @@ func TestProxyPlan(t *testing.T) {
 		if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Label() != want {
 			t.Fatalf("strategy %q: %+v", override, w)
 		}
-		if px := changeOf(t, p, KindProxy, ""); px.Action != ActionUnchanged {
+		if px := changeOf(t, p, planning.KindProxy, ""); px.Action != planning.ActionUnchanged {
 			t.Fatalf("proxy should be unchanged: %+v", px)
 		}
 	}
@@ -144,7 +151,7 @@ func TestProxyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if px := changeOf(t, p, KindProxy, ""); px.Action != ActionUpdate || px.Label() != "replace" || px.RuntimeName == px.Applied.RuntimeName {
+	if px := changeOf(t, p, planning.KindProxy, ""); px.Action != planning.ActionUpdate || px.Label() != "replace" || px.RuntimeName == px.Applied.RuntimeName {
 		t.Fatalf("add service: %+v", px)
 	}
 
@@ -155,7 +162,7 @@ func TestProxyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if px := changeOf(t, p, KindProxy, ""); px.Action != ActionUnchanged {
+	if px := changeOf(t, p, planning.KindProxy, ""); px.Action != planning.ActionUnchanged {
 		t.Fatalf("expose: %+v %+v", px, px.Proxy)
 	}
 
@@ -164,10 +171,16 @@ func TestProxyPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if px := changeOf(t, p, KindProxy, ""); px.Action != ActionDelete {
+	if px := changeOf(t, p, planning.KindProxy, ""); px.Action != planning.ActionDelete {
 		t.Fatalf("remove proxy: %+v", px)
 	}
-	if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Action != ActionUnchanged {
+	if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Action != planning.ActionUnchanged {
 		t.Fatalf("remove service: %+v", w)
 	}
+}
+
+// writeSettings stores s as the gateway settings of home, as setup.
+func writeSettings(home string, s hostgateway.Settings) error {
+	_, err := (homefs.Gateway{Home: home}).WriteRevision(s, "", "settings")
+	return err
 }

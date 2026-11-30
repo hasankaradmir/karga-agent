@@ -2,19 +2,18 @@ package deployment
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // revisionOf reads the revision label of a running workload, so the proxy is pointed at the alias
@@ -69,7 +68,7 @@ func proxyClusters(svcs services, workload string) []string {
 // proxyConfig listens on every service port and routes it to the backend alias of the container
 // running the service's workload (override names another alias per workload, for a replace). A
 // service whose workload has no container yet is left out until it has one.
-func proxyConfig(ctx context.Context, rt ports.Runtime, plan Plan, svcs services, override map[string]string) ports.ProxyConfig {
+func proxyConfig(ctx context.Context, rt ports.Runtime, plan planning.Plan, svcs services, override map[string]string) ports.ProxyConfig {
 	var cfg ports.ProxyConfig
 	for _, n := range svcs.names() {
 		s := svcs.svc[n]
@@ -79,11 +78,11 @@ func proxyConfig(ctx context.Context, rt ports.Runtime, plan Plan, svcs services
 		}
 		alias, ok := override[s.Workload]
 		if !ok {
-			rev, err := revisionOf(ctx, rt, plan.containers(s.Workload))
+			rev, err := revisionOf(ctx, rt, plan.Containers(s.Workload))
 			if err != nil {
 				continue
 			}
-			alias = BackendAlias(s.Workload, rev)
+			alias = planning.BackendAlias(s.Workload, rev)
 		}
 		for _, p := range s.Ports {
 			port, ok := svcs.target(n, p)
@@ -99,12 +98,12 @@ func proxyConfig(ctx context.Context, rt ports.Runtime, plan Plan, svcs services
 }
 
 func (e *Env) writeProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, svcs services, override map[string]string) error {
-	return e.host.Proxies.Write(ctx, ProxyDir(e.home, req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
+	return e.host.Proxies.Write(ctx, e.files.Releases.ProxyDir(req.Release), proxyConfig(ctx, rt, req.Plan, svcs, override))
 }
 
 // exposeRoutes is what the release exposes on the gateway, written next to the proxy's
 // configuration for the gateway to read.
-func exposeRoutes(svcs services, paths map[Key]string) []gateway.Route {
+func exposeRoutes(svcs services, paths map[planning.Key]string) []gateway.Route {
 	var out []gateway.Route
 	for _, n := range svcs.names() {
 		s := svcs.svc[n]
@@ -115,7 +114,7 @@ func exposeRoutes(svcs services, paths map[Key]string) []gateway.Route {
 			}
 			r := gateway.Route{Service: n, Port: p.Port, Listener: e.Listener, Host: e.Host, Path: e.Path, PathType: e.PathType, To: e.To}
 			if e.TLS != nil {
-				r.TLSSecret, r.CertDir = e.TLS.Secret, paths[Key{resource.KindSecret, e.TLS.Secret}]
+				r.TLSSecret, r.CertDir = e.TLS.Secret, paths[planning.Key{Kind: resource.KindSecret, Name: e.TLS.Secret}]
 			}
 			out = append(out, r)
 		}
@@ -126,11 +125,11 @@ func exposeRoutes(svcs services, paths map[Key]string) []gateway.Route {
 // proxyRequest is the release's Envoy container. It runs as the karga user so it can read its 0700
 // directory and karga can reach its admin socket. It joins its first network at creation; the
 // others are connected with their own aliases (connectProxy).
-func (e *Env) proxyRequest(req ExecRequest, name string, spec ProxySpec, dir, edgeIP string) (ports.WorkloadRequest, error) {
+func (e *Env) proxyRequest(req ExecRequest, name string, spec planning.ProxySpec, dir, edgeIP string) (ports.WorkloadRequest, error) {
 	rel := req.Release
 	wr := ports.WorkloadRequest{
 		Name:    name,
-		Labels:  labels(rel, req.Revision, KindProxy, ProxyResource),
+		Labels:  labels(rel, req.Revision, planning.KindProxy, planning.ProxyResource),
 		Image:   spec.Image,
 		Command: e.host.Proxies.Command(proxyInstance(rel, name)),
 		User:    req.ProxyUser,
@@ -147,14 +146,14 @@ func (e *Env) proxyRequest(req ExecRequest, name string, spec ProxySpec, dir, ed
 		LogMaxFiles:     resource.DefaultLogMaxFiles,
 	}
 	if nets := sortedNetworks(spec); len(nets) > 0 {
-		wr.Networks, wr.Aliases = []string{proxyops.RuntimeName(rel, nets[0])}, spec.Networks[nets[0]]
+		wr.Networks, wr.Aliases = []string{release.RuntimeName(rel, nets[0])}, spec.Networks[nets[0]]
 	}
 	// It publishes nothing: the gateway reaches it at its edge address (D42).
 	wr.Labels[gateway.LabelEdgeIP] = edgeIP
 	return wr, nil
 }
 
-func sortedNetworks(spec ProxySpec) []string {
+func sortedNetworks(spec planning.ProxySpec) []string {
 	var out []string
 	for n := range spec.Networks {
 		out = append(out, n)
@@ -166,11 +165,11 @@ func sortedNetworks(spec ProxySpec) []string {
 // createProxy writes the configuration for what runs now and starts the release proxy c names, next
 // to the one it replaces if any (both serve the same files; each has its own admin socket). A
 // container of that name left by an interrupted operation is removed first.
-func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, c Change, svcs services, owned map[string]bool) error {
+func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest, c planning.Change, svcs services, owned map[string]bool) error {
 	if err := e.writeProxy(ctx, rt, req, svcs, nil); err != nil {
 		return err
 	}
-	dir := ProxyDir(e.home, req.Release)
+	dir := e.files.Releases.ProxyDir(req.Release)
 	if err := e.host.Proxies.WriteInstance(dir, proxyInstance(req.Release, c.RuntimeName), req.Release, 0o600); err != nil {
 		return err
 	}
@@ -188,7 +187,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 			avoid = st.Labels[gateway.LabelEdgeIP]
 		}
 	}
-	ip, err := gateway.EdgeIP(ctx, rt, e.home, e.host.Edge(), req.Release, avoid)
+	ip, err := gateway.EdgeIP(ctx, rt, e.files.Gateway, e.host.Edge(), req.Release, avoid)
 	if err != nil {
 		return err
 	}
@@ -201,7 +200,7 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 		return err
 	}
 	for _, n := range sortedNetworks(*c.Proxy)[1:] {
-		if err := rt.ConnectNetwork(ctx, wr.Name, proxyops.RuntimeName(req.Release, n), c.Proxy.Networks[n], ""); err != nil {
+		if err := rt.ConnectNetwork(ctx, wr.Name, release.RuntimeName(req.Release, n), c.Proxy.Networks[n], ""); err != nil {
 			return err
 		}
 	}
@@ -212,30 +211,25 @@ func (e *Env) createProxy(ctx context.Context, rt ports.Runtime, req ExecRequest
 }
 
 // removeProxy deletes a proxy container; with dropConfig the release's proxy files go too.
-func removeProxy(ctx context.Context, rt ports.Runtime, home, rel string, c Change, dropConfig bool) error {
-	if err := removeProxyContainer(ctx, rt, home, rel, c.Applied.RuntimeName); err != nil {
+func removeProxy(ctx context.Context, rt ports.Runtime, files ports.Files, rel string, c planning.Change, dropConfig bool) error {
+	if err := removeProxyContainer(ctx, rt, files.Releases, rel, c.Applied.RuntimeName); err != nil {
 		return err
 	}
 	if !dropConfig {
 		return nil
 	}
-	if err := gateway.ReleaseEdge(ctx, home, rel); err != nil { // the release's last proxy went
+	if err := gateway.ReleaseEdge(ctx, files.Gateway, rel); err != nil { // the release's last proxy went
 		return err
 	}
-	for _, f := range []string{"lds.yaml", "cds.yaml", "expose.yaml"} {
-		if err := os.Remove(filepath.Join(ProxyDir(home, rel), f)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
+	return files.Releases.RemoveProxyConfig(rel)
 }
 
 // removeProxyContainer deletes a release proxy container and its instance directory.
-func removeProxyContainer(ctx context.Context, rt ports.Runtime, home, rel, name string) error {
+func removeProxyContainer(ctx context.Context, rt ports.Runtime, files ports.ReleaseFiles, rel, name string) error {
 	if err := proxyops.RemoveWorkload(ctx, rt, name); err != nil {
 		return err
 	}
-	return os.RemoveAll(filepath.Join(ProxyDir(home, rel), proxyInstance(rel, name)))
+	return files.RemoveProxyInstance(rel, proxyInstance(rel, name))
 }
 
 // gatewayRoutesTo reports whether the host gateway sends traffic to proxy container o (to its
@@ -245,7 +239,7 @@ func (e *Env) gatewayRoutesTo(o ports.Object) bool {
 	if ip == "" {
 		return false
 	}
-	eps, _ := e.host.Proxies.Endpoints(gateway.Dir(e.home))
+	eps, _ := e.host.Proxies.Endpoints(e.files.Gateway.Dir())
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, ip+":") {
 			return true
@@ -265,9 +259,9 @@ func (e *Env) routedTo(ctx context.Context, rt ports.Runtime, rel, name, next st
 	if err != nil {
 		return false
 	}
-	eps, _ := e.host.Proxies.Endpoints(ProxyDir(e.home, rel))
+	eps, _ := e.host.Proxies.Endpoints(e.files.Releases.ProxyDir(rel))
 	for _, ep := range eps {
-		if strings.HasPrefix(ep, BackendAlias(name, rev)+":") {
+		if strings.HasPrefix(ep, planning.BackendAlias(name, rev)+":") {
 			return true
 		}
 	}

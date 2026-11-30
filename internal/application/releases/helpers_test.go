@@ -11,13 +11,15 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports/runtimetest"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 const redisPkg = "../../../tests/testdata/redis"
@@ -27,6 +29,7 @@ type env struct {
 	svc  *Service
 	rt   *fakeruntime.Runtime
 	port string
+	home string
 }
 
 func newEnv(t *testing.T) *env {
@@ -38,17 +41,17 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	rt := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
 	info, err := rt.Info(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, svc: svc, rt: rt, port: strconv.Itoa(runtimetest.FreePort(t))}
+	return &env{t: t, svc: svc, rt: rt, home: home, port: strconv.Itoa(runtimetest.FreePort(t))}
 }
 
 func (e *env) opts(sets ...string) Values {
@@ -136,9 +139,9 @@ spec:
 }
 
 // changed reports whether a plan touches the runtime.
-func changed(plan []deployment.Summary) bool {
+func changed(plan []planning.Summary) bool {
 	for _, c := range plan {
-		if c.Action != deployment.ActionUnchanged {
+		if c.Action != planning.ActionUnchanged {
 			return true
 		}
 	}

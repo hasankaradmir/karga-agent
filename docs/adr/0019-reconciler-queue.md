@@ -2,7 +2,7 @@
 
 **Status:** accepted
 
-**Decision:** karga-server reconciles one release at a time. Releases to reconcile wait in a queue
+**Decision:** karga-agent reconciles one release at a time. Releases to reconcile wait in a queue
 that holds each one once, however often it is notified (events are debounced 2 s), and drops none:
 the queue is a set the loop empties when it wakes. A repair waits at most a minute for what it
 recreated; one that does not come up fails, and the per-resource backoff (10 s doubling to 5 min,

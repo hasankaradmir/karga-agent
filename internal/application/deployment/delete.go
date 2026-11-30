@@ -3,14 +3,13 @@ package deployment
 import (
 	"context"
 	"errors"
-	"os"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Delete removes every managed object of release: workloads first, then networks. Volumes are kept
@@ -41,16 +40,16 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 			}
 		}
 	}
-	if err := errors.Join(errs...); err != nil || e.home == "" {
+	if err := errors.Join(errs...); err != nil || e.files.Releases == nil {
 		return err // containers that are left keep the files they mount: a new uninstall finishes
 	}
-	return errors.Join(os.RemoveAll(homedir.Layout(e.home).Release(release)), os.RemoveAll(ProxyDir(e.home, release)),
-		gateway.ReleaseEdge(ctx, e.home, release))
+	return errors.Join(e.files.Releases.RemoveRelease(release), e.files.Releases.RemoveProxyDir(release),
+		gateway.ReleaseEdge(ctx, e.files.Gateway, release))
 }
 
 // SyncGateway takes the routes of releases that are gone out of the gateway.
 func (e *Env) SyncGateway(ctx context.Context, rt ports.Runtime) error {
-	if e.home == "" || !e.host.Supported() {
+	if e.files.Gateway == nil || !e.host.Supported() {
 		return nil
 	}
 	_, err := e.gateway(rt).Sync(ctx)
@@ -63,24 +62,24 @@ func deletesVolume(o ports.Object, deleteVolumes bool) bool {
 }
 
 // DeletePlan is what Delete would do to the runtime objects of release.
-func (e *Env) DeletePlan(ctx context.Context, rt ports.Runtime, release string, deleteVolumes bool) ([]Summary, error) {
+func (e *Env) DeletePlan(ctx context.Context, rt ports.Runtime, release string, deleteVolumes bool) ([]planning.Summary, error) {
 	objs, err := rt.ListManaged(ctx, release)
 	if err != nil {
 		return nil, err
 	}
-	plan := []Summary{}
+	plan := []planning.Summary{}
 	kinds := map[string]resource.Kind{ports.ObjectWorkload: resource.KindWorkload, ports.ObjectNetwork: resource.KindNetwork, ports.ObjectVolume: resource.KindVolume}
 	for _, kind := range []string{ports.ObjectWorkload, ports.ObjectNetwork, ports.ObjectVolume} {
 		for _, o := range objs {
 			if o.Kind != kind {
 				continue
 			}
-			c := Summary{Kind: kinds[kind], Name: o.Name, Action: ActionDelete}
+			c := planning.Summary{Kind: kinds[kind], Name: o.Name, Action: planning.ActionDelete}
 			if kind == ports.ObjectVolume {
 				if deletesVolume(o, deleteVolumes) {
 					c.Notice = "its data is deleted"
 				} else {
-					c.Action, c.Notice = ActionUnchanged, "kept with its data (--delete-volumes deletes it)"
+					c.Action, c.Notice = planning.ActionUnchanged, "kept with its data (--delete-volumes deletes it)"
 				}
 			}
 			plan = append(plan, c)

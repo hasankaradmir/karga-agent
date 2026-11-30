@@ -2,7 +2,6 @@ package deployment
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,9 +10,10 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Execute applies a plan with the recreate strategy (D2):
@@ -44,7 +44,7 @@ func (e *Env) execute(ctx context.Context, rt ports.Runtime, req ExecRequest, di
 		req.Timeout = DefaultTimeout
 	}
 	if req.OnStep == nil {
-		req.OnStep = func(Change, release.Step) error { return nil }
+		req.OnStep = func(planning.Change, release.Step) error { return nil }
 	}
 	if req.ProxyUser == "" {
 		req.ProxyUser = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
@@ -66,7 +66,7 @@ func (e *Env) execute(ctx context.Context, rt ports.Runtime, req ExecRequest, di
 func containerClash(ctx context.Context, rt ports.Runtime, req ExecRequest) error {
 	var errs []error
 	for _, c := range req.Plan.Changes {
-		if c.Kind != resource.KindWorkload || (c.Action != ActionCreate && c.Action != ActionUpdate) {
+		if c.Kind != resource.KindWorkload || (c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate) {
 			continue
 		}
 		st, err := rt.GetWorkload(ctx, c.RuntimeName)
@@ -86,7 +86,7 @@ func containerClash(ctx context.Context, rt ports.Runtime, req ExecRequest) erro
 // bind a gateway port between this one listing the gateway's claims and test-binding the port.
 func (e *Env) preflightLocked(ctx context.Context, rt ports.Runtime, info ports.RuntimeInfo, req ExecRequest) error {
 	if e.host.Supported() {
-		lctx, unlock, err := gateway.Lock(ctx, e.home)
+		lctx, unlock, err := gateway.Lock(ctx, e.files.Gateway)
 		if err != nil {
 			return err
 		}
@@ -103,20 +103,12 @@ func (e *Env) preflightLocked(ctx context.Context, rt ports.Runtime, info ports.
 	return err
 }
 
-func workloadOf(c Change) (*resource.WorkloadSpec, bool) {
+func workloadOf(c planning.Change) (*resource.WorkloadSpec, bool) {
 	if c.Resource == nil {
 		return nil, false
 	}
 	w, ok := c.Resource.Spec.(*resource.WorkloadSpec)
 	return w, ok
-}
-
-func volumeRetention(spec []byte) string {
-	var v struct {
-		Spec resource.VolumeSpec `json:"spec"`
-	}
-	_ = json.Unmarshal(spec, &v) // a spec karga stored; unreadable keeps the volume (retention "")
-	return v.Spec.Retention
 }
 
 // managedObjects returns "kind/name" of every runtime object labelled as belonging to release.
@@ -147,14 +139,14 @@ func ownedOK(owned map[string]bool, kind, name string, err error) error {
 // waitChanged waits for every changed workload. On failure the ones that are not ready are stopped
 // (kept for inspection) and reported as failed, so the next plan recreates them. It returns the
 // workloads that are down: their previous container was replaced by one now stopped.
-func (e *Env) waitChanged(ctx context.Context, rt ports.Runtime, rel string, changed []Change, timeout time.Duration, report func(Change, string, error) error) ([]string, error) {
+func (e *Env) waitChanged(ctx context.Context, rt ports.Runtime, rel string, changed []planning.Change, timeout time.Duration, report func(planning.Change, string, error) error) ([]string, error) {
 	targets := make([]readyTarget, len(changed))
 	for i, c := range changed {
 		w, _ := workloadOf(c)
 		targets[i] = readyTarget{c.RuntimeName, w}
 	}
 	notReady, werr := e.waitReady(ctx, rt, targets, timeout)
-	done := func(c Change) { progress(ctx, c.Kind, c.Name, PhaseDone, "%s", c.Action) }
+	done := func(c planning.Change) { progress(ctx, c.Kind, c.Name, PhaseDone, "%s", c.Action) }
 	if werr == nil {
 		for _, c := range changed {
 			done(c)

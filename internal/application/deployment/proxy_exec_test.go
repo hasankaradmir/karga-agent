@@ -15,18 +15,21 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 // fakeProxies writes real config files but fakes the admin API. Calls go into the runtime's call
 // log, so ordering against container operations can be checked in one list:
 // "Write:proxy|gateway:<endpoints>", "WaitReady:<kind>:<endpoints>", "WaitDrained:<kind>".
 type fakeProxies struct {
-	fakeruntime.Proxies
+	envoy.Offline
 	rt       *fakeruntime.Runtime
 	home     string
 	notReady map[string]bool // by kind
@@ -34,7 +37,7 @@ type fakeProxies struct {
 }
 
 func (f *fakeProxies) kind(dir string) string {
-	if dir == gateway.Dir(f.home) || filepath.Dir(dir) == gateway.Dir(f.home) { // the gateway's, or an instance's
+	if dir == (homefs.Gateway{Home: f.home}).Dir() || filepath.Dir(dir) == (homefs.Gateway{Home: f.home}).Dir() { // the gateway's, or an instance's
 		return "gateway"
 	}
 	return "proxy"
@@ -82,7 +85,7 @@ func newProxyRequest(t *testing.T) (*request, *fakeProxies) {
 	t.Helper()
 	withProxySupport(t, true)
 	r := newRequest(t, freePort(t))
-	if err := gateway.WriteSettings(r.home, gateway.Settings{Listeners: []gateway.Listener{{Name: "pg", Port: freePort(t), Protocol: gateway.ProtocolTCP}}}); err != nil {
+	if err := writeSettings(r.home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "pg", Port: freePort(t), Protocol: hostgateway.ProtocolTCP}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.req.Resources = exposedManifest(r.port())
@@ -175,7 +178,7 @@ func TestProxyAndGatewayInstall(t *testing.T) {
 	before(t, c, "WaitReady:proxy:karga-redis-r1", "Write:gateway:"+upstream(t, proxy, port))
 	before(t, c, "Write:gateway:", "CreateWorkload:"+gateway.ContainerName)
 	before(t, c, "StartWorkload:"+gateway.ContainerName, "WaitReady:gateway:"+upstream(t, proxy, port))
-	cfgEps, _ := testHost.Proxies.Endpoints(gateway.Dir(r.home))
+	cfgEps, _ := testHost.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir())
 	if cfgEps[gateway.Cluster("cache", "redis", port)] != upstream(t, proxy, port) {
 		t.Fatalf("gateway endpoints: %v", cfgEps)
 	}
@@ -220,7 +223,7 @@ func TestProxyReplacedNextToOld(t *testing.T) {
 	proxies := func() []string {
 		var out []string
 		for n, w := range r.rt.Workloads {
-			if w.Request.Labels[ports.LabelKind] == KindProxy {
+			if w.Request.Labels[ports.LabelKind] == planning.KindProxy {
 				out = append(out, n)
 			}
 		}
@@ -254,10 +257,10 @@ func TestProxyReplacedNextToOld(t *testing.T) {
 	if slices.Contains(c, "StopWorkload:cache-redis") {
 		t.Fatalf("the workload must not be touched: %v", c)
 	}
-	if data, err := os.ReadFile(filepath.Join(ProxyDir(r.home, "cache"), "expose.yaml")); err != nil || !strings.Contains(string(data), "proxy: "+now[0]+"\n") {
+	if data, err := os.ReadFile(filepath.Join(homefs.Releases{Home: r.home}.ProxyDir("cache"), "expose.yaml")); err != nil || !strings.Contains(string(data), "proxy: "+now[0]+"\n") {
 		t.Fatalf("the expose file must name %s: %s %v", now[0], data, err)
 	}
-	if _, err := os.Stat(ProxyAdminDir(r.home, "cache", old[0])); !os.IsNotExist(err) {
+	if _, err := os.Stat(envAt(r.home).ProxyAdminDir("cache", old[0])); !os.IsNotExist(err) {
 		t.Fatalf("the old proxy's instance directory is left: %v", err)
 	}
 }
@@ -276,7 +279,7 @@ func TestReplaceRevertsWhenProxyNotReady(t *testing.T) {
 	if slices.Contains(r.rt.Raw, "StopWorkload:"+old) {
 		t.Fatalf("old container stopped although the proxy never got ready: %v", r.rt.Raw)
 	}
-	if eps, _ := testHost.Proxies.Endpoints(ProxyDir(r.home, "cache")); eps[proxyCluster("redis", r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
+	if eps, _ := testHost.Proxies.Endpoints(homefs.Releases{Home: r.home}.ProxyDir("cache")); eps[proxyCluster("redis", r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
 		t.Fatalf("old backend not restored: %v", eps)
 	}
 	for _, n := range r.rt.Containers("cache", "redis") {
@@ -314,7 +317,7 @@ func TestGatewayRejectionIsReported(t *testing.T) {
 		t.Fatalf("want the gateway's rejection in the error, got %v", err)
 	}
 	// What the gateway refused is taken back, not applied again by every later sync (SA-10).
-	if _, err := os.Stat(filepath.Join(ProxyDir(r.home, r.req.Release), "expose.yaml")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(homefs.Releases{Home: r.home}.ProxyDir(r.req.Release), "expose.yaml")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the refused exposure stays: %v", err)
 	}
 }
@@ -333,7 +336,7 @@ func TestGatewayGoesWithTheLastRelease(t *testing.T) {
 	if _, ok := r.rt.Lookup(gateway.ContainerName); ok {
 		t.Fatal("gateway still exists")
 	}
-	if eps, _ := testHost.Proxies.Endpoints(gateway.Dir(r.home)); len(eps) != 0 {
+	if eps, _ := testHost.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir()); len(eps) != 0 {
 		t.Fatalf("gateway config left: %v", eps)
 	}
 }
@@ -354,8 +357,8 @@ func TestReconcileKeepsWhatTheProxyRoutesTo(t *testing.T) {
 	// Interrupted after the proxy switched to revision 2 but before the old container went away.
 	create("web-app-aaaaaa", "1")
 	create("web-app-bbbbbb", "2")
-	cfg := ports.ProxyConfig{Clusters: []ports.ProxyCluster{{Name: "app-p8080", Host: BackendAlias("app", 2), Port: 8080, DNS: true}}}
-	if err := envoy.Write(context.Background(), ProxyDir(home, "web"), cfg); err != nil {
+	cfg := ports.ProxyConfig{Clusters: []ports.ProxyCluster{{Name: "app-p8080", Host: planning.BackendAlias("app", 2), Port: 8080, DNS: true}}}
+	if err := envoy.Write(context.Background(), homefs.Releases{Home: home}.ProxyDir("web"), cfg); err != nil {
 		t.Fatal(err)
 	}
 	repaired, err := envAt(home).RepairReplace(ctx, rt, "web", applied)

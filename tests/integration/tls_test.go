@@ -26,8 +26,8 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
 )
 
 // selfSigned returns a certificate for host and a values file serving it.
@@ -86,7 +86,7 @@ func TestGatewayTLS(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-gw-tls")
 	s, _ := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTPS)
+	l, port := listener(t, hostgateway.ProtocolHTTPS)
 	const host = "secure.local"
 	cert1, vals1 := selfSigned(t, host, 1)
 	sets := []string{"route=" + host, "routeListener=" + l}

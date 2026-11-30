@@ -1,4 +1,4 @@
-// Package home names what karga-server keeps in its KARGA_HOME, in one place: a directory renamed
+// Package home names what karga-agent keeps in its KARGA_HOME, in one place: a directory renamed
 // here moves for every package that uses it.
 package home
 
@@ -16,7 +16,7 @@ func (h Layout) State() string { return filepath.Join(string(h), "state") }
 // StateKey is the key of the Secret digests in the state.
 func (h Layout) StateKey() string { return filepath.Join(string(h), "state.key") }
 
-// ServerLock is the file one karga-server per home locks.
+// ServerLock is the file one karga-agent per home locks.
 func (h Layout) ServerLock() string { return filepath.Join(string(h), "server.lock") }
 
 // Tmp holds uploads, packages and backup copies while they are used; it is emptied at start.

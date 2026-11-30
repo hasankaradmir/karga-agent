@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 func actionsOf(res *ReconcileResult) string {
@@ -201,14 +201,14 @@ func TestNextRepair(t *testing.T) {
 	now := time.Now()
 	e.svc.Now = func() time.Time { return now }
 	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
-	if at := e.svc.Repairs.NextRepair("cache"); !at.Equal(now.Add(repairFirstDelay)) {
-		t.Fatalf("next repair at %v, want %v", at, now.Add(repairFirstDelay))
+	if at := e.svc.Repairs.NextRepair("cache"); !at.Equal(now.Add(release.RepairFirstDelay)) {
+		t.Fatalf("next repair at %v, want %v", at, now.Add(release.RepairFirstDelay))
 	}
 	if at := e.svc.Repairs.NextRepair("other"); !at.IsZero() {
 		t.Fatalf("another release waits: %v", at)
 	}
 	e.rt.Fail = nil
-	now = now.Add(repairFirstDelay)
+	now = now.Add(release.RepairFirstDelay)
 	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 	if at := e.svc.Repairs.NextRepair("cache"); !at.IsZero() {
 		t.Fatalf("a successful repair waits for nothing: %v", at)
@@ -402,7 +402,7 @@ func TestRepairRoutesTheProxyOnceTheWorkloadRuns(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true"))
 	must[*Result](t)(e.upgrade("service.enabled=true", "service.port=6380")) // revision 2; redis keeps r1
-	cds := filepath.Join(e.svc.home, "proxies", "cache", "cds.yaml")
+	cds := filepath.Join(e.home, "proxies", "cache", "cds.yaml")
 	if data, _ := os.ReadFile(cds); !strings.Contains(string(data), "karga-redis-r1") {
 		t.Fatalf("before the repair the proxy routes to: %s", data)
 	}

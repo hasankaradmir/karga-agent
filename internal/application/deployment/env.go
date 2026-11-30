@@ -1,21 +1,26 @@
+// Package deployment turns a rendered manifest into runtime objects: it plans (planning.Make, with
+// what this host supports) and executes a plan.
 package deployment
 
 import (
 	"log/slog"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-sdk/resource"
+
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Env is what deployments need from where they run: the host's proxies, network and runtime
-// support, the state home, and the key of the digests of secret material. karga-server makes one
+// support, the state home, and the key of the digests of secret material. karga-agent makes one
 // per state home; nothing in it changes after NewEnv.
 type Env struct {
 	host        *proxyops.Host
 	key         []byte
-	home        string
+	files       ports.Files
 	redact      func(string)
 	allowedCaps []string
 	poll, every time.Duration
@@ -24,9 +29,9 @@ type Env struct {
 
 // EnvConfig configures NewEnv.
 type EnvConfig struct {
-	// Home is the state home ($KARGA_HOME): revisions' Config and Secret files and proxy
-	// configurations are kept under it.
-	Home string
+	// Files keeps the revisions' Config and Secret files and the proxies' directories (nil: none,
+	// for tests that write no files).
+	Files ports.Files
 	// DigestKey keys the digests of secret material: without it a weak secret could be guessed
 	// offline from the state. It comes from $KARGA_HOME/state.key.
 	DigestKey []byte
@@ -46,20 +51,17 @@ func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
 	if c.Redact == nil {
 		c.Redact = func(string) {}
 	}
-	return &Env{host: host, key: c.DigestKey, home: c.Home, redact: c.Redact, allowedCaps: c.AllowedCaps,
+	return &Env{host: host, key: c.DigestKey, files: c.Files, redact: c.Redact, allowedCaps: c.AllowedCaps,
 		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
 }
 
 // gateway is the host gateway, logging to the environment's log.
 func (e *Env) gateway(rt ports.Runtime) *gateway.Gateway {
-	return gateway.New(rt, e.host, e.home).WithLog(e.log)
+	return gateway.New(rt, e.host, e.gatewayFiles()).WithLog(e.log)
 }
 
 // Host is the host the deployments run on.
 func (e *Env) Host() *proxyops.Host { return e.host }
-
-// Home is the state home.
-func (e *Env) Home() string { return e.home }
 
 func (e *Env) pollInterval() time.Duration { return e.poll }
 func (e *Env) waitEvery() time.Duration    { return e.every }
@@ -69,4 +71,25 @@ func or(d, def time.Duration) time.Duration {
 		return d
 	}
 	return def
+}
+
+// Materialize writes rs's Configs and Secrets for revision of rel (ports.ReleaseFiles), after giving
+// every secret value to the log redactor.
+func (e *Env) Materialize(rel string, revision int, rs []resource.Resource) (map[planning.Key]string, error) {
+	for _, r := range rs {
+		if s, ok := r.Spec.(*resource.SecretSpec); ok {
+			for _, v := range s.Values {
+				e.redact(v)
+			}
+		}
+	}
+	return e.files.Releases.Materialize(rel, revision, rs)
+}
+
+// Files are the files deployments keep.
+func (e *Env) Files() ports.Files { return e.files }
+
+// gatewayFiles are the files of the host gateway.
+func (e *Env) gatewayFiles() gateway.Files {
+	return gateway.Files{Gateway: e.files.Gateway, Settings: e.files.GatewaySettings, Releases: e.files.Releases}
 }

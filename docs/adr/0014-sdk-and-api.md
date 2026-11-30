@@ -14,21 +14,19 @@
 
 Code both happen to need (a logger, file helpers, plan display) is not a reason to put it in the
 SDK: each repository keeps its own. The server has its own request, result, plan and state types;
-only `internal/server/backend.go` knows the API and maps between them (`depguard` forbids
+only `internal/adapters/socketapi` knows the API and maps between them (`depguard` forbids
 `karga-sdk/api` in `internal/application`, `internal/ports` and `internal/domain`).
 
-**Versions:** the API version is `Major.Minor` (`api.Version`, the `Karga-Api` header).
+**Versions:** none until the first release (D50). The API had a `Major.Minor` version (a
+`Karga-Api` header, a `/v1/server/version` endpoint and `/v1` paths); with no users yet it was
+removed.
 
-- A client and a server work together when the major is the same, whatever their release
-  versions. Another major is refused on every request with a message naming the side to upgrade;
-  `/v1/server/version` answers any client.
-- Paths are `/v1/<noun>/<verb>` (`/v1/release/install`, `/v1/gateway/get`, `/v1/volume/backup`),
-  each verb the CLI command's; the `/v1` prefix is the scheme of the paths, not the API version,
-  and stays as the major changes (API 6 moved the paths under it).
-- A minor adds fields or endpoints. A server refuses a request with a field or an endpoint it does
-  not know as incompatible ("upgrade karga-server"), instead of ignoring it: a newer CLI never has
-  an option silently dropped. A client ignores result fields it does not know.
-- Renaming or removing a field, or changing its meaning, raises the major.
+- A client and a server work together when they are built with the same karga-sdk.
+- Paths are `/<noun>/<verb>` (`/release/install`, `/gateway/get`, `/volume/backup`), each verb the
+  CLI command's.
+- A server refuses a request with a field or an endpoint it does not know as incompatible ("build
+  karga and karga-agent with the same karga-sdk"), instead of ignoring it: a CLI never has an
+  option silently dropped. A client ignores result fields it does not know.
 
 **Errors:** the server sends an error kind with every error: not found, conflict, invalid,
 incompatible. Streamed responses (logs, backups, exec) keep the kind too. The CLI maps them to exit codes: 1 other failure, 2 usage (and invalid

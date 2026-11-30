@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
 )
 
 // Config is the resolved configuration for one invocation.

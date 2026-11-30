@@ -7,12 +7,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// ResumeOperation is the type of the operation that finishes one karga-server left running when it stopped.
+// ResumeOperation is the type of the operation that finishes one karga-agent left running when it stopped.
 const ResumeOperation = release.OpResume
 
 // resumeRetry is the first pause before an operation is resumed again when the runtime is
@@ -21,7 +21,7 @@ var resumeRetry = 5 * time.Second
 
 const resumeRetryMax = 5 * time.Minute
 
-// Resume finishes the operations a stopped karga-server left running. Install, upgrade and rollback
+// Resume finishes the operations a stopped karga-agent left running. Install, upgrade and rollback
 // deploy their revision again: the executor skips what is already done. Uninstall runs again. Each
 // resumes with the options its request gave (--delete-volumes, --keep-history, --strategy,
 // --timeout), recorded with the operation. Other operations are aborted; an interrupted volume
@@ -29,7 +29,7 @@ const resumeRetryMax = 5 * time.Minute
 //
 // It takes the lock of every release it resumes before it returns, then resumes them one by one in
 // the background: a command on one of them waits for its resume; commands on the others run at once.
-// A resume the runtime is unavailable for (karga-server started before Docker) is tried again, with
+// A resume the runtime is unavailable for (karga-agent started before Docker) is tried again, with
 // growing pauses, until ctx ends. The channel is closed when every resume has ended.
 func (s *Recovery) Resume(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
@@ -81,7 +81,7 @@ func (s *Recovery) closeOrphans(ctx context.Context, rels []release.Release) {
 		if op.Type == release.OpUninstall {
 			end = op.Succeed() // it removed its release: its work is done
 		} else {
-			end = op.Abort("interrupted: karga-server stopped, and the release is gone")
+			end = op.Abort("interrupted: karga-agent stopped, and the release is gone")
 		}
 		if err := errors.Join(end, s.Store.FinishOperation(ctx, op)); err != nil {
 			s.Log.Error("resume: close the operation of a release that is gone", "release", op.Release, "error", err)
@@ -143,7 +143,7 @@ func (s *Recovery) resume(ctx context.Context, rel release.Release, op release.O
 	case release.OpVolumeBackup:
 		return s.vols.ResumeBackup(ctx, rel, op)
 	}
-	if err := op.Abort("interrupted: karga-server stopped"); err != nil {
+	if err := op.Abort("interrupted: karga-agent stopped"); err != nil {
 		return err
 	}
 	return s.Store.FinishOperation(ctx, op)
@@ -171,7 +171,7 @@ func (s *Recovery) redeploy(ctx context.Context, rel release.Release, op release
 	if err != nil {
 		return err
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err == nil {
 		err = s.RestoreSecrets(rel.Name, rev.Number, rs)
 	}

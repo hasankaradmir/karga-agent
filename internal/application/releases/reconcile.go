@@ -6,16 +6,16 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Reconciliation brings the runtime back to a release's current revision without changing the
@@ -34,24 +34,6 @@ import (
 // ReconcileOperation is the operation type of reconciliation.
 const ReconcileOperation = release.OpReconcile
 
-// Repair backoff.
-const (
-	repairFirstDelay = 10 * time.Second
-	repairMaxDelay   = 5 * time.Minute
-	repairWindow     = 10 * time.Minute
-	repairMaxFails   = 5
-)
-
-type repair struct {
-	failures []time.Time
-	delay    time.Duration
-	next     time.Time
-	lastErr  string
-	probes   int       // consecutive failed tcp/http checks
-	fixed    time.Time // the last repair that succeeded
-}
-
-// repairs is the reconciler's memory per release/kind/name; it lives as long as the server.
 // repairTimeout bounds how long a repair waits for what it recreated: the loop repairs one release
 // at a time, so one that does not come up must not hold up the others for long; it is tried again
 // later, with growing pauses.
@@ -61,148 +43,14 @@ var repairTimeout = time.Minute
 // that hangs would hold the loop for as long as the runtime's own limit (30 minutes).
 var repairPullTimeout = 5 * time.Minute
 
-// repairKey names what a repair is for: a release and, in it, "Kind/name", "plan" or "gateway".
-type repairKey struct{ rel, what string }
-
-// repairs are kept per release, then per what.
-type repairs struct {
-	mu sync.Mutex
-	m  map[string]map[string]*repair
-}
-
-func (r *repairs) get(key repairKey) *repair {
-	if r.m == nil {
-		r.m = map[string]map[string]*repair{}
-	}
-	if r.m[key.rel] == nil {
-		r.m[key.rel] = map[string]*repair{}
-	}
-	if r.m[key.rel][key.what] == nil {
-		r.m[key.rel][key.what] = &repair{}
-	}
-	return r.m[key.rel][key.what]
-}
-
-// reset forgets the failures of a release (the user acted on it).
-func (r *repairs) reset(rel string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.m, rel)
-}
-
-func (r *repairs) recent(p *repair, now time.Time) int {
-	n := 0
-	for _, t := range p.failures {
-		if now.Sub(t) < repairWindow {
-			n++
-		}
-	}
-	return n
-}
-
-// allowed says whether key may be repaired now, and whether karga gave up on it.
-func (r *repairs) allowed(key repairKey, now time.Time) (ok, gaveUp bool, lastErr string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p := r.get(key)
-	if r.recent(p, now) >= repairMaxFails {
-		return false, true, p.lastErr
-	}
-	return !now.Before(p.next), false, ""
-}
-
-func (r *repairs) done(key repairKey, now time.Time, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p := r.get(key)
-	if err == nil {
-		// The pause keeps growing until it stays repaired (relapsed): a container that crashes
-		// again at once is not restarted in a loop.
-		p.next, p.probes, p.fixed = time.Time{}, 0, now
-		return
-	}
-	r.fail(p, now, err.Error())
-}
-
-// fail counts a failure of p at now and pauses its next repair longer.
-func (r *repairs) fail(p *repair, now time.Time, why string) {
-	p.failures = append(slices.DeleteFunc(p.failures, func(t time.Time) bool { return now.Sub(t) >= repairWindow }), now)
-	p.delay = min(max(2*p.delay, repairFirstDelay), repairMaxDelay)
-	p.next, p.lastErr = now.Add(p.delay), why
-}
-
-// relapsed is called when key needs a repair again: within repairWindow of the last one that
-// succeeded, that one counts as failed (it did not stay up), so a crash loop backs off and is given
-// up on; later, the pause starts over.
-func (r *repairs) relapsed(key repairKey, now time.Time) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p := r.get(key)
-	switch {
-	case p.fixed.IsZero():
-	case now.Sub(p.fixed) < repairWindow:
-		r.fail(p, now, "it failed again within "+repairWindow.String()+" of its last repair")
-	default:
-		p.delay = 0
-	}
-	p.fixed = time.Time{}
-}
-
-// probeFailed counts a failed tcp/http check and says whether retries is reached.
-func (r *repairs) probeFailed(key repairKey, retries int) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p := r.get(key)
-	p.probes++
-	return p.probes >= retries
-}
-
-func (r *repairs) probeOK(key repairKey) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.get(key).probes = 0
-}
-
-// next is the earliest time a repair of rel that is waiting out its backoff may run again (zero if none).
-func (r *repairs) next(rel string, now time.Time) time.Time {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var at time.Time
-	for _, p := range r.m[rel] {
-		if !p.next.After(now) || r.recent(p, now) >= repairMaxFails {
-			continue
-		}
-		if at.IsZero() || p.next.Before(at) {
-			at = p.next
-		}
-	}
-	return at
-}
-
 // NextRepair is when a failed repair of release name may be tried again (zero if none waits): a
 // loop that reacts to events only must come back then, as no event may follow.
-func (s *Repairs) NextRepair(name string) time.Time { return s.repairs.next(name, s.Now()) }
-
-// gaveUp lists what karga stopped repairing in a release.
-func (r *repairs) gaveUp(rel string, now time.Time) map[string]string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := map[string]string{}
-	for what, p := range r.m[rel] {
-		if r.recent(p, now) >= repairMaxFails {
-			out[what] = p.lastErr
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
+func (s *Repairs) NextRepair(name string) time.Time { return s.repairs.Next(name, s.Now()) }
 
 // planned is one repair the observation found: do makes it, as one step named action. A recreate
 // goes through the plan instead (recreate), which records its own steps.
 type planned struct {
-	key          repairKey
+	key          release.RepairKey
 	kind         resource.Kind
 	name, action string
 	do           func(ctx context.Context) error
@@ -281,7 +129,7 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 	}
 	res := &ReconcileResult{Release: name}
 	if force {
-		s.repairs.reset(name)
+		s.repairs.Reset(name)
 	}
 	if res.Skipped, err = s.skipReason(ctx, rel); err != nil || res.Skipped != "" {
 		if err != nil {
@@ -298,7 +146,7 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 		return nil, err
 	}
 	todo := s.diagnose(ctx, name, applied, present, emptyVolumes)
-	res.GaveUp = s.repairs.gaveUp(name, s.Now())
+	res.GaveUp = s.repairs.GaveUp(name, s.Now())
 	if len(todo) == 0 {
 		return res, nil
 	}
@@ -312,7 +160,7 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 	}
 	err = s.act(ctx, &op, rel, present, todo, res)
 	s.Finish(ctx, op, err)
-	res.GaveUp = s.repairs.gaveUp(name, s.Now())
+	res.GaveUp = s.repairs.GaveUp(name, s.Now())
 	return res, nil
 }
 
@@ -337,8 +185,8 @@ func (s *Repairs) diagnose(ctx context.Context, name string, applied, present []
 	now := s.Now()
 	var todo []planned
 	add := func(p planned) {
-		s.repairs.relapsed(p.key, now)
-		ok, gaveUp, _ := s.repairs.allowed(p.key, now)
+		s.repairs.Relapsed(p.key, now)
+		ok, gaveUp, _ := s.repairs.Allowed(p.key, now)
 		if ok && !gaveUp {
 			todo = append(todo, p)
 		}
@@ -373,9 +221,9 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 	for _, a := range applied {
 		if !slices.ContainsFunc(present, func(p release.AppliedResource) bool { return p.Kind == a.Kind && p.Name == a.Name }) {
 			if a.Kind == resource.KindVolume && !emptyVolumes {
-				lost = append(lost, planned{key: repairKey{name, string(a.Kind) + "/" + a.Name}, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
+				lost = append(lost, planned{key: release.RepairKey{Release: name, What: string(a.Kind) + "/" + a.Name}, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
 			}
-			create = []planned{{key: repairKey{name, "plan"}, action: "create", recreate: true}}
+			create = []planned{{key: release.RepairKey{Release: name, What: "plan"}, action: "create", recreate: true}}
 		}
 	}
 	if len(lost) > 0 {
@@ -387,10 +235,10 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 // workloadRepair is the repair of applied workload or proxy a, if it needs one: started when it
 // does not run, restarted when unhealthy (Docker's healthcheck, or karga's probe failing again).
 func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.AppliedResource) (planned, bool) {
-	if a.Kind != resource.KindWorkload && a.Kind != deployment.KindProxy {
+	if a.Kind != resource.KindWorkload && a.Kind != planning.KindProxy {
 		return planned{}, false
 	}
-	key := repairKey{name, string(a.Kind) + "/" + a.Name}
+	key := release.RepairKey{Release: name, What: string(a.Kind) + "/" + a.Name}
 	st, err := s.rt.GetWorkload(ctx, a.RuntimeName)
 	if err != nil {
 		if !errors.Is(err, ports.ErrNotFound) { // a missing one is recreated by the plan
@@ -414,8 +262,8 @@ func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.App
 			return planned{}, false
 		}
 		if s.env.ProbeHealth(ctx, st, w) != ports.HealthUnhealthy {
-			s.repairs.probeOK(key)
-		} else if s.repairs.probeFailed(key, deployment.ProbeRetries(w.HealthCheck)) {
+			s.repairs.ProbeOK(key)
+		} else if s.repairs.ProbeFailed(key, deployment.ProbeRetries(w.HealthCheck)) {
 			return planned{key: key, kind: a.Kind, name: a.Name, action: "restart", do: s.restartRepair(a.RuntimeName), failed: failed}, true
 		}
 	}
@@ -434,7 +282,7 @@ func (s *Repairs) gatewayRepair(ctx context.Context, name string) (planned, bool
 	}
 	if err != nil {
 		// A sync may pull the gateway's image.
-		return planned{key: repairKey{name, "gateway"}, kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway, limit: repairPullTimeout}, true
+		return planned{key: release.RepairKey{Release: name, What: "gateway"}, kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway, limit: repairPullTimeout}, true
 	}
 	return planned{}, false
 }
@@ -451,7 +299,7 @@ func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Re
 		}
 		res.Actions = append(res.Actions, st)
 		op.Steps = append(op.Steps, st)
-		s.repairs.done(p.key, s.Now(), err)
+		s.repairs.Done(p.key, s.Now(), err)
 		if err == nil && p.failed != nil {
 			s.healed(ctx, rt, rel.Name, *p.failed)
 		}
@@ -466,7 +314,7 @@ func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Re
 		if err != nil {
 			errs = append(errs, err)
 		}
-		s.repairs.done(p.key, s.Now(), err)
+		s.repairs.Done(p.key, s.Now(), err)
 	}
 	return errors.Join(errs...)
 }
@@ -479,7 +327,7 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 	if err != nil {
 		return nil, err
 	}
-	rs, err := deployment.DecodeManifest(rev.Manifest)
+	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -491,8 +339,8 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 		return nil, err
 	}
 	for i := range plan.Changes {
-		if c := &plan.Changes[i]; c.Action != deployment.ActionCreate {
-			c.Action = deployment.ActionUnchanged
+		if c := &plan.Changes[i]; c.Action != planning.ActionCreate {
+			c.Action = planning.ActionUnchanged
 		}
 	}
 	in := deployInput{Name: rel.Name, Type: ReconcileOperation, Revision: rel.CurrentRevision, Resources: rs,
@@ -502,7 +350,7 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 	err = s.env.Execute(ctx, rt, deployment.ExecRequest{
 		Release: rel.Name, Revision: rel.CurrentRevision, Supported: rev.RuntimeSupported,
 		Resources: rs, Plan: plan, Timeout: in.Timeout, PullTimeout: repairPullTimeout,
-		OnStep: func(c deployment.Change, st release.Step) error { return s.record(ctx, op, in, c, st) },
+		OnStep: func(c planning.Change, st release.Step) error { return s.record(ctx, op, in, c, st) },
 	})
 	return slices.Clone(op.Steps[start:]), err
 }
@@ -541,7 +389,7 @@ func (s *Repairs) Pause(ctx context.Context, name string, paused bool) error {
 	}
 	rel.Paused = paused
 	if !paused {
-		s.repairs.reset(name)
+		s.repairs.Reset(name)
 	}
 	return s.Store.SaveRelease(ctx, rel)
 }

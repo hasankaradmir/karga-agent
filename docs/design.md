@@ -25,19 +25,18 @@ package marketplace, automatic database migration rollback, platforms other than
 
 ## 2. Architecture
 
-karga is two programs (ADR-0012) in three repositories (ADR-0013): karga-server (this one), the
-karga CLI, and karga-sdk, the Go module both use. **karga-server** owns the state and the container
+karga is two programs (ADR-0012) in three repositories (ADR-0013): karga-agent (this one), the
+karga CLI, and karga-sdk, the Go module both use. **karga-agent** owns the state and the container
 runtime; it serves the release operations on a local unix socket (`/run/karga/karga.sock`, HTTP and
 JSON, no remote API). The **karga** CLI is its client: it packs packages and values files and sends
 them, and streams progress, logs, `exec` (an upgraded connection carrying frames) and backups. Only
 `create`, `lint`, `template` and `show` work without the server. The API is karga-sdk's `api`: a
-`Backend` interface that `internal/server`'s `Backend` implements on the server (mapping it to the
+`Backend` interface that `internal/adapters/socketapi`'s `Backend` implements on the server (mapping it to the
 release service) and `api.Client` in the CLI, the HTTP handler and the client. Each endpoint takes
 its own request type, which the handler validates (release names are DNS labels that do not start
-with `karga`) before the backend sees it. Every request carries
-the API version `Major.Minor` (`Karga-Api`); the server refuses another major, and a field or
-endpoint it does not know, so the CLI and the server may be of different releases while the major
-is the same (ADR-0014). The server reads each client's user from the socket (`SO_PEERCRED`) and records it on the
+with `karga`) before the backend sees it. The API has no version:
+the CLI and the server are built with the same karga-sdk, and the server refuses a field or
+endpoint it does not know (ADR-0014, D50). The server reads each client's user from the socket (`SO_PEERCRED`) and records it on the
 operations it starts.
 
 **Operations and restarts.** Operations do not depend on the client's connection: a client that goes
@@ -51,8 +50,8 @@ in the background before it repairs anything (section 5); a command on such a re
 resume, the others are served at once.
 
 **Reconciliation.** Desired state is each release's current revision and its applied resources;
-only install, upgrade and rollback change it. karga-server's reconciler (`internal/application/
-reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs) brings the runtime back to it:
+only install, upgrade and rollback change it. karga-agent's reconciler (`internal/application/
+reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs; `release.RepairHistory`, when one may run again) brings the runtime back to it:
 
 - *Triggers:* Docker events of karga's containers (die, stop, destroy, oom, unhealthy; 2 s debounce),
   a pass over every release every 30 s (`--reconcile-interval`), the server's start, and every
@@ -78,36 +77,70 @@ reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs) bri
 - Every repair is an operation of type `reconcile`; `karga events` lists them.
 
 ```
-cmd/karga-server                entry point
-internal/server                 karga-server: state, runtime, socket, peer credentials; backend.go maps
-                                the API (karga-sdk/api) to the release service and back
+cmd/karga-agent                entry point
+internal/bootstrap              the composition root: takes KARGA_HOME, builds the adapters and the
+                                services, serves the socket, runs the reconciler, shuts down in order
 internal/application/releases   the release service, built once by New(Deps): one unexported core
-                                (state, runtime, locks, deploy steps) shared by Lifecycle (install,
-                                upgrade, rollback, uninstall, resume, repair), Reads (status, history,
-                                operations), Containers (logs, exec), Volumes and Gateway
-internal/application/deployment plan (diff, strategies), execute, release proxy, probes (deployment.Env,
-                                made once by NewEnv with the state home and the digest key)
-internal/application/gateway    the host gateway: settings, exposures, its Envoy
+                                (state, runtime, deploy steps) shared by its faces: Lifecycle (install,
+                                upgrade, rollback, uninstall), Repairs (reconcile, pause), Recovery
+                                (resume at start), Reads (status, history, operations), Containers
+                                (logs, exec); it builds Volumes and Gateway
+internal/application/journal    operations as recorded (begin, finish), per-release locks and the
+                                gateway lock order, the actor and agent of a request
+internal/application/volumes    volume backup, restore, restore points, their resume
+internal/application/events     the broker that pushes recorded operations to `events -f` watchers
+internal/application/reconciler when to repair a release: Docker events, a timer, a queue
+internal/application/deployment executes a plan: what the host supports, materialized files, pulls,
+                                release proxy, probes (deployment.Env, made once by NewEnv with the
+                                state home and the digest key; Env.Diff = planning.Make + host checks)
+internal/application/gateway    the host gateway: its settings' files and revisions, exposures, its Envoy
+internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
 internal/application/proxyops   what both share: runtime names and removal, the proxy Host
-internal/ports                  Runtime, StateStore, ProxyControl and HostNet; contract suites
-internal/adapters/{docker,filestore,fakeruntime}
-internal/infrastructure/{envoy,hostnet,logging,config}
+internal/domain/release         releases, revisions, operations, their lifecycle rules, runtime names and
+                                the repair policy (RepairHistory: backoff, giving up)
+internal/domain/hostgateway     the gateway settings: document, validation, listener limits, what a
+                                change is and which addresses it opens to other machines
+internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid)
+internal/domain/mounts          what a volume operation acts on: the workloads mounting a volume, what
+                                a backup or restore stops and starts again (dependsOn order)
+internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,
+                                the release proxy's spec (planning.Make; no runtime, no files)
+internal/ports                  Runtime, StateStore, ProxyControl and HostNet; the file ports (KeyStore,
+                                ReleaseFiles, GatewayFiles, GatewaySettings, VolumeFiles; the
+                                application touches no file itself); contract suites
+internal/adapters/socketapi     the API on the unix socket: maps karga-sdk/api to the release service,
+                                the errors' kinds, each request's actor and agent
+internal/adapters/{docker,filestore,envoy,hostnet,homefs}  the ports' implementations (homefs: the
+                                files under KARGA_HOME) (envoy.Offline: no Envoy, for tests)
+internal/testing/fakeruntime    the in-memory Runtime the unit tests use
+internal/infrastructure/{logging,config}
+internal/{fsutil,home}  crash-safe writes, the KARGA_HOME layout
 
-karga-sdk: api (the wire contract: types, error kinds, version, Backend, client, HTTP handler),
+karga-sdk: api (the wire contract: types, error kinds, Backend, client, HTTP handler),
 packages (the package engine and metadata), resource (the resource kinds); values, templates and
 archives are internal to it. The server keeps its own state model (internal/domain/release) and its
-own request and result types; only internal/server knows the API and maps between them.
+own request and result types; only internal/adapters/socketapi knows the API and maps between them.
 ```
 
 The SDK depends on nothing of the CLI or the server, and the server on nothing of the CLI,
 enforced by `depguard` in each repository's `.golangci.yml`.
-The application layer talks to the container runtime, the state, the proxies and the host's network
-only through `ports` (`Runtime`, `StateStore`, `ProxyControl` with the proxy configuration model,
-`HostNet` for health probes and port tests); the composition root (`internal/server`) picks the
-adapters: Docker, the file store, Envoy and the host network, and passes them down (no package
-holds mutable state of its own). `depguard` enforces it. Every
-runtime adapter passes the same contract suite (`internal/ports/runtimetest`); the fake runtime used
-by unit tests passes it too.
+The server is layered (ADR-0020), each layer importing only those below it, which `depguard` and
+`forbidigo` enforce:
+
+- **Domain** (`internal/domain`): the model and its rules in plain Go over `karga-sdk/resource`
+  (the shared language): releases and their lifecycle, the plan, the gateway settings, what a
+  volume operation stops. No ports, no use cases, no files.
+- **Application** (`internal/application`): the use cases. They orchestrate the domain and reach
+  the container runtime, the state, the proxies, the host's network and every file only through
+  `ports` (`Runtime`, `StateStore`, `ProxyControl`, `HostNet` and the file ports); the application
+  has no `KARGA_HOME` path and calls no file function.
+- **Adapters** (`internal/adapters`): the ports' implementations (Docker, the file store, Envoy, the
+  host network, `homefs`) and the driving one, `socketapi`, the only package that knows the API.
+- **Composition root** (`internal/bootstrap`, `cmd`): picks the adapters and passes them down; no
+  package holds mutable state of its own.
+
+Every runtime adapter passes the same contract suite (`internal/ports/runtimetest`); the fake runtime
+used by unit tests (`internal/testing/fakeruntime`) passes it too.
 
 ## 3. Packages
 
@@ -171,10 +204,10 @@ file that cannot be read, or lacks its name or status (cut short by a disk error
 stops only its release: it is listed as `unreadable` (its status says why), the reconciler leaves
 it alone, and an operation reads and writes only its own release's file.
 
-Every mutating command records an operation first. One karga-server runs per home and only it runs
+Every mutating command records an operation first. One karga-agent runs per home and only it runs
 operations, so an operation found running after a restart is interrupted: it is resumed, or aborted
 only with `--force`. Operations do
-not depend on their client's connection. When karga-server starts it resumes the operations it
+not depend on their client's connection. When karga-agent starts it resumes the operations it
 left running, with the options recorded on the operation (`--delete-volumes`, `--strategy`,
 `--timeout`, `--keep-history`): install, upgrade and rollback deploy their recorded revision again
 (the plan skips what is done; no new revision), uninstall runs again, a volume restore runs again
@@ -195,7 +228,7 @@ guessed offline from the state files.
 
 ## 6. Planning
 
-`deployment.Diff` compares the desired resources with the applied ones by digest. Applied
+`planning.Make` (through `deployment.Env.Diff`) compares the desired resources with the applied ones by digest. Applied
 workloads, networks and volumes that no longer exist in the runtime are left out first, so the plan
 creates them again (removed by hand, or a state restored on another host). A workload's
 digest covers its spec, whether a Service targets it and the content of the Configs and Secrets it
@@ -247,7 +280,7 @@ digits of the workload's digest (its spec and the contents of the Configs and Se
 like a Kubernetes pod-template-hash: the same spec keeps its name, a changed one gets a new name.
 The state records each container's name; karga finds the containers of a release by label
 (`io.karga.release`, `io.karga.name`), never by building the name. Every object karga creates
-carries the `KARGA_HOME` of its karga-server (`io.karga.home`): a second karga-server on the same
+carries the `KARGA_HOME` of its karga-agent (`io.karga.home`): a second karga-agent on the same
 Docker leaves another's objects alone; objects created before the label count as its own (Docker
 cannot label an existing object). A failed replace leaves its new
 container stopped next to the old one, for its logs; the next deployment removes it. The release
@@ -285,7 +318,7 @@ Services is refused.
   publishes no port (D42). Every proxy also joins the edge network `karga-edge`: one Docker bridge
   for the host, `internal` (no way out), with traffic between its containers off
   (`enable_icc=false`), so releases stay apart while the host, and so the gateway in its network,
-  reaches every address on it. Its range is karga-server's `--edge-subnet` (`KARGA_EDGE_SUBNET`,
+  reaches every address on it. Its range is karga-agent's `--edge-subnet` (`KARGA_EDGE_SUBNET`,
   default `10.213.0.0/16`); it cannot change while proxies use it. Each release gets a pair of
   addresses, given in order from a counter in `$KARGA_HOME/edge.yaml` (an address a release leaves is
   not given again until the counter wraps); a proxy takes the one its predecessor does not hold, so
@@ -397,15 +430,15 @@ fails later. A `tcp` check is an empty connection; services that penalize those 
 
 - Unit tests with the fake runtime (`make test`, with `-race`). A golden file
   (`internal/application/releases/testdata/lifecycle.golden.yaml`) pins what each lifecycle step
-  does to the state and the runtime; `internal/server` tests the API through the composition root.
+  does to the state and the runtime; `internal/bootstrap` tests the API through the composition root.
 - The runtime contract suite against Docker, including what Docker actually enforces (limits,
   logging, security options).
 - Integration tests against Docker on Linux (`make test-integration`, or `make test-linux` in a VM),
   run in parallel with one shared `KARGA_HOME`.
   Zero-loss claims are measured with clients on the host and on the release network.
-- End-to-end tests drive the built binaries, karga-server and the karga CLI built from its
+- End-to-end tests drive the built binaries, karga-agent and the karga CLI built from its
   repository (`make test-e2e`), including a server killed mid-upgrade that resumes it.
 - The CLI's own tests run against a fake `Backend` behind the SDK's HTTP handler (`apitest.Serve`),
   with golden files for the text output; the SDK's tests cover the package engine, plans and the
-  API's version check and detached operations, and fuzz archive unpacking, resource decoding and
+  API's refusal of unknown requests and detached operations, and fuzz archive unpacking, resource decoding and
   secret paths.

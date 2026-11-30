@@ -10,9 +10,10 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 func manifest(port int) []resource.Resource {
@@ -38,7 +39,7 @@ func manifest(port int) []resource.Resource {
 
 // tracker records applied state the way the release service does.
 type tracker struct {
-	applied map[Key]release.AppliedResource
+	applied map[planning.Key]release.AppliedResource
 	steps   []release.Step
 }
 
@@ -50,17 +51,17 @@ func (tr *tracker) list() []release.AppliedResource {
 	return out
 }
 
-func (tr *tracker) onStep(rev int) func(Change, release.Step) error {
-	return func(c Change, st release.Step) error {
+func (tr *tracker) onStep(rev int) func(planning.Change, release.Step) error {
+	return func(c planning.Change, st release.Step) error {
 		tr.steps = append(tr.steps, st)
-		k := Key{c.Kind, c.Name}
+		k := planning.Key{Kind: c.Kind, Name: c.Name}
 		rn := c.RuntimeName
 		if rn == "" {
 			rn = "cache-" + c.Name
 		}
 		switch {
 		case st.Status == release.StepKept:
-		case c.Action == ActionDelete && st.Status == release.StepDone:
+		case c.Action == planning.ActionDelete && st.Status == release.StepDone:
 			delete(tr.applied, k)
 		case st.Status == release.StepDone:
 			tr.applied[k] = release.AppliedResource{Kind: c.Kind, Name: c.Name, Revision: rev, RuntimeName: rn, Spec: c.Spec, Digest: c.Digest}
@@ -83,7 +84,7 @@ type request struct {
 }
 
 func newRequest(t *testing.T, port int) *request {
-	return &request{t: t, home: t.TempDir(), rt: fakeruntime.New(), tr: &tracker{applied: map[Key]release.AppliedResource{}},
+	return &request{t: t, home: t.TempDir(), rt: fakeruntime.New(), tr: &tracker{applied: map[planning.Key]release.AppliedResource{}},
 		req: ExecRequest{Release: "cache", Revision: 1, Supported: []string{"docker"}, Resources: manifest(port), Timeout: time.Second}}
 }
 
@@ -256,7 +257,7 @@ func TestExecuteFailedUpgradeStopsButKeepsContainer(t *testing.T) {
 	if !ok || w.State != ports.StateExited {
 		t.Fatalf("failed workload should be stopped and kept: %+v", w)
 	}
-	if r.tr.applied[Key{resource.KindWorkload, "redis"}].Digest != "" {
+	if r.tr.applied[planning.Key{Kind: resource.KindWorkload, Name: "redis"}].Digest != "" {
 		t.Fatal("failed workload must be marked for recreation")
 	}
 
@@ -370,10 +371,10 @@ func TestExecuteReplace(t *testing.T) {
 	if w.Request.Image != "redis:7.2" || w.State != ports.StateRunning || !slices.Equal(w.Aliases["cache-net"], []string{"karga-redis-r2"}) {
 		t.Fatalf("after replace: %+v", w)
 	}
-	if r.tr.applied[Key{resource.KindWorkload, "redis"}].RuntimeName != next {
-		t.Fatalf("applied state names %s, want %s", r.tr.applied[Key{resource.KindWorkload, "redis"}].RuntimeName, next)
+	if r.tr.applied[planning.Key{Kind: resource.KindWorkload, Name: "redis"}].RuntimeName != next {
+		t.Fatalf("applied state names %s, want %s", r.tr.applied[planning.Key{Kind: resource.KindWorkload, Name: "redis"}].RuntimeName, next)
 	}
-	if r.tr.applied[Key{resource.KindWorkload, "redis"}].Revision != 2 {
+	if r.tr.applied[planning.Key{Kind: resource.KindWorkload, Name: "redis"}].Revision != 2 {
 		t.Fatalf("applied state not updated: %+v", r.tr.applied)
 	}
 }
@@ -384,7 +385,7 @@ func TestExecuteReplaceFailureKeepsOldRunning(t *testing.T) {
 	if err := r.run(); err != nil {
 		t.Fatal(err)
 	}
-	before := r.tr.applied[Key{resource.KindWorkload, "redis"}]
+	before := r.tr.applied[planning.Key{Kind: resource.KindWorkload, Name: "redis"}]
 	old := r.rt.Name("cache-redis")
 	r.rt.Calls, r.rt.Raw = nil, nil
 	r.rt.Health = ports.HealthUnhealthy
@@ -414,7 +415,7 @@ func TestExecuteReplaceFailureKeepsOldRunning(t *testing.T) {
 	if w := r.rt.Workloads[next]; w.State != ports.StateExited {
 		t.Fatalf("the failed new container should be stopped and kept: %+v", w)
 	}
-	if got := r.tr.applied[Key{resource.KindWorkload, "redis"}]; got.Digest != before.Digest {
+	if got := r.tr.applied[planning.Key{Kind: resource.KindWorkload, Name: "redis"}]; got.Digest != before.Digest {
 		t.Fatal("applied state must keep the previous workload")
 	}
 	if last := r.tr.steps[len(r.tr.steps)-1]; last.Status != release.StepKept {
@@ -513,7 +514,7 @@ func TestFailedReplaceWaitsForEarlierRecreates(t *testing.T) {
 
 func TestWorkloadSecurityRequest(t *testing.T) {
 	s := manifest(0)[0].Spec.(*resource.WorkloadSpec)
-	wr, err := workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[Key]string{{resource.KindConfig, "conf"}: "/x"})
+	wr, err := testEnv.workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[planning.Key]string{{Kind: resource.KindConfig, Name: "conf"}: "/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +523,7 @@ func TestWorkloadSecurityRequest(t *testing.T) {
 	}
 	off := false
 	s.Security = &resource.Security{NoNewPrivileges: &off, ReadOnlyRootFilesystem: true, CapDrop: []string{"ALL"}, CapAdd: []string{"CHOWN"}, User: "999:999"}
-	wr, err = workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[Key]string{{resource.KindConfig, "conf"}: "/x"})
+	wr, err = testEnv.workloadRequest("cache", "redis", "cache-redis", s, map[string]string{}, map[planning.Key]string{{Kind: resource.KindConfig, Name: "conf"}: "/x"})
 	if err != nil {
 		t.Fatal(err)
 	}

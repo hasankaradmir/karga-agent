@@ -1,36 +1,27 @@
 #!/bin/sh
-# Installs a karga-server release (Linux) into $KARGA_BIN_DIR (default /usr/local/bin) after
-# checking it against the release's checksums.txt, and runs it as a systemd service.
+# Installs a karga-agent build (Linux) into $KARGA_BIN_DIR (default /usr/local/bin) after
+# checking it against the build's checksums.txt, and runs it as a systemd service.
 #
-#   KARGA_VERSION       tag to install (default: the latest published release)
 #   KARGA_BIN_DIR       where to put the binary
-#   KARGA_DOWNLOAD_URL  download from here instead of GitHub (a mirror, or file:// for a local build)
-#   KARGA_SKIP_SIGNATURE=1  do not verify the signature (a local build has none)
+#   KARGA_DOWNLOAD_URL  where the archives and checksums.txt are (required: file://<repo>/dist after
+#                       `make dist`, or a URL serving that directory)
 #   KARGA_SYSTEMD=0     install the binary only, without the service
 #
 # The karga CLI is installed separately: https://github.com/hasankaradmir/karga-cli
 set -eu
 
-repo=hasankaradmir/karga-server
 bin_dir=${KARGA_BIN_DIR:-/usr/local/bin}
 
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
-[ "$os" = linux ] || { echo "karga-server runs on Linux only" >&2; exit 1; }
+[ "$os" = linux ] || { echo "karga-agent runs on Linux only" >&2; exit 1; }
 arch=$(uname -m)
 case $arch in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "unsupported architecture: $arch" >&2; exit 1 ;; esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-version=${KARGA_VERSION:-}
-if [ -z "$version" ]; then
-  [ -z "${KARGA_DOWNLOAD_URL:-}" ] || { echo "set KARGA_VERSION with KARGA_DOWNLOAD_URL" >&2; exit 1; }
-  # GitHub redirects /releases/latest to the tag of the latest published release.
-  version=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" | sed -n 's#.*/tag/##p')
-  [ -n "$version" ] || { echo "no published release found" >&2; exit 1; }
-fi
-url=${KARGA_DOWNLOAD_URL:-https://github.com/$repo/releases/download/$version}
-archive="karga-server_${version#v}_${os}_${arch}.tar.gz"
+url=${KARGA_DOWNLOAD_URL:?set KARGA_DOWNLOAD_URL to the directory make dist wrote (file://<repo>/dist)}
+archive="karga-agent_${os}_${arch}.tar.gz"
 
 for f in "$archive" checksums.txt; do
   curl -fsSL -o "$tmp/$f" "$url/$f"
@@ -39,37 +30,24 @@ want=$(grep " $archive\$" "$tmp/checksums.txt" | cut -d' ' -f1)
 got=$(sha256sum "$tmp/$archive" | cut -d' ' -f1)
 [ -n "$want" ] && [ "$want" = "$got" ] || { echo "checksum mismatch for $archive" >&2; exit 1; }
 
-# checksums.txt is signed by the release workflow (Sigstore, no key): with cosign installed, the
-# archive is proven to come from this repository's release, not only to be intact.
-if [ "${KARGA_SKIP_SIGNATURE:-0}" != 1 ] && command -v cosign >/dev/null; then
-  curl -fsSL -o "$tmp/checksums.txt.sig" "$url/checksums.txt.sig"
-  curl -fsSL -o "$tmp/checksums.txt.pem" "$url/checksums.txt.pem"
-  cosign verify-blob --certificate "$tmp/checksums.txt.pem" --signature "$tmp/checksums.txt.sig" \
-    --certificate-identity-regexp "^https://github.com/$repo/.github/workflows/release.yml@refs/tags/" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com "$tmp/checksums.txt" >/dev/null 2>&1 \
-    || { echo "the signature of checksums.txt does not verify" >&2; exit 1; }
-elif [ "${KARGA_SKIP_SIGNATURE:-0}" != 1 ]; then
-  echo "note: install cosign to also verify the release signature" >&2
-fi
-
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
 tar -xzf "$tmp/$archive" -C "$tmp"
 changed=1
-if [ -f "$bin_dir/karga-server" ] && [ "$(sha256sum "$bin_dir/karga-server" | cut -d' ' -f1)" = "$(sha256sum "$tmp/karga-server" | cut -d' ' -f1)" ]; then
+if [ -f "$bin_dir/karga-agent" ] && [ "$(sha256sum "$bin_dir/karga-agent" | cut -d' ' -f1)" = "$(sha256sum "$tmp/karga-agent" | cut -d' ' -f1)" ]; then
   changed=0
 fi
 # The service runs the binary as karga in the docker group: it is root's (0755), or whoever can
 # write it runs anything as root. It goes in under a temporary name next to it and is renamed, so
 # nothing ever runs half a file.
 if [ "${KARGA_SYSTEMD:-1}" = 1 ] || [ ! -w "$bin_dir" ]; then
-  as_root install -o root -g root -m 0755 "$tmp/karga-server" "$bin_dir/.karga-server.new"
-  as_root mv -f "$bin_dir/.karga-server.new" "$bin_dir/karga-server"
+  as_root install -o root -g root -m 0755 "$tmp/karga-agent" "$bin_dir/.karga-agent.new"
+  as_root mv -f "$bin_dir/.karga-agent.new" "$bin_dir/karga-agent"
 else
-  install -m 0755 "$tmp/karga-server" "$bin_dir/.karga-server.new"
-  mv -f "$bin_dir/.karga-server.new" "$bin_dir/karga-server"
+  install -m 0755 "$tmp/karga-agent" "$bin_dir/.karga-agent.new"
+  mv -f "$bin_dir/.karga-agent.new" "$bin_dir/karga-agent"
 fi
-echo "karga-server $version installed to $bin_dir/karga-server"
+echo "karga-agent installed to $bin_dir/karga-agent"
 
 # The service: a karga system user in the docker group owns /var/lib/karga; members of the karga
 # group may use the CLI.
@@ -81,16 +59,22 @@ if [ "${KARGA_SYSTEMD:-1}" = 1 ]; then
   else
     as_root useradd --system --gid karga --groups docker --home-dir /var/lib/karga --shell /usr/sbin/nologin karga
   fi
-  sed "s#/usr/local/bin/karga-server#$bin_dir/karga-server#" "$tmp/deploy/systemd/karga-server.service" > "$tmp/karga-server.service"
-  cmp -s "$tmp/karga-server.service" /etc/systemd/system/karga-server.service || changed=1
-  as_root install -m 0644 "$tmp/karga-server.service" /etc/systemd/system/karga-server.service
-  as_root systemctl daemon-reload
-  if systemctl is-active --quiet karga-server; then
-    # Restarting waits for running operations (up to 5 minutes); only do it for a new binary or unit.
-    [ "$changed" = 0 ] || as_root systemctl restart karga-server
-    as_root systemctl enable karga-server
-  else
-    as_root systemctl enable --now karga-server
+  # karga-agent was called karga-server: its unit goes (same state and socket), and so does its binary.
+  if [ -f /etc/systemd/system/karga-server.service ]; then
+    as_root systemctl disable --now karga-server || true
+    as_root rm -f /etc/systemd/system/karga-server.service "$bin_dir/karga-server"
+    changed=1
   fi
-  echo "karga-server is running; add users to the karga group to use karga: sudo usermod -aG karga \$USER"
+  sed "s#/usr/local/bin/karga-agent#$bin_dir/karga-agent#" "$tmp/deploy/systemd/karga-agent.service" > "$tmp/karga-agent.service"
+  cmp -s "$tmp/karga-agent.service" /etc/systemd/system/karga-agent.service || changed=1
+  as_root install -m 0644 "$tmp/karga-agent.service" /etc/systemd/system/karga-agent.service
+  as_root systemctl daemon-reload
+  if systemctl is-active --quiet karga-agent; then
+    # Restarting waits for running operations (up to 5 minutes); only do it for a new binary or unit.
+    [ "$changed" = 0 ] || as_root systemctl restart karga-agent
+    as_root systemctl enable karga-agent
+  else
+    as_root systemctl enable --now karga-agent
+  fi
+  echo "karga-agent is running; add users to the karga group to use karga: sudo usermod -aG karga \$USER"
 fi
