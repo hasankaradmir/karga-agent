@@ -15,7 +15,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -81,7 +81,7 @@ func TestRedis(t *testing.T) {
 	rt := newRuntime(t)
 	ctx := context.Background()
 	release := releaseName("it-redis")
-	l, _ := listener(t, gateway.ProtocolTCP)
+	l, _ := listener(t, hostgateway.ProtocolTCP)
 	_, err := deploy(t, rt, "redis", release, "service.listener="+l)
 	if err != nil {
 		t.Fatal(err)

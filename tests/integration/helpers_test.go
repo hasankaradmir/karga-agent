@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 
@@ -237,11 +238,11 @@ func listener(t *testing.T, protocol string) (string, int) {
 	}
 	// A free port may already be another test's listener: nothing binds it until it is used.
 	port := runtimetest.FreePort(t)
-	for slices.ContainsFunc(settings.Listeners, func(l gateway.Listener) bool { return l.Port == port }) {
+	for slices.ContainsFunc(settings.Listeners, func(l hostgateway.Listener) bool { return l.Port == port }) {
 		port = runtimetest.FreePort(t)
 	}
 	name := fmt.Sprintf("l%d", port)
-	settings.Listeners = append(settings.Listeners, gateway.Listener{Name: name, Port: port, Protocol: protocol})
+	settings.Listeners = append(settings.Listeners, hostgateway.Listener{Name: name, Port: port, Protocol: protocol})
 	if err := gateway.WriteSettings(sharedHome, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func listener(t *testing.T, protocol string) (string, int) {
 
 // changeGateway applies the gateway settings in force as change leaves them, as the host's
 // administrator does with karga gateway edit.
-func changeGateway(ctx context.Context, s *releases.Service, change func(*gateway.Settings)) error {
+func changeGateway(ctx context.Context, s *releases.Service, change func(*hostgateway.Settings)) error {
 	settings, _, err := s.Gateway.Settings(ctx)
 	if err != nil {
 		return err
@@ -258,13 +259,13 @@ func changeGateway(ctx context.Context, s *releases.Service, change func(*gatewa
 	settings.Listen = slices.Clone(settings.Listen)
 	settings.Listeners = slices.Clone(settings.Listeners)
 	change(&settings)
-	_, err = s.Gateway.Apply(ctx, gateway.Document(settings), "test", true, 0)
+	_, err = s.Gateway.Apply(ctx, hostgateway.Document(settings), "test", true, 0)
 	return err
 }
 
 // listenerOptions sets the options of listener name.
-func listenerOptions(name string, opts gateway.ListenerOptions) func(*gateway.Settings) {
-	return func(g *gateway.Settings) {
+func listenerOptions(name string, opts hostgateway.ListenerOptions) func(*hostgateway.Settings) {
+	return func(g *hostgateway.Settings) {
 		for i := range g.Listeners {
 			if g.Listeners[i].Name == name {
 				g.Listeners[i].ListenerOptions = opts

@@ -16,6 +16,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/application/volumes"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -280,7 +281,7 @@ func (b Backend) GetGatewayHealth(ctx context.Context) (api.GatewayState, error)
 func (b Backend) DiffGateway(ctx context.Context, doc api.GatewayDocument) (api.GatewayPlan, error) {
 	p, err := b.gateway.Diff(ctx, doc.Content)
 	return api.GatewayPlan{Problems: p.Problems, Risk: p.Risk, Revision: p.Revision,
-		Changes: wireAllEmpty(p.Changes, func(c gateway.SettingsChange) api.GatewayChange {
+		Changes: wireAllEmpty(p.Changes, func(c hostgateway.SettingsChange) api.GatewayChange {
 			return api.GatewayChange{Kind: c.Kind, Name: c.Name, Action: c.Action, Fields: c.Fields}
 		})}, err
 }
@@ -314,7 +315,7 @@ func gatewayRevision(r gateway.SettingsRevision) api.GatewayRevision {
 func (b Backend) GetGatewaySettings(ctx context.Context) (api.GatewaySettings, error) {
 	g, users, err := b.gateway.Settings(ctx)
 	return api.GatewaySettings{Config: api.GatewayConfig{Listen: g.Listen, AccessLog: g.AccessLog,
-		Listeners: wireAllEmpty(g.Listeners, func(l gateway.Listener) api.Listener {
+		Listeners: wireAllEmpty(g.Listeners, func(l hostgateway.Listener) api.Listener {
 			return api.Listener{Name: l.Name, Port: l.Port, Protocol: api.Protocol(l.Protocol), ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
 		})}, Users: users}, err
 }

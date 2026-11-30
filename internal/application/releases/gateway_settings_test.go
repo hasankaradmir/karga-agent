@@ -17,6 +17,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
 	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
@@ -69,7 +70,7 @@ func TestGatewayDocuments(t *testing.T) {
 		Values: Values{Sets: packages.Sets("route=site.local", "routeListener=http")}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	current := func() gateway.Settings {
+	current := func() hostgateway.Settings {
 		t.Helper()
 		s, err := gateway.ReadSettings(home)
 		if err != nil {
@@ -147,7 +148,7 @@ func TestGatewayDocuments(t *testing.T) {
 	// rollback).
 	edited := current()
 	edited.AccessLog = true
-	if _, err := svc.Gateway.Apply(ctx, gateway.Document(edited), "edit", true, 0); err != nil {
+	if _, err := svc.Gateway.Apply(ctx, hostgateway.Document(edited), "edit", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	revs, err := svc.Gateway.History()
@@ -216,7 +217,7 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	if err := gateway.MarkPending(home, 1); err != nil {
 		t.Fatal(err)
 	}
-	s, err := gateway.ParseDocument(doc(first + 1))
+	s, err := hostgateway.ParseDocument(doc(first + 1))
 	if err != nil {
 		t.Fatal(err)
 	}

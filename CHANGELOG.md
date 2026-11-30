@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: the gateway settings model is domain code (`internal/domain/hostgateway`: the
+  document, validation, listener limits, the settings diff and the addresses a change opens).
 - Code layout: planning is domain code (`internal/domain/planning`: digests, diff, order, update
   strategy, the release proxy's spec; `planning.Make`), runtime names are `release.RuntimeName` and
   `release.WorkloadName`; the domain may not import ports, use cases, adapters or files (depguard).

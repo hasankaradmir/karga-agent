@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/hasankaradmir/karga-server/internal/domain/fault"
 )
 
 // Errors every Runtime implementation wraps (with %w) so callers can react to them.
@@ -20,7 +22,7 @@ var (
 	ErrPermission    = errors.New("permission denied")
 	// ErrInvalid marks a request that cannot be done as asked (a package that does not render,
 	// settings that do not validate): the caller must change it.
-	ErrInvalid = errors.New("invalid")
+	ErrInvalid = fault.ErrInvalid
 )
 
 // Capability strings reported in RuntimeInfo.

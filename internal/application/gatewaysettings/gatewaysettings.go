@@ -12,6 +12,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -38,7 +39,7 @@ func (s *Service) Routes(ctx context.Context) ([]gateway.Exposed, error) {
 }
 
 // Settings returns the host's gateway settings and, per listener, the services using it.
-func (s *Service) Settings(ctx context.Context) (gateway.Settings, map[string][]string, error) {
+func (s *Service) Settings(ctx context.Context) (hostgateway.Settings, map[string][]string, error) {
 	settings, err := gateway.ReadSettings(s.home)
 	if err != nil {
 		return settings, nil, err
@@ -71,16 +72,16 @@ func (s *Service) Diff(ctx context.Context, content []byte) (gateway.SettingsPla
 // settings in force must still be that revision (the one the user's diff showed): otherwise it is
 // ErrConflict (SC-16). It returns the revision in force.
 func (s *Service) Apply(ctx context.Context, content []byte, source string, confirmed bool, expect int) (gateway.SettingsRevision, error) {
-	settings, err := gateway.ParseDocument(content)
+	settings, err := hostgateway.ParseDocument(content)
 	if err != nil {
 		return gateway.SettingsRevision{}, fmt.Errorf("%w: gateway document: %w", ports.ErrInvalid, err)
 	}
 	if source == "" {
 		source = "apply"
 	}
-	n, err := s.applySettings(ctx, source, confirmed, func(prev int) (gateway.Settings, error) {
+	n, err := s.applySettings(ctx, source, confirmed, func(prev int) (hostgateway.Settings, error) {
 		if expect > 0 && prev != expect {
-			return gateway.Settings{}, fmt.Errorf("%w: the gateway settings changed since the diff (revision %d, now %d); run the command again", ports.ErrConflict, expect, prev)
+			return hostgateway.Settings{}, fmt.Errorf("%w: the gateway settings changed since the diff (revision %d, now %d); run the command again", ports.ErrConflict, expect, prev)
 		}
 		return settings, nil
 	})
@@ -99,7 +100,7 @@ func (s *Service) Export(n int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gateway.Document(settings), nil
+	return hostgateway.Document(settings), nil
 }
 
 // History lists the settings revisions kept, oldest first.
@@ -109,7 +110,7 @@ func (s *Service) History() ([]gateway.SettingsRevision, error) { return gateway
 // or with a risk not confirmed, are refused; settings that change nothing write no revision. If
 // the gateway does not route with them, the revision is dropped and the one before keeps serving.
 // It returns the revision in force. All of it, next included, runs under the gateway lock.
-func (s *Service) applySettings(ctx context.Context, source string, confirmed bool, next func(prev int) (gateway.Settings, error)) (int, error) {
+func (s *Service) applySettings(ctx context.Context, source string, confirmed bool, next func(prev int) (hostgateway.Settings, error)) (int, error) {
 	s.gw.PullImage(ctx) // validateEnvoy runs Envoy's image under the lock
 	ctx, unlock, err := gateway.Lock(ctx, s.home)
 	if err != nil {

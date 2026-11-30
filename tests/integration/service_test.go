@@ -20,6 +20,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 )
 
 // TestServicesAreIsolatedPerRelease: two releases both have a Service web on port 80; each resolves
@@ -54,7 +55,7 @@ func TestGatewayListenAddresses(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-listen")
 	s, _ := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"route=listen.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -73,11 +74,11 @@ func TestGatewayListenAddresses(t *testing.T) {
 	if code, err := get("127.0.0.1"); err != nil || code != http.StatusOK {
 		t.Fatalf("default 127.0.0.1: %d %v", code, err)
 	}
-	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.Listen = []string{"127.0.0.2"} }); err != nil {
+	if err := changeGateway(ctx, s, func(g *hostgateway.Settings) { g.Listen = []string{"127.0.0.2"} }); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = changeGateway(context.Background(), s, func(g *gateway.Settings) { g.Listen = []string{gateway.DefaultListen} })
+		_ = changeGateway(context.Background(), s, func(g *hostgateway.Settings) { g.Listen = []string{hostgateway.DefaultListen} })
 	})
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -92,8 +93,8 @@ func TestGatewayListenAddresses(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	// A listener in use cannot be removed.
-	if err := changeGateway(ctx, s, func(g *gateway.Settings) {
-		g.Listeners = slices.DeleteFunc(g.Listeners, func(x gateway.Listener) bool { return x.Name == l })
+	if err := changeGateway(ctx, s, func(g *hostgateway.Settings) {
+		g.Listeners = slices.DeleteFunc(g.Listeners, func(x hostgateway.Listener) bool { return x.Name == l })
 	}); err == nil {
 		t.Fatal("removed a listener in use")
 	}
@@ -105,7 +106,7 @@ func TestGatewayLongRequestsAndUpgrades(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-raw")
 	s, _ := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"raw=true", "route=raw.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -155,8 +156,8 @@ func TestGatewayListenerLimits(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-limits")
 	s, rt := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTP)
-	tl, tport := listener(t, gateway.ProtocolTCP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
+	tl, tport := listener(t, hostgateway.ProtocolTCP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"raw=true", "route=limits.local", "routeListener=" + l, "echo=true", "echoListener=" + tl}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -165,10 +166,10 @@ func TestGatewayListenerLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := changeGateway(ctx, s, listenerOptions(l, gateway.ListenerOptions{Timeout: "2s", MaxBody: "1Ki", RateLimit: "5/s"})); err != nil {
+	if err := changeGateway(ctx, s, listenerOptions(l, hostgateway.ListenerOptions{Timeout: "2s", MaxBody: "1Ki", RateLimit: "5/s"})); err != nil {
 		t.Fatal(err)
 	}
-	if err := changeGateway(ctx, s, listenerOptions(tl, gateway.ListenerOptions{ProxyProtocol: "v1"})); err != nil {
+	if err := changeGateway(ctx, s, listenerOptions(tl, hostgateway.ListenerOptions{ProxyProtocol: "v1"})); err != nil {
 		t.Fatal(err)
 	}
 	addr := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -224,8 +225,8 @@ func TestGatewayListenerLimits(t *testing.T) {
 		t.Fatalf("the gateway was recreated or restarted: %+v %v", after, err)
 	}
 	t.Cleanup(func() {
-		_ = changeGateway(context.Background(), s, listenerOptions(l, gateway.ListenerOptions{}))
-		_ = changeGateway(context.Background(), s, listenerOptions(tl, gateway.ListenerOptions{}))
+		_ = changeGateway(context.Background(), s, listenerOptions(l, hostgateway.ListenerOptions{}))
+		_ = changeGateway(context.Background(), s, listenerOptions(tl, hostgateway.ListenerOptions{}))
 	})
 }
 
@@ -236,7 +237,7 @@ func TestGatewayHandOffWithoutDowntime(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-handoff")
 	s, rt := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"route=handoff.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -251,7 +252,7 @@ func TestGatewayHandOffWithoutDowntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.AccessLog = !orig.AccessLog }); err != nil { // a settings change syncs the gateway
+	if err := changeGateway(ctx, s, func(g *hostgateway.Settings) { g.AccessLog = !orig.AccessLog }); err != nil { // a settings change syncs the gateway
 		t.Fatal(err)
 	}
 	after := gatewayName(t, rt)
@@ -269,7 +270,7 @@ func TestGatewayHandOffWithoutDowntime(t *testing.T) {
 	}
 	// Back to the default image for the other tests: another hand-over.
 	_ = os.Unsetenv("KARGA_PROXY_IMAGE")
-	if err := changeGateway(ctx, s, func(g *gateway.Settings) { g.AccessLog = orig.AccessLog }); err != nil {
+	if err := changeGateway(ctx, s, func(g *hostgateway.Settings) { g.AccessLog = orig.AccessLog }); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -281,7 +282,7 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-gwfile")
 	s, _ := service(t, name)
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"raw=true", "route=gwfile.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -292,15 +293,15 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = gateway.WriteSettings(sharedHome, orig)
-		_ = changeGateway(context.Background(), s, func(g *gateway.Settings) { g.AccessLog = !orig.AccessLog }) // syncs the gateway
-		_ = changeGateway(context.Background(), s, func(g *gateway.Settings) { g.AccessLog = orig.AccessLog })
+		_ = changeGateway(context.Background(), s, func(g *hostgateway.Settings) { g.AccessLog = !orig.AccessLog }) // syncs the gateway
+		_ = changeGateway(context.Background(), s, func(g *hostgateway.Settings) { g.AccessLog = orig.AccessLog })
 	})
-	doc := func(change func(*gateway.Settings)) []byte {
+	doc := func(change func(*hostgateway.Settings)) []byte {
 		next := orig
 		next.Listen = slices.Clone(orig.Listen)
 		next.Listeners = slices.Clone(orig.Listeners)
 		change(&next)
-		return gateway.Document(next)
+		return hostgateway.Document(next)
 	}
 	get := func(path string) int {
 		t.Helper()
@@ -318,8 +319,8 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	timeout := doc(func(g *gateway.Settings) {
-		i := slices.IndexFunc(g.Listeners, func(x gateway.Listener) bool { return x.Name == l })
+	timeout := doc(func(g *hostgateway.Settings) {
+		i := slices.IndexFunc(g.Listeners, func(x hostgateway.Listener) bool { return x.Name == l })
 		g.Listeners[i].Timeout = "2s"
 	})
 	if plan, err := s.Gateway.Diff(ctx, timeout); err != nil || len(plan.Problems) > 0 || len(plan.Changes) != 1 {
@@ -337,7 +338,7 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 
 	// The host has no 10.255.255.1: Envoy cannot bind it, the gateway keeps the revision it served.
 	_, kept, _ := gateway.RevisionSettings(sharedHome, 0)
-	if _, err := s.Gateway.Apply(ctx, doc(func(g *gateway.Settings) { g.Listen = append(g.Listen, "10.255.255.1") }), "", true, 0); err == nil ||
+	if _, err := s.Gateway.Apply(ctx, doc(func(g *hostgateway.Settings) { g.Listen = append(g.Listen, "10.255.255.1") }), "", true, 0); err == nil ||
 		!strings.Contains(err.Error(), "the gateway kept revision "+strconv.Itoa(kept)) {
 		t.Fatalf("apply of an address the host does not have: %v", err)
 	}
@@ -359,7 +360,7 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 func TestGatewayPathRouting(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	l, port := listener(t, gateway.ProtocolHTTP)
+	l, port := listener(t, hostgateway.ProtocolHTTP)
 	install := func(prefix string, sets ...string) {
 		t.Helper()
 		name := releaseName(prefix)

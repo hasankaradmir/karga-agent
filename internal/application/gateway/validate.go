@@ -14,6 +14,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -24,7 +25,7 @@ const validateTimeout = 30 * time.Second
 // of its own that serves nothing (D40): what Envoy refuses is found before the gateway is touched.
 // It returns Envoy's reason, empty when it accepts the configuration. Addresses and ports are not
 // bound by the check: those failures still show on apply.
-func (g *Gateway) validateEnvoy(ctx context.Context, settings Settings) (string, error) {
+func (g *Gateway) validateEnvoy(ctx context.Context, settings hostgateway.Settings) (string, error) {
 	rt, h, home := g.rt, g.host.Proxies, g.home
 	c := h.Container()
 	targets, err := g.findTargets(ctx)

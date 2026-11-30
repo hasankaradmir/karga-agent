@@ -7,30 +7,25 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 )
 
 // SettingsPlan is what applying a gateway document would change (D40). Problems refuse it; Risk
 // needs the user's confirmation; Settings are what it applies.
 type SettingsPlan struct {
-	Changes  []SettingsChange
+	Changes  []hostgateway.SettingsChange
 	Problems []string
 	Risk     string
-	Settings Settings
+	Settings hostgateway.Settings
 	// Revision is the revision in force the plan compares with (0: none applied).
 	Revision int
-}
-
-// SettingsChange is one difference: Kind "listener", "listen" or "accessLog"; Action "add",
-// "remove" or "change".
-type SettingsChange struct {
-	Kind, Name, Action string
-	Fields             []string
 }
 
 // PlanDocument is PlanSettings for a document as the user wrote it: one that does not parse is a
 // problem.
 func (g *Gateway) PlanDocument(ctx context.Context, content []byte) (SettingsPlan, error) {
-	edited, err := ParseDocument(content)
+	edited, err := hostgateway.ParseDocument(content)
 	if err != nil {
 		return SettingsPlan{Problems: []string{err.Error()}}, nil
 	}
@@ -40,13 +35,13 @@ func (g *Gateway) PlanDocument(ctx context.Context, content []byte) (SettingsPla
 // PlanSettings compares edited settings with the ones in force, under the gateway lock: they must
 // validate, the listeners Services use must stay with their protocol, and a port the gateway
 // starts to serve must be free.
-func (g *Gateway) PlanSettings(ctx context.Context, edited Settings) (SettingsPlan, error) {
+func (g *Gateway) PlanSettings(ctx context.Context, edited hostgateway.Settings) (SettingsPlan, error) {
 	applied, err := ReadSettings(g.home)
 	if err != nil {
 		return SettingsPlan{}, err
 	}
 	plan := SettingsPlan{Settings: edited}
-	if err := validateSettings(edited); err != nil {
+	if err := hostgateway.Validate(edited); err != nil {
 		_, msg, _ := strings.Cut(err.Error(), ": ") // without the "invalid: " prefix
 		plan.Problems = append(plan.Problems, strings.Split(msg, "\n")...)
 	}
@@ -54,10 +49,10 @@ func (g *Gateway) PlanSettings(ctx context.Context, edited Settings) (SettingsPl
 	if err != nil {
 		return plan, err
 	}
-	plan.Changes = settingsChanges(applied, edited)
+	plan.Changes = hostgateway.Changes(applied, edited)
 	var risks []string
 	for _, l := range applied.Listeners {
-		n, ok := listenerOf(edited, l.Name)
+		n, ok := hostgateway.ListenerOf(edited, l.Name)
 		switch {
 		case !ok && len(users[l.Name]) > 0:
 			plan.Problems = append(plan.Problems, fmt.Sprintf("listener %s is used by %s; remove those exposures first", l.Name, strings.Join(users[l.Name], ", ")))
@@ -72,7 +67,7 @@ func (g *Gateway) PlanSettings(ctx context.Context, edited Settings) (SettingsPl
 		if len(users[n.Name]) == 0 {
 			continue
 		}
-		old, had := listenerOf(applied, n.Name)
+		old, had := hostgateway.ListenerOf(applied, n.Name)
 		for _, ip := range edited.Listen {
 			if had && old.Port == n.Port && slices.Contains(applied.Listen, ip) {
 				continue
@@ -91,7 +86,7 @@ func (g *Gateway) PlanSettings(ctx context.Context, edited Settings) (SettingsPl
 	if len(open) > 0 {
 		risks = append(risks, fmt.Sprintf("every exposed service becomes reachable on %s, from other machines too", strings.Join(open, ", ")))
 	}
-	risks = append(risks, opened(applied, edited)...)
+	risks = append(risks, hostgateway.Opened(applied, edited)...)
 	plan.Risk = strings.Join(risks, "; ")
 	// Envoy checks what karga's own checks passed (a certificate it cannot load, a limit it refuses).
 	if len(plan.Problems) == 0 && len(plan.Changes) > 0 && g.host.Supported() {
@@ -104,105 +99,4 @@ func (g *Gateway) PlanSettings(ctx context.Context, edited Settings) (SettingsPl
 		}
 	}
 	return plan, nil
-}
-
-// settingsChanges lists what differs between the applied settings and the edited ones.
-func settingsChanges(applied, edited Settings) []SettingsChange {
-	var out []SettingsChange
-	if !slices.Equal(applied.Listen, edited.Listen) {
-		out = append(out, SettingsChange{Kind: "listen", Action: "change",
-			Fields: []string{strings.Join(applied.Listen, ",") + " -> " + strings.Join(edited.Listen, ",")}})
-	}
-	if applied.AccessLog != edited.AccessLog {
-		out = append(out, SettingsChange{Kind: "accessLog", Action: "change", Fields: []string{onOff(applied.AccessLog) + " -> " + onOff(edited.AccessLog)}})
-	}
-	for _, l := range applied.Listeners {
-		n, ok := listenerOf(edited, l.Name)
-		if !ok {
-			out = append(out, SettingsChange{Kind: "listener", Name: l.Name, Action: "remove"})
-			continue
-		}
-		var fields []string
-		for _, f := range listenerFields {
-			if a, b := f.get(l), f.get(n); a != b {
-				fields = append(fields, fmt.Sprintf("%s: %s -> %s", f.name, dash(a), dash(b)))
-			}
-		}
-		if len(fields) > 0 {
-			out = append(out, SettingsChange{Kind: "listener", Name: l.Name, Action: "change", Fields: fields})
-		}
-	}
-	for _, n := range edited.Listeners {
-		if _, ok := listenerOf(applied, n.Name); ok {
-			continue
-		}
-		var fields []string
-		for _, f := range listenerFields {
-			if v := f.get(n); v != "" {
-				fields = append(fields, f.name+": "+v)
-			}
-		}
-		out = append(out, SettingsChange{Kind: "listener", Name: n.Name, Action: "add", Fields: fields})
-	}
-	return out
-}
-
-var listenerFields = []struct {
-	name string
-	get  func(Listener) string
-}{
-	{"port", func(l Listener) string { return strconv.Itoa(l.Port) }},
-	{"protocol", func(l Listener) string { return l.Protocol }},
-	{"timeout", func(l Listener) string { return l.Timeout }},
-	{"idleTimeout", func(l Listener) string { return l.IdleTimeout }},
-	{"maxBody", func(l Listener) string { return l.MaxBody }},
-	{"rateLimit", func(l Listener) string { return l.RateLimit }},
-	{"proxyProtocol", func(l Listener) string { return l.ProxyProtocol }},
-	{"redirectHTTPS", func(l Listener) string {
-		if l.RedirectHTTPS {
-			return "on"
-		}
-		return ""
-	}},
-}
-
-func dash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
-func onOff(b bool) string {
-	if b {
-		return "on"
-	}
-	return "off"
-}
-
-// opened says which ports the gateway starts to serve on an address other machines reach.
-func opened(applied, edited Settings) []string {
-	var risks []string
-	for _, n := range edited.Listeners {
-		if old, had := listenerOf(applied, n.Name); had && old.Port == n.Port {
-			continue
-		}
-		if addrs := reachable(edited.Listen, n.Port); len(addrs) > 0 {
-			risks = append(risks, fmt.Sprintf("listener %s opens %s to other machines", n.Name, strings.Join(addrs, ", ")))
-		}
-	}
-	return risks
-}
-
-// reachable are the addresses of listen, with port, that other hosts can reach: every one but a
-// loopback address.
-func reachable(listen []string, port int) []string {
-	var out []string
-	for _, ip := range listen {
-		if a := net.ParseIP(ip); a == nil || a.IsLoopback() {
-			continue
-		}
-		out = append(out, net.JoinHostPort(ip, strconv.Itoa(port)))
-	}
-	return out
 }

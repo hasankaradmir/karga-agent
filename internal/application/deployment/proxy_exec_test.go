@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -83,7 +84,7 @@ func newProxyRequest(t *testing.T) (*request, *fakeProxies) {
 	t.Helper()
 	withProxySupport(t, true)
 	r := newRequest(t, freePort(t))
-	if err := gateway.WriteSettings(r.home, gateway.Settings{Listeners: []gateway.Listener{{Name: "pg", Port: freePort(t), Protocol: gateway.ProtocolTCP}}}); err != nil {
+	if err := gateway.WriteSettings(r.home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "pg", Port: freePort(t), Protocol: hostgateway.ProtocolTCP}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.req.Resources = exposedManifest(r.port())
