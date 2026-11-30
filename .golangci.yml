@@ -22,7 +22,7 @@ linters:
             - pkg: github.com/hasankaradmir/karga-cli/
               desc: karga-server must not depend on the CLI
         # The application talks to the runtime, the state and the proxies only through ports; the
-        # composition root (internal/server, cmd) picks the adapters. Tests may use the fakes.
+        # composition root (internal/bootstrap, cmd) picks the adapters. Tests may use the fakes.
         application:
           files:
             - "**/internal/application/**"
@@ -41,16 +41,18 @@ linters:
           deny:
             - pkg: github.com/hasankaradmir/karga-server/internal/adapters
               desc: a fake implements the ports itself
-        # The wire (karga-sdk/api) is internal/server's business: the application, the ports and the
-        # domain have their own types, and internal/server/backend.go maps them.
+        # The wire (karga-sdk/api) is the socket adapter's business: the application, the ports, the
+        # domain and the composition root have their own types, and adapters/socketapi maps them.
         wire:
           files:
             - "**/internal/application/**"
             - "**/internal/ports/**"
             - "**/internal/domain/**"
+            - "**/internal/bootstrap/**"
+            - "!**/internal/bootstrap/*_test.go" # its tests drive the API as a client does
           deny:
             - pkg: github.com/hasankaradmir/karga-sdk/api
-              desc: only internal/server knows the API
+              desc: only internal/adapters/socketapi knows the API
 
         # The volume service sits beside the release service, which builds it: it must not reach
         # back into it (an import cycle, and the core the split was for).

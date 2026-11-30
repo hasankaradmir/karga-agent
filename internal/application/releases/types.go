@@ -10,7 +10,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 )
 
-// What the release service is asked and what it answers. internal/server maps them to and from the
+// What the release service is asked and what it answers. internal/adapters/socketapi maps them to and from the
 // API (karga-sdk/api); the service knows nothing of the wire.
 
 // CommonOptions apply to every mutating command. Zero values leave the choice to the service.

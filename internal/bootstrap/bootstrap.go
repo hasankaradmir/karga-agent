@@ -1,6 +1,7 @@
-// Package server runs karga-server: it owns the state and the container runtime and
-// serves the release operations to the karga CLI on a unix socket.
-package server
+// Package bootstrap is karga-server's composition root: it takes the KARGA_HOME, builds the adapters
+// (the file store, Envoy, the host network) and the release service on the runtime it is given,
+// serves the API (socketapi) on the unix socket and runs the reconciler.
+package bootstrap
 
 import (
 	"context"
@@ -8,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -18,15 +18,11 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
 
-	"github.com/hasankaradmir/karga-sdk/api"
-	apiserver "github.com/hasankaradmir/karga-sdk/api/server"
+	"github.com/hasankaradmir/karga-server/internal/adapters/socketapi"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/application/reconciler"
@@ -60,40 +56,6 @@ type Config struct {
 
 // DefaultReconcileInterval is how often every release is looked at besides runtime events.
 const DefaultReconcileInterval = 30 * time.Second
-
-// unknownPeer is the actor of a request whose user the kernel did not report.
-const unknownPeer = "unknown"
-
-// classify gives karga-server's errors their kind, with its reason, for the client; anything else
-// is internal.
-func classify(err error) error {
-	conflict := func(r api.Reason) error { return api.WithReason(api.ErrConflict, r) }
-	switch {
-	case errors.Is(err, ports.ErrNotFound), errors.Is(err, ports.ErrImageNotFound):
-		return api.ErrNotFound
-	case errors.Is(err, gatewaysettings.ErrNeedsConfirmation):
-		return api.WithReason(api.ErrInvalid, api.ReasonNeedsConfirmation)
-	case errors.Is(err, ports.ErrInvalid):
-		return api.ErrInvalid
-	case errors.Is(err, releases.ErrLocked):
-		return conflict(api.ReasonLocked)
-	case errors.Is(err, releases.ErrInterrupted):
-		return conflict(api.ReasonInterrupted)
-	case errors.Is(err, releases.ErrExists):
-		return conflict(api.ReasonExists)
-	case errors.Is(err, ports.ErrPortInUse):
-		return conflict(api.ReasonPortInUse)
-	case errors.Is(err, ports.ErrConflict):
-		return api.ErrConflict
-	case errors.Is(err, volumes.ErrNotReady):
-		return api.ErrNotReady
-	case errors.Is(err, ports.ErrUnavailable):
-		return api.ErrUnavailable
-	case errors.Is(err, ports.ErrPermission):
-		return api.ErrPermission
-	}
-	return nil
-}
 
 // Server is a running karga-server.
 type Server struct {
@@ -219,14 +181,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 	s.removeLeftovers(homedir.Layout(s.cfg.Home).Tmp(), started)
 	streams, endStreams := context.WithCancel(context.Background())
 	defer endStreams()
-	apiHandler := apiserver.New(NewBackend(s.svc, streams), version.Current().Version, apiserver.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask})
-	// The client is named in the operations log (its User-Agent).
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		apiHandler.ServeHTTP(w, r.WithContext(journal.WithAgent(r.Context(), r.UserAgent())))
-	})
-	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second,
-		// Operations record the user of the client process.
-		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return journal.WithActor(ctx, peerUser(c)) }}
+	hs := socketapi.NewHTTPServer(s.svc, streams, socketapi.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Mask: s.mask})
 	// Secret values are masked in the log from the start, not only once a release is applied again.
 	s.svc.RegisterSecrets(ctx)
 	// Operations a stopped karga-server left running are resumed in the background: Resume holds

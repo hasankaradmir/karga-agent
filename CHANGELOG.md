@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: `internal/server` is split into the composition root (`internal/bootstrap`) and the
+  API adapter (`internal/adapters/socketapi`), the only package that knows karga-sdk/api.
 - Code layout: the Envoy and host-network adapters moved to `internal/adapters` (from
   `internal/infrastructure`), the in-memory runtime to `internal/testing/fakeruntime`; the tests' Envoy
   stand-in is `envoy.Offline`, and a fake no longer builds on an adapter (depguard).
