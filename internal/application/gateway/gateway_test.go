@@ -17,11 +17,11 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
 )
 
 func testSettings() Settings {
@@ -205,7 +205,7 @@ func TestSyncFollowsExposures(t *testing.T) {
 
 // testHost is a host whose runtime can run karga's proxies (or not), with fake proxies.
 func testHost(supported bool) *proxyops.Host {
-	h := &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	h := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
 	if supported {
 		h.UseRuntime(ports.RuntimeInfo{Capabilities: []string{ports.CapHostGateway}})
 	}

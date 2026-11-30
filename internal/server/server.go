@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/envoy"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"

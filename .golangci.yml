@@ -34,6 +34,13 @@ linters:
               desc: the application uses ports, not infrastructure
             - pkg: github.com/moby
               desc: the application uses ports.Runtime, not Docker
+        # The test fakes stand in for adapters; they do not build on them.
+        testing:
+          files:
+            - "**/internal/testing/**"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-server/internal/adapters
+              desc: a fake implements the ports itself
         # The wire (karga-sdk/api) is internal/server's business: the application, the ports and the
         # domain have their own types, and internal/server/backend.go maps them.
         wire:

@@ -98,8 +98,9 @@ internal/application/gatewaysettings  reads and changes the gateway settings, as
 internal/application/proxyops   what both share: runtime names and removal, the proxy Host
 internal/domain/release         releases, revisions, operations and their lifecycle rules
 internal/ports                  Runtime, StateStore, ProxyControl and HostNet; contract suites
-internal/adapters/{docker,filestore,fakeruntime}
-internal/infrastructure/{envoy,hostnet,logging,config}
+internal/adapters/{docker,filestore,envoy,hostnet}  the ports' implementations (envoy.Offline: no Envoy, for tests)
+internal/testing/fakeruntime    the in-memory Runtime the unit tests use
+internal/infrastructure/{logging,config}
 internal/{fsutil,home,version}  crash-safe writes, the KARGA_HOME layout, the build version
 
 karga-sdk: api (the wire contract: types, error kinds, version, Backend, client, HTTP handler),

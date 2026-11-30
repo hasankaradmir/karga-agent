@@ -18,15 +18,16 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
 )
 
 // Tests run without Envoy: proxy and gateway configuration is written, readiness is assumed.
@@ -961,7 +962,7 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	rt := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
 	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home,
 		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
 	if err != nil {

@@ -14,10 +14,10 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/api"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
 )
 
 const redisPkg = "../../tests/testdata/redis"

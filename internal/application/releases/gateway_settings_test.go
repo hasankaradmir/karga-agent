@@ -11,19 +11,20 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
+	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
 )
 
-// failingProxies is fakeruntime.Proxies whose next failures WaitReady calls fail.
+// failingProxies is envoy.Offline whose next failures WaitReady calls fail.
 type failingProxies struct {
-	fakeruntime.Proxies
+	envoy.Offline
 	failures atomic.Int32
 }
 
@@ -184,7 +185,7 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	rt := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: &fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
 	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})
@@ -246,7 +247,7 @@ func TestApplyAtTheDiffsRevision(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	rt := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: &fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
 	info, _ := rt.Info(ctx)
 	host.UseRuntime(info)
 	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home})

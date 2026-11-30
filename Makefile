@@ -50,4 +50,4 @@ test-linux:
 
 # envoy-image prints the Envoy image karga-server runs (CI pulls it ahead of the tests).
 envoy-image:
-	@sed -n 's/^const DefaultImage = "\(.*\)"$$/\1/p' internal/infrastructure/envoy/envoy.go
+	@sed -n 's/^const DefaultImage = "\(.*\)"$$/\1/p' internal/adapters/envoy/envoy.go
