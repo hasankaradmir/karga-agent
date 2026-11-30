@@ -31,7 +31,6 @@ import (
 	homedir "github.com/hasankaradmir/karga-agent/internal/home"
 	"github.com/hasankaradmir/karga-agent/internal/infrastructure/config"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
-	"github.com/hasankaradmir/karga-agent/internal/version"
 )
 
 // Config is how karga-agent runs.
@@ -207,7 +206,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 			s.loop.Run(ctx)
 		}
 	}()
-	s.cfg.Log.Info("karga-agent listening", "socket", s.cfg.Socket, "home", s.cfg.Home, "version", version.Current().Version)
+	s.cfg.Log.Info("karga-agent listening", "socket", s.cfg.Socket, "home", s.cfg.Home)
 	select {
 	case err := <-errc:
 		return err

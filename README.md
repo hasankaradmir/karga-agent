@@ -19,13 +19,15 @@ running the server.
 
 ## Install
 
-From a release, checked against the release checksums:
+There are no releases yet (D50): build the archives from source and install them with the script,
+which checks them against their `checksums.txt`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/hasankaradmir/karga-agent/master/scripts/install.sh | sh
+git clone https://github.com/hasankaradmir/karga-agent && cd karga-agent
+make dist                         # dist/karga-agent_linux_<arch>.tar.gz and checksums.txt
+KARGA_DOWNLOAD_URL=file://$PWD/dist sh scripts/install.sh
 sudo usermod -aG karga $USER      # then log in again: members of the karga group may use karga
-# KARGA_VERSION=v0.1.0 picks a version, KARGA_BIN_DIR another directory (default /usr/local/bin),
-# KARGA_SYSTEMD=0 installs the binary only
+# KARGA_BIN_DIR another directory (default /usr/local/bin), KARGA_SYSTEMD=0 the binary only
 ```
 
 The script installs `karga-agent` as a systemd service: a `karga` system user in the `docker`
@@ -33,10 +35,9 @@ group runs it, its state is `/var/lib/karga`, and it listens on `/run/karga/karg
 0660, group `karga`). Then install the CLI:
 [karga](https://github.com/hasankaradmir/karga-cli#install).
 
-From source, without a published release: `make dist` builds the release archives and
-`checksums.txt` in `dist/` and prints the line that installs them with this script
-(`KARGA_DOWNLOAD_URL=file://…`, `KARGA_SKIP_SIGNATURE=1`). `make build` alone produces
-`bin/karga-agent`; the unit file is `deploy/systemd/karga-agent.service`.
+Built elsewhere, copy `dist/` and `scripts/install.sh` to the server host and run the script there
+with that path (`make dist` prints the line). `make build` alone produces `bin/karga-agent`; the
+unit file is `deploy/systemd/karga-agent.service`.
 
 karga-agent was called karga-server. On a host that runs it under the old name, the script stops and
 removes `karga-server.service` and its binary and starts `karga-agent`: the state
@@ -59,7 +60,7 @@ $ journalctl -u karga-agent -f          # the server's log, one line per operati
   (or `KARGA_EDGE_SUBNET`; default `10.213.0.0/16`: the range of the `karga-edge` network the
   gateway reaches release proxies on; pick one no other network of the host uses; it cannot change
   while proxies use it), `--log-format` (`text`, the default, or `json`), `--log-level` (`debug`,
-  `info`, the default, `warn` or `error`), `--version`. It logs to stderr (the journal), with every
+  `info`, the default, `warn` or `error`). It logs to stderr (the journal), with every
   secret value it knows masked: each operation's start and its end with status and duration (a
   failed one at `warn`, with its error: `journalctl -u karga-agent -p warning` finds them). It
   waits up to 30 seconds for Docker to answer when it starts. One server owns a `KARGA_HOME`.
@@ -83,10 +84,10 @@ $ journalctl -u karga-agent -f          # the server's log, one line per operati
 
 ## Operating karga-agent
 
-- **Update:** run `install.sh` again (with `KARGA_VERSION` for a given one). It replaces the binary
+- **Update:** build newer archives (`make dist`) and run `install.sh` again. It replaces the binary
   and the unit, and restarts the service only if either changed; the restart waits for running
   operations (up to `--shutdown-grace`), and open `logs -f` and `exec` sessions end. Read the
-  release's CHANGELOG first: the CLI and the server must share the API major version.
+  CHANGELOG first, and update the CLI from the same karga-sdk: the API has no version.
 - **Go back to an older version:** back up `$KARGA_HOME` first (below). An older karga-agent
   refuses state written by a newer one in another format; restore the backup taken before the
   update, then install the older version.
@@ -279,9 +280,8 @@ passwordless sudo).
 Types shared with the CLI (requests, results, plans, the package format) live in karga-sdk: change
 them there first, then require the new karga-sdk here.
 
-Releases: add the version to `CHANGELOG.md`, then `git tag vX.Y.Z && git push --tags`; the release
-workflow builds the binaries with GoReleaser and creates a draft GitHub release with the changelog
-section as notes; publish it to make it the latest release.
+There are no releases or versions until the first release (D50): changes go under `Unreleased`
+in `CHANGELOG.md`, and `make dist` builds the archives the install script takes.
 
 Documentation for working on karga: [docs/](docs/README.md) (design, roadmap, architecture
 decisions).

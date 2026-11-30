@@ -8,12 +8,9 @@ import (
 	"testing"
 )
 
-// run stops before serving on what it cannot use; --version prints and returns.
+// run stops before serving on what it cannot use.
 func TestRun(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if err := run([]string{"--version"}, &out, &errOut); err != nil || !strings.HasPrefix(out.String(), "karga-agent ") {
-		t.Fatalf("--version: %q %v", out.String(), err)
-	}
 	if err := run([]string{"--no-such-flag"}, &out, &errOut); !errors.As(err, new(usageError)) {
 		t.Fatalf("unknown flag: %v, want a usage error", err)
 	}

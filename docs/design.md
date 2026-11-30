@@ -114,9 +114,9 @@ internal/adapters/{docker,filestore,envoy,hostnet,homefs}  the ports' implementa
                                 files under KARGA_HOME) (envoy.Offline: no Envoy, for tests)
 internal/testing/fakeruntime    the in-memory Runtime the unit tests use
 internal/infrastructure/{logging,config}
-internal/{fsutil,home,version}  crash-safe writes, the KARGA_HOME layout, the build version
+internal/{fsutil,home}  crash-safe writes, the KARGA_HOME layout
 
-karga-sdk: api (the wire contract: types, error kinds, version, Backend, client, HTTP handler),
+karga-sdk: api (the wire contract: types, error kinds, Backend, client, HTTP handler),
 packages (the package engine and metadata), resource (the resource kinds); values, templates and
 archives are internal to it. The server keeps its own state model (internal/domain/release) and its
 own request and result types; only internal/adapters/socketapi knows the API and maps between them.
@@ -440,5 +440,5 @@ fails later. A `tcp` check is an empty connection; services that penalize those 
   repository (`make test-e2e`), including a server killed mid-upgrade that resumes it.
 - The CLI's own tests run against a fake `Backend` behind the SDK's HTTP handler (`apitest.Serve`),
   with golden files for the text output; the SDK's tests cover the package engine, plans and the
-  API's version check and detached operations, and fuzz archive unpacking, resource decoding and
+  API's refusal of unknown requests and detached operations, and fuzz archive unpacking, resource decoding and
   secret paths.
