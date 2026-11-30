@@ -11,6 +11,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -24,9 +25,9 @@ var testEnv = envAt("")
 
 // envAt deploys on testHost with home as the state home, allowing caps.
 func envAt(home string, caps ...string) *Env {
-	var files ports.ReleaseFiles
+	var files ports.Files
 	if home != "" {
-		files = homefs.Releases{Home: home}
+		files = homefs.Files(home)
 	}
 	return NewEnv(testHost, EnvConfig{Home: home, Files: files, AllowedCaps: caps, PollInterval: time.Millisecond})
 }
@@ -176,4 +177,10 @@ func TestProxyPlan(t *testing.T) {
 	if w := changeOf(t, p, resource.KindWorkload, "redis"); w.Action != planning.ActionUnchanged {
 		t.Fatalf("remove service: %+v", w)
 	}
+}
+
+// writeSettings stores s as the gateway settings of home, as setup.
+func writeSettings(home string, s hostgateway.Settings) error {
+	_, err := (homefs.Gateway{Home: home}).WriteRevision(s, "", "settings")
+	return err
 }

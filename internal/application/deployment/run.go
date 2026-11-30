@@ -124,7 +124,7 @@ func (r *run) removeProxies(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
 		if c.Kind == planning.KindProxy && (c.Action == planning.ActionDelete || c.Strategy == planning.ProxyRecreate) {
 			r.disrupted = true
-			if err := r.report(ctx, c, planning.ActionDelete, removeProxy(ctx, r.rt, r.e.home, r.e.files, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
+			if err := r.report(ctx, c, planning.ActionDelete, removeProxy(ctx, r.rt, r.e.files, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
 				return err
 			}
 		}
@@ -242,7 +242,7 @@ func (r *run) retireProxy(ctx context.Context) error {
 			progress(ctx, c.Kind, c.Name, PhaseDrain, "%s still had connections (%v); they are closed", old, err)
 		}
 		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
-		if err := removeProxy(ctx, r.rt, r.e.home, r.e.files, r.req.Release, c, false); err != nil {
+		if err := removeProxy(ctx, r.rt, r.e.files, r.req.Release, c, false); err != nil {
 			return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 		}
 	}

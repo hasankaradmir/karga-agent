@@ -622,7 +622,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home, Keys: homefs.Keys{Home: e.svc.home}, ReleaseFiles: homefs.Releases{Home: e.svc.home},
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home, Files: homefs.Files(e.svc.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -660,7 +660,7 @@ func TestRegisterSecretsOfAFailedRevision(t *testing.T) {
 		t.Fatal("upgrade did not fail")
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home, Keys: homefs.Keys{Home: e.svc.home}, ReleaseFiles: homefs.Releases{Home: e.svc.home},
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home, Files: homefs.Files(e.svc.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -946,7 +946,7 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	rt := fakeruntime.New().WithGateway()
 	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home},
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home),
 		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
 	if err != nil {
 		t.Fatal(err)

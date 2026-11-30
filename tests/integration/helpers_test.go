@@ -217,7 +217,7 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 		t.Fatal(err)
 	}
 	testHost.UseRuntime(info)
-	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: testHost, Home: home, Keys: homefs.Keys{Home: home}, ReleaseFiles: homefs.Releases{Home: home}})
+	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: testHost, Home: home, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,12 +228,12 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 // host's administrator would, and returns its name and port. Listeners outlive the test.
 func listener(t *testing.T, protocol string) (string, int) {
 	t.Helper()
-	_, unlock, err := gateway.Lock(context.Background(), sharedHome)
+	_, unlock, err := gateway.Lock(context.Background(), homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
-	settings, err := gateway.ReadSettings(sharedHome)
+	settings, err := gateway.ReadSettings(homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func listener(t *testing.T, protocol string) (string, int) {
 	}
 	name := fmt.Sprintf("l%d", port)
 	settings.Listeners = append(settings.Listeners, hostgateway.Listener{Name: name, Port: port, Protocol: protocol})
-	if err := gateway.WriteSettings(sharedHome, settings); err != nil {
+	if err := writeSettings(sharedHome, settings); err != nil {
 		t.Fatal(err)
 	}
 	return name, port
@@ -454,5 +454,11 @@ var testHost = &proxyops.Host{Proxies: envoy.Proxies{}, Net: hostnet.Net{}}
 
 // hostEnv deploys on testHost with home as the state home.
 func hostEnv(home string) *deployment.Env {
-	return deployment.NewEnv(testHost, deployment.EnvConfig{Home: home, Files: homefs.Releases{Home: home}})
+	return deployment.NewEnv(testHost, deployment.EnvConfig{Home: home, Files: homefs.Files(home)})
+}
+
+// writeSettings stores s as the gateway settings of home, as setup.
+func writeSettings(home string, s hostgateway.Settings) error {
+	_, err := (homefs.Gateway{Home: home}).WriteRevision(s, "", "settings")
+	return err
 }

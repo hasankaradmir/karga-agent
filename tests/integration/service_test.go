@@ -18,6 +18,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 
 	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
@@ -248,7 +249,7 @@ func TestGatewayHandOffWithoutDowntime(t *testing.T) {
 	repo, digest, _ := strings.Cut(envoy.DefaultImage, "@")
 	repo, _, _ = strings.Cut(repo, ":")
 	t.Setenv("KARGA_PROXY_IMAGE", repo+"@"+digest)
-	orig, err := gateway.ReadSettings(sharedHome)
+	orig, err := gateway.ReadSettings(homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,12 +288,12 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 		Values: releases.Values{Sets: packages.Sets([]string{"raw=true", "route=gwfile.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	orig, err := gateway.ReadSettings(sharedHome)
+	orig, err := gateway.ReadSettings(homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = gateway.WriteSettings(sharedHome, orig)
+		_ = writeSettings(sharedHome, orig)
 		_ = changeGateway(context.Background(), s, func(g *hostgateway.Settings) { g.AccessLog = !orig.AccessLog }) // syncs the gateway
 		_ = changeGateway(context.Background(), s, func(g *hostgateway.Settings) { g.AccessLog = orig.AccessLog })
 	})
@@ -337,7 +338,7 @@ func TestGatewaySettingsFileApply(t *testing.T) {
 	}
 
 	// The host has no 10.255.255.1: Envoy cannot bind it, the gateway keeps the revision it served.
-	_, kept, _ := gateway.RevisionSettings(sharedHome, 0)
+	_, kept, _ := (homefs.Gateway{Home: sharedHome}).Settings(0)
 	if _, err := s.Gateway.Apply(ctx, doc(func(g *hostgateway.Settings) { g.Listen = append(g.Listen, "10.255.255.1") }), "", true, 0); err == nil ||
 		!strings.Contains(err.Error(), "the gateway kept revision "+strconv.Itoa(kept)) {
 		t.Fatalf("apply of an address the host does not have: %v", err)

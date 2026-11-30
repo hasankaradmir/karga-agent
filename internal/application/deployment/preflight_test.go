@@ -9,7 +9,6 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
@@ -81,7 +80,7 @@ func TestPreflightExposures(t *testing.T) {
 	}
 	defer func() { _ = l.Close() }()
 	home := t.TempDir()
-	if err := gateway.WriteSettings(home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "busy", Port: l.Addr().(*net.TCPAddr).Port, Protocol: hostgateway.ProtocolTCP}}}); err != nil {
+	if err := writeSettings(home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "busy", Port: l.Addr().(*net.TCPAddr).Port, Protocol: hostgateway.ProtocolTCP}}}); err != nil {
 		t.Fatal(err)
 	}
 	rt := fakeruntime.New()

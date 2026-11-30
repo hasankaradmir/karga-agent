@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 )
 
@@ -19,7 +20,7 @@ func TestReleaseLockUnderTheGatewayLockIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lctx, gunlock, err := gateway.Lock(context.Background(), home) // release, then gateway: fine
+	lctx, gunlock, err := gateway.Lock(context.Background(), homefs.Gateway{Home: home}) // release, then gateway: fine
 	if err != nil {
 		t.Fatal(err)
 	}

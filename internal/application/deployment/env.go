@@ -21,7 +21,7 @@ type Env struct {
 	host        *proxyops.Host
 	key         []byte
 	home        string
-	files       ports.ReleaseFiles
+	files       ports.Files
 	redact      func(string)
 	allowedCaps []string
 	poll, every time.Duration
@@ -35,7 +35,7 @@ type EnvConfig struct {
 	Home string
 	// Files keeps the revisions' Config and Secret files and the proxies' directories (nil: none,
 	// for tests that write no files).
-	Files ports.ReleaseFiles
+	Files ports.Files
 	// DigestKey keys the digests of secret material: without it a weak secret could be guessed
 	// offline from the state. It comes from $KARGA_HOME/state.key.
 	DigestKey []byte
@@ -61,7 +61,7 @@ func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
 
 // gateway is the host gateway, logging to the environment's log.
 func (e *Env) gateway(rt ports.Runtime) *gateway.Gateway {
-	return gateway.New(rt, e.host, e.home).WithLog(e.log)
+	return gateway.New(rt, e.host, e.gatewayFiles()).WithLog(e.log)
 }
 
 // Host is the host the deployments run on.
@@ -90,8 +90,13 @@ func (e *Env) Materialize(rel string, revision int, rs []resource.Resource) (map
 			}
 		}
 	}
-	return e.files.Materialize(rel, revision, rs)
+	return e.files.Releases.Materialize(rel, revision, rs)
 }
 
-// Files are the releases' files.
-func (e *Env) Files() ports.ReleaseFiles { return e.files }
+// Files are the files deployments keep.
+func (e *Env) Files() ports.Files { return e.files }
+
+// gatewayFiles are the files of the host gateway.
+func (e *Env) gatewayFiles() gateway.Files {
+	return gateway.Files{Gateway: e.files.Gateway, Settings: e.files.GatewaySettings, Releases: e.files.Releases}
+}

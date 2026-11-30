@@ -209,7 +209,7 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 			return o.Labels[ports.LabelKind] == planning.KindProxy
 		},
 		routed: func(_ release.AppliedResource, o ports.Object) bool { return e.gatewayRoutesTo(o) },
-		remove: func(name string) error { return removeProxyContainer(ctx, rt, e.files, rel, name) },
+		remove: func(name string) error { return removeProxyContainer(ctx, rt, e.files.Releases, rel, name) },
 	})
 	if err != nil {
 		return nil, err

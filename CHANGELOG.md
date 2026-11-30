@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: the gateway's files (its directory, exposures, certificates, edge addresses, lock) and
+  its settings revisions are behind `ports.GatewayFiles` and `ports.GatewaySettings` (homefs).
 - Code layout: the state key and the releases' files (revisions' Config and Secret files, proxy
   directories) are behind ports (`ports.KeyStore`, `ports.ReleaseFiles`), implemented by
   `internal/adapters/homefs`; the release service no longer reads or writes them itself.

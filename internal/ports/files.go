@@ -1,8 +1,11 @@
 package ports
 
 import (
+	"context"
+
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 )
 
@@ -41,4 +44,61 @@ type ReleaseFiles interface {
 	RemoveProxyConfig(rel string) error
 	RemoveProxyInstance(rel, instance string) error
 	RemoveProxyDir(rel string) error
+}
+
+// GatewayFiles are the host gateway's files: its directory (configuration, certificates, admin
+// sockets, mounted into its container), what each release exposes, the edge addresses given to
+// release proxies, and the host-wide gateway lock.
+type GatewayFiles interface {
+	// Dir holds the gateway's configuration, certificates and admin sockets.
+	Dir() string
+	// MakeDir creates dir (Dir or a directory below it), private to the karga user; RemoveDir
+	// removes it with what it holds.
+	MakeDir(dir string) error
+	RemoveDir(dir string) error
+	// WriteFile replaces file name of dir atomically, leaving an identical file alone.
+	WriteFile(dir, name string, data []byte) error
+	// SyncCerts writes certs (file name: content) under dir/certs; with prune it removes the
+	// certificates certs does not name.
+	SyncCerts(dir string, certs map[string][]byte, prune bool) error
+	// ReadExpose reads what rel exposes (nil: nothing); WriteExpose replaces it (empty: removes it).
+	// Exposed reports whether any release exposes something.
+	ReadExpose(rel string) ([]byte, error)
+	WriteExpose(rel string, data []byte) error
+	Exposed() bool
+	// ReadEdge reads the edge addresses given (nil: none yet); WriteEdge replaces them.
+	ReadEdge() ([]byte, error)
+	WriteEdge(data []byte) error
+	// Lock takes the gateway lock of this KARGA_HOME, in this process and against another one,
+	// waiting until it is free or ctx ends.
+	Lock(ctx context.Context) (unlock func(), err error)
+}
+
+// GatewaySettings keeps the revisions of the gateway settings (D40): each a document, with who
+// applied it and how; the highest is in force, the last hostgateway.KeepRevisions are kept.
+type GatewaySettings interface {
+	// Revisions lists the revisions kept, oldest first.
+	Revisions() ([]hostgateway.SettingsRevision, error)
+	// Settings returns revision n (0: the one in force, or the defaults when none was applied)
+	// and its number; a revision not kept is ErrNotFound.
+	Settings(n int) (hostgateway.Settings, int, error)
+	// WriteRevision validates s and stores it as the next revision, pruning the oldest; the caller
+	// holds the gateway lock.
+	WriteRevision(s hostgateway.Settings, actor, source string) (int, error)
+	// DropRevision removes revision n, which did not serve: the one before is in force again.
+	DropRevision(n int) error
+	// MarkPending records that revisions after prev are not confirmed yet; ClearPending removes the
+	// mark; RevertPending drops the revisions after a mark left by an interrupted apply and
+	// reports the revision in force again and whether there was a mark.
+	MarkPending(prev int) error
+	ClearPending() error
+	RevertPending() (prev int, reverted bool, err error)
+}
+
+// Files are the file ports as the composition root wires them.
+type Files struct {
+	Keys            KeyStore
+	Releases        ReleaseFiles
+	Gateway         GatewayFiles
+	GatewaySettings GatewaySettings
 }

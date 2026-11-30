@@ -79,17 +79,17 @@ func (t Target) upstream(service string, port int) (string, bool) {
 }
 
 // Gateway is the host gateway as karga-server runs it: a container on rt, configured through the
-// host's proxies, with its files under home.
+// host's proxies, with its files.
 type Gateway struct {
-	rt   Runtime
-	host *proxyops.Host
-	home string
-	log  *slog.Logger
+	rt    Runtime
+	host  *proxyops.Host
+	files Files
+	log   *slog.Logger
 }
 
-// New returns the host gateway on rt; home is $KARGA_HOME.
-func New(rt Runtime, host *proxyops.Host, home string) *Gateway {
-	return &Gateway{rt: rt, host: host, home: home}
+// New returns the host gateway on rt, with its files.
+func New(rt Runtime, host *proxyops.Host, files Files) *Gateway {
+	return &Gateway{rt: rt, host: host, files: files}
 }
 
 // WithLog makes g log the releases it leaves out (their files cannot be read).
@@ -118,7 +118,7 @@ type Runtime interface {
 
 // findTargets lists every release proxy that publishes upstream ports, with its release's routes.
 func (g *Gateway) findTargets(ctx context.Context) ([]Target, error) {
-	rt, home := g.rt, g.home
+	rt := g.rt
 	objs, err := rt.ListLabeled(ctx, LabelEdgeIP)
 	if err != nil {
 		return nil, err
@@ -128,7 +128,7 @@ func (g *Gateway) findTargets(ctx context.Context) ([]Target, error) {
 	revision := func(o ports.Object) int { n, _ := strconv.Atoi(o.Labels[ports.LabelRevision]); return n }
 	for _, o := range objs {
 		rel := o.Labels[ports.LabelRelease]
-		proxy, routes, err := readExpose(home, rel)
+		proxy, routes, err := g.readExpose(rel)
 		if err != nil {
 			g.leftOut(rel, err)
 			continue
@@ -157,10 +157,10 @@ func (g *Gateway) findTargets(ctx context.Context) ([]Target, error) {
 // Sync rewrites the gateway from the settings and every release's proxy, and creates or removes
 // the gateway container as needed. It returns the targets it routes to.
 func (g *Gateway) Sync(ctx context.Context) ([]Target, error) {
-	if exposures, _ := filepath.Glob(exposeFile(g.home, "*")); len(exposures) > 0 {
+	if g.files.Gateway.Exposed() {
 		g.PullImage(ctx) // a gateway may be needed
 	}
-	ctx, unlock, err := Lock(ctx, g.home)
+	ctx, unlock, err := Lock(ctx, g.files.Gateway)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 	if len(routes) > 0 {
 		g.PullImage(ctx)
 	}
-	ctx, unlock, err := Lock(ctx, g.home)
+	ctx, unlock, err := Lock(ctx, g.files.Gateway)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -200,20 +200,20 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 	if _, err := g.Check(ctx, rel, rs); err != nil {
 		return nil, nil, err
 	}
-	before, err := os.ReadFile(exposeFile(g.home, rel))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	before, err := g.files.Gateway.ReadExpose(rel)
+	if err != nil {
 		return nil, nil, err
 	}
 	undo = func(ctx context.Context) error {
-		ctx, unlock, err := Lock(ctx, g.home)
+		ctx, unlock, err := Lock(ctx, g.files.Gateway)
 		if err != nil {
 			return err
 		}
 		defer unlock()
 		if before == nil {
-			err = os.Remove(exposeFile(g.home, rel))
+			err = g.files.Gateway.WriteExpose(rel, nil)
 		} else {
-			err = writeFile(exposeFile(g.home, rel), before)
+			err = g.files.Gateway.WriteExpose(rel, before)
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -221,7 +221,7 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 		_, err = g.syncLocked(ctx, "")
 		return err
 	}
-	if err := writeExpose(g.home, rel, proxy, routes); err != nil {
+	if err := g.writeExpose(rel, proxy, routes); err != nil {
 		return nil, nil, err
 	}
 	targets, err = g.syncLocked(ctx, rel)
@@ -250,7 +250,7 @@ func (g *Gateway) Current(ctx context.Context) (string, error) {
 	if len(gws) == 0 {
 		return "", fmt.Errorf("gateway %w", ports.ErrNotFound)
 	}
-	want := request(g.host.Proxies, Dir(g.home)).Name
+	want := request(g.host.Proxies, g.files.Gateway.Dir()).Name
 	if i := slices.IndexFunc(gws, func(o ports.Object) bool { return o.Name == want }); i >= 0 {
 		return gws[i].Name, nil
 	}
@@ -258,12 +258,12 @@ func (g *Gateway) Current(ctx context.Context) (string, error) {
 }
 
 func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error) {
-	rt, home := g.rt, g.home
+	rt := g.rt
 	targets, err := g.targetsOf(ctx, self)
 	if err != nil {
 		return nil, err
 	}
-	dir := Dir(home)
+	dir := g.files.Gateway.Dir()
 	exposed := slices.ContainsFunc(targets, func(t Target) bool { return len(t.Routes) > 0 })
 	gws, err := gateways(ctx, rt)
 	if err != nil {
@@ -276,7 +276,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 			continue
 		}
 		if !exposed {
-			return nil, os.RemoveAll(dir)
+			return nil, g.files.Gateway.RemoveDir(dir)
 		}
 		other, _, _ := strings.Cut(o.Labels[labelSource], " ")
 		return nil, fmt.Errorf("%w: the host gateway %s is the one of the karga-server with its state in %s; one karga-server runs per host",
@@ -288,9 +288,9 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 				return nil, err
 			}
 		}
-		return nil, os.RemoveAll(dir)
+		return nil, g.files.Gateway.RemoveDir(dir)
 	}
-	settings, err := ReadSettings(home)
+	settings, err := ReadSettings(g.files.Settings)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +331,7 @@ func (g *Gateway) targetsOf(ctx context.Context, self string) ([]Target, error) 
 		return nil, err
 	}
 	for i := range targets {
-		if err := readableCerts(targets[i]); err != nil {
+		if err := g.readableCerts(targets[i]); err != nil {
 			if targets[i].Release == self {
 				return nil, err
 			}
@@ -345,10 +345,10 @@ func (g *Gateway) targetsOf(ctx context.Context, self string) ([]Target, error) 
 // writeConfig writes the gateway's configuration and certificates into dir. Certificates go first:
 // a listener referencing a missing file would be rejected.
 func (g *Gateway) writeConfig(ctx context.Context, dir string, settings hostgateway.Settings, targets []Target) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := g.files.Gateway.MakeDir(dir); err != nil {
 		return err
 	}
-	if err := syncCerts(dir, targets, false); err != nil {
+	if err := g.syncCerts(dir, targets, false); err != nil {
 		return err
 	}
 	cfg := buildConfig(settings, targets, g.host.Proxies.Container().MountPath)
@@ -357,7 +357,7 @@ func (g *Gateway) writeConfig(ctx context.Context, dir string, settings hostgate
 	if err := g.host.Proxies.Write(ctx, dir, cfg); err != nil {
 		return err
 	}
-	return syncCerts(dir, targets, true)
+	return g.syncCerts(dir, targets, true)
 }
 
 // create creates the gateway container want, with its own Envoy instance of the gateway's directory.
@@ -365,7 +365,7 @@ func (g *Gateway) create(ctx context.Context, want ports.WorkloadRequest) error 
 	if err := g.rt.EnsureImage(ctx, g.host.Proxies.Container().Image, "if-not-present", nil); err != nil {
 		return err
 	}
-	if err := g.host.Proxies.WriteInstance(Dir(g.home), instance(want.Name), "gateway", 0o666); err != nil {
+	if err := g.host.Proxies.WriteInstance(g.files.Gateway.Dir(), instance(want.Name), "gateway", 0o666); err != nil {
 		return err
 	}
 	return g.rt.CreateWorkload(ctx, want)
@@ -376,17 +376,17 @@ func (g *Gateway) create(ctx context.Context, want ports.WorkloadRequest) error 
 // accepting, its connections finish, and it goes. A new gateway (not have) that does not get ready
 // is removed.
 func (g *Gateway) handOver(ctx context.Context, settings hostgateway.Settings, targets []Target, name string, have bool, old []string) error {
-	rt, home := g.rt, g.home
+	rt := g.rt
 	all := Want(settings, targets, func(t Target) bool { return len(t.Routes) > 0 })
-	if err := g.host.Proxies.WaitReady(ctx, adminDir(home, name), all, proxyops.ProxyReadyTimeout); err != nil {
+	if err := g.host.Proxies.WaitReady(ctx, g.adminDir(name), all, proxyops.ProxyReadyTimeout); err != nil {
 		if !have {
-			err = errors.Join(err, removeGateway(ctx, rt, home, name))
+			err = errors.Join(err, g.removeGateway(ctx, rt, name))
 		}
 		return err
 	}
 	for _, o := range old {
-		_, _ = g.host.Proxies.Drain(ctx, adminDir(home, o), false, proxyops.ProxyDrainTimeout) // a gone one is drained
-		if err := removeGateway(ctx, rt, home, o); err != nil {
+		_, _ = g.host.Proxies.Drain(ctx, g.adminDir(o), false, proxyops.ProxyDrainTimeout) // a gone one is drained
+		if err := g.removeGateway(ctx, rt, o); err != nil {
 			return err
 		}
 	}
@@ -394,17 +394,17 @@ func (g *Gateway) handOver(ctx context.Context, settings hostgateway.Settings, t
 }
 
 // removeGateway deletes a gateway container and its instance directory.
-func removeGateway(ctx context.Context, rt Runtime, home, name string) error {
+func (g *Gateway) removeGateway(ctx context.Context, rt Runtime, name string) error {
 	if err := proxyops.RemoveWorkload(ctx, rt, name); err != nil && !errors.Is(err, ports.ErrNotFound) {
 		return err
 	}
-	return os.RemoveAll(filepath.Join(Dir(home), instance(name)))
+	return g.files.Gateway.RemoveDir(filepath.Join(g.files.Gateway.Dir(), instance(name)))
 }
 
 // Wait waits until the gateway routes to every exposed port of release rel ("": of every release).
 func (g *Gateway) Wait(ctx context.Context, rel string, targets []Target) error {
-	h, home := g.host, g.home
-	settings, err := ReadSettings(home)
+	h := g.host
+	settings, err := ReadSettings(g.files.Settings)
 	if err != nil {
 		return err
 	}
@@ -416,7 +416,7 @@ func (g *Gateway) Wait(ctx context.Context, rel string, targets []Target) error 
 	if err != nil {
 		return err
 	}
-	return h.Proxies.WaitReady(ctx, adminDir(home, name), want, proxyops.ProxyReadyTimeout)
+	return h.Proxies.WaitReady(ctx, g.adminDir(name), want, proxyops.ProxyReadyTimeout)
 }
 
 // State is the health of the host gateway.
@@ -436,8 +436,8 @@ type State struct {
 
 // Health reads the gateway container and Envoy's admin API.
 func (g *Gateway) Health(ctx context.Context) (State, error) {
-	rt, h, home := g.rt, g.host, g.home
-	settings, rev, err := RevisionSettings(home, 0)
+	rt, h := g.rt, g.host
+	settings, rev, err := g.files.Settings.Settings(0)
 	if err != nil {
 		return State{}, err
 	}
@@ -458,11 +458,11 @@ func (g *Gateway) Health(ctx context.Context) (State, error) {
 	if src := ws.Labels[labelSource]; strings.Contains(src, " ") {
 		st.Image = src[strings.LastIndex(src, " ")+1:]
 	}
-	if st.Ready, err = h.Proxies.Live(ctx, adminDir(home, name)); err != nil {
+	if st.Ready, err = h.Proxies.Live(ctx, g.adminDir(name)); err != nil {
 		st.Error = err.Error()
 		return st, nil
 	}
-	st.Version, _ = h.Proxies.Version(ctx, adminDir(home, name))
+	st.Version, _ = h.Proxies.Version(ctx, g.adminDir(name))
 	return st, nil
 }
 
@@ -477,8 +477,7 @@ type Exposed struct {
 
 // Routes lists what the gateway serves, as computed from the release proxies.
 func (g *Gateway) Routes(ctx context.Context) ([]Exposed, error) {
-	home := g.home
-	settings, err := ReadSettings(home)
+	settings, err := ReadSettings(g.files.Settings)
 	if err != nil {
 		return nil, err
 	}

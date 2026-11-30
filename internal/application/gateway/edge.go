@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 
 	"go.yaml.in/yaml/v3"
 
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -49,42 +47,37 @@ type edgeState struct {
 	Releases map[string][]string `yaml:"releases,omitempty"`
 }
 
-func edgePath(home string) string { return homedir.Layout(home).Edge() }
-
-func readEdge(home string) (edgeState, error) {
+func readEdge(files ports.GatewayFiles) (edgeState, error) {
 	var s edgeState
-	data, err := os.ReadFile(edgePath(home))
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	data, err := files.ReadEdge()
+	if err != nil || data == nil {
 		return s, err
 	}
 	if err := yaml.Unmarshal(data, &s); err != nil {
-		return s, fmt.Errorf("%s: %w", edgePath(home), err)
+		return s, fmt.Errorf("edge addresses: %w", err)
 	}
 	return s, nil
 }
 
-func writeEdge(home string, s edgeState) error {
+func writeEdge(files ports.GatewayFiles, s edgeState) error {
 	data, err := yaml.Marshal(s)
 	if err != nil {
 		return err
 	}
-	return writeFile(edgePath(home), data)
+	return files.WriteEdge(data)
 }
 
 // EdgeIP returns the edge address for a new proxy of release rel: of the release's pair, the one
 // avoid (the address of the proxy it replaces, if any) does not hold. A release gets its pair the
 // first time: the next two free addresses after the last pair given, so an address left by a
 // release is not given again for long.
-func EdgeIP(ctx context.Context, rt EdgeRuntime, home, subnet, rel, avoid string) (string, error) {
-	ctx, unlock, err := Lock(ctx, home)
+func EdgeIP(ctx context.Context, rt EdgeRuntime, files ports.GatewayFiles, subnet, rel, avoid string) (string, error) {
+	ctx, unlock, err := Lock(ctx, files)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	s, err := readEdge(home)
+	s, err := readEdge(files)
 	if err != nil {
 		return "", err
 	}
@@ -97,7 +90,7 @@ func EdgeIP(ctx context.Context, rt EdgeRuntime, home, subnet, rel, avoid string
 			s.Releases = map[string][]string{}
 		}
 		s.Releases[rel] = pair
-		if err := writeEdge(home, s); err != nil {
+		if err := writeEdge(files, s); err != nil {
 			return "", err
 		}
 	}
@@ -108,18 +101,18 @@ func EdgeIP(ctx context.Context, rt EdgeRuntime, home, subnet, rel, avoid string
 }
 
 // ReleaseEdge forgets the pair of a release that has no proxy any more.
-func ReleaseEdge(ctx context.Context, home, rel string) error {
-	_, unlock, err := Lock(ctx, home)
+func ReleaseEdge(ctx context.Context, files ports.GatewayFiles, rel string) error {
+	_, unlock, err := Lock(ctx, files)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	s, err := readEdge(home)
+	s, err := readEdge(files)
 	if err != nil || s.Releases[rel] == nil {
 		return err
 	}
 	delete(s.Releases, rel)
-	return writeEdge(home, s)
+	return writeEdge(files, s)
 }
 
 // allocatePair takes the next two free addresses of subnet from s.Next on (wrapping), leaving out

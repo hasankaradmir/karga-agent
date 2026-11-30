@@ -49,7 +49,7 @@ func (e *Env) workloadRequest(rel, name, container string, s *resource.WorkloadS
 			if !ok {
 				return wr, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", ef.Name, ef.Secret)
 			}
-			v, err := e.files.ReadMounted(dir, ef.Key)
+			v, err := e.files.Releases.ReadMounted(dir, ef.Key)
 			if err != nil {
 				return wr, fmt.Errorf("environmentFrom %s: %w", ef.Name, err)
 			}

@@ -17,7 +17,7 @@ import (
 // already holds. It binds a listener nobody uses yet once, to see that no other process holds it.
 // What it cannot check, but does not stop a deployment, it returns as warnings.
 func (g *Gateway) Check(ctx context.Context, rel string, rs []resource.Resource) (warnings []string, err error) {
-	settings, err := ReadSettings(g.home)
+	settings, err := ReadSettings(g.files.Settings)
 	if err != nil {
 		return nil, err
 	}

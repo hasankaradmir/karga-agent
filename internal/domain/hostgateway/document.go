@@ -3,6 +3,7 @@ package hostgateway
 import (
 	"bytes"
 	"fmt"
+	"time"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 	"go.yaml.in/yaml/v3"
@@ -59,3 +60,15 @@ func Document(s Settings) []byte {
 	data, _ := yaml.Marshal(document{APIVersion: DocumentAPIVersion, Kind: DocumentKind, Spec: s}) // plain structs
 	return data
 }
+
+// SettingsRevision is one applied revision of the settings: when, by whom, from what ("apply",
+// "edit", "rollback 3").
+type SettingsRevision struct {
+	Revision int       `yaml:"revision"`
+	Time     time.Time `yaml:"time"`
+	Actor    string    `yaml:"actor,omitempty"`
+	Source   string    `yaml:"source"`
+}
+
+// KeepRevisions is how many settings revisions are kept.
+const KeepRevisions = 10

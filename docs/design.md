@@ -104,7 +104,7 @@ internal/domain/fault           the error kinds the domain returns (ports.ErrInv
 internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,
                                 the release proxy's spec (planning.Make; no runtime, no files)
 internal/ports                  Runtime, StateStore, ProxyControl and HostNet; the file ports (KeyStore,
-                                ReleaseFiles); contract suites
+                                ReleaseFiles, GatewayFiles, GatewaySettings); contract suites
 internal/adapters/socketapi     the API on the unix socket: maps karga-sdk/api to the release service,
                                 the errors' kinds, each request's actor and agent
 internal/adapters/{docker,filestore,envoy,hostnet,homefs}  the ports' implementations (homefs: the

@@ -37,7 +37,7 @@ type fakeProxies struct {
 }
 
 func (f *fakeProxies) kind(dir string) string {
-	if dir == gateway.Dir(f.home) || filepath.Dir(dir) == gateway.Dir(f.home) { // the gateway's, or an instance's
+	if dir == (homefs.Gateway{Home: f.home}).Dir() || filepath.Dir(dir) == (homefs.Gateway{Home: f.home}).Dir() { // the gateway's, or an instance's
 		return "gateway"
 	}
 	return "proxy"
@@ -85,7 +85,7 @@ func newProxyRequest(t *testing.T) (*request, *fakeProxies) {
 	t.Helper()
 	withProxySupport(t, true)
 	r := newRequest(t, freePort(t))
-	if err := gateway.WriteSettings(r.home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "pg", Port: freePort(t), Protocol: hostgateway.ProtocolTCP}}}); err != nil {
+	if err := writeSettings(r.home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "pg", Port: freePort(t), Protocol: hostgateway.ProtocolTCP}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.req.Resources = exposedManifest(r.port())
@@ -178,7 +178,7 @@ func TestProxyAndGatewayInstall(t *testing.T) {
 	before(t, c, "WaitReady:proxy:karga-redis-r1", "Write:gateway:"+upstream(t, proxy, port))
 	before(t, c, "Write:gateway:", "CreateWorkload:"+gateway.ContainerName)
 	before(t, c, "StartWorkload:"+gateway.ContainerName, "WaitReady:gateway:"+upstream(t, proxy, port))
-	cfgEps, _ := testHost.Proxies.Endpoints(gateway.Dir(r.home))
+	cfgEps, _ := testHost.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir())
 	if cfgEps[gateway.Cluster("cache", "redis", port)] != upstream(t, proxy, port) {
 		t.Fatalf("gateway endpoints: %v", cfgEps)
 	}
@@ -336,7 +336,7 @@ func TestGatewayGoesWithTheLastRelease(t *testing.T) {
 	if _, ok := r.rt.Lookup(gateway.ContainerName); ok {
 		t.Fatal("gateway still exists")
 	}
-	if eps, _ := testHost.Proxies.Endpoints(gateway.Dir(r.home)); len(eps) != 0 {
+	if eps, _ := testHost.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir()); len(eps) != 0 {
 		t.Fatalf("gateway config left: %v", eps)
 	}
 }
