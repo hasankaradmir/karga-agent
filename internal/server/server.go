@@ -19,7 +19,9 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 
 	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
 
@@ -83,7 +85,7 @@ func classify(err error) error {
 		return conflict(api.ReasonPortInUse)
 	case errors.Is(err, ports.ErrConflict):
 		return api.ErrConflict
-	case errors.Is(err, releases.ErrNotReady):
+	case errors.Is(err, volumes.ErrNotReady):
 		return api.ErrNotReady
 	case errors.Is(err, ports.ErrUnavailable):
 		return api.ErrUnavailable
@@ -220,11 +222,11 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 	apiHandler := apiserver.New(NewBackend(s.svc, streams), version.Current().Version, apiserver.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Classify: classify, Redact: s.mask})
 	// The client is named in the operations log (its User-Agent).
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		apiHandler.ServeHTTP(w, r.WithContext(releases.WithAgent(r.Context(), r.UserAgent())))
+		apiHandler.ServeHTTP(w, r.WithContext(journal.WithAgent(r.Context(), r.UserAgent())))
 	})
 	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second,
 		// Operations record the user of the client process.
-		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return releases.WithActor(ctx, peerUser(c)) }}
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return journal.WithActor(ctx, peerUser(c)) }}
 	// Secret values are masked in the log from the start, not only once a release is applied again.
 	s.svc.RegisterSecrets(ctx)
 	// Operations a stopped karga-server left running are resumed in the background: Resume holds

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -31,23 +32,23 @@ func (e *env) crashWith(op string, revision int, status release.Status, opts rel
 		rel.CurrentRevision = revision - 1
 	}
 	rel.Status = status
-	if err := e.svc.store.SaveRelease(ctx, rel); err != nil {
+	if err := e.svc.Store.SaveRelease(ctx, rel); err != nil {
 		e.t.Fatal(err)
 	}
-	if _, err := e.svc.store.GetRevision(ctx, "cache", revision); err == nil {
-		if err := e.svc.store.UpdateRevisionStatus(ctx, "cache", revision, release.RevisionPending, "Upgrade complete"); err != nil {
+	if _, err := e.svc.Store.GetRevision(ctx, "cache", revision); err == nil {
+		if err := e.svc.Store.UpdateRevisionStatus(ctx, "cache", revision, release.RevisionPending, "Upgrade complete"); err != nil {
 			e.t.Fatal(err)
 		}
 	}
-	if _, err := e.svc.store.BeginOperation(ctx, release.Operation{Release: "cache", Type: op, Revision: revision,
-		Status: release.OperationRunning, PID: 1 << 22, Hostname: e.svc.hostname, Options: opts, StartedAt: e.svc.now()}, nil); err != nil {
+	if _, err := e.svc.Store.BeginOperation(ctx, release.Operation{Release: "cache", Type: op, Revision: revision,
+		Status: release.OperationRunning, PID: 1 << 22, Hostname: e.svc.Hostname, Options: opts, StartedAt: e.svc.Now()}, nil); err != nil {
 		e.t.Fatal(err)
 	}
 }
 
 func (e *env) lastOps(n int) []release.Operation {
 	e.t.Helper()
-	ops, err := e.svc.store.ListOperations(context.Background(), "cache", 0, n)
+	ops, err := e.svc.Store.ListOperations(context.Background(), "cache", 0, n)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -72,13 +73,13 @@ func TestResumeFinishesAnInterruptedUpgrade(t *testing.T) {
 	}
 	ops := e.lastOps(2)
 	if ops[0].Type != ResumeOperation || ops[0].Status != release.OperationSucceeded || ops[1].Status != release.OperationAborted ||
-		ops[0].Actor != ServerActor {
+		ops[0].Actor != journal.ServerActor {
 		t.Fatalf("operations: %+v", ops)
 	}
-	if rev := must[release.Revision](t)(e.svc.store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionDeployed {
+	if rev := must[release.Revision](t)(e.svc.Store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionDeployed {
 		t.Fatalf("revision: %+v", rev)
 	}
-	revs := must[[]release.Revision](t)(e.svc.store.ListRevisions(context.Background(), "cache"))
+	revs := must[[]release.Revision](t)(e.svc.Store.ListRevisions(context.Background(), "cache"))
 	if len(revs) != 2 {
 		t.Fatalf("resume recorded a new revision: %d", len(revs))
 	}
@@ -101,7 +102,7 @@ func TestResumedUpgradeFailingWithoutChangeKeepsDeployed(t *testing.T) {
 	if r.Status != release.StatusDeployed || r.CurrentRevision != 1 || r.Unreconcilable() != "" {
 		t.Fatalf("release: %+v", r)
 	}
-	if rev := must[release.Revision](t)(e.svc.store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionFailed {
+	if rev := must[release.Revision](t)(e.svc.Store.GetRevision(context.Background(), "cache", 2)); rev.Status != release.RevisionFailed {
 		t.Fatalf("revision: %+v", rev)
 	}
 }
@@ -119,7 +120,7 @@ func TestResumedUpgradeOfAFailedReleaseStaysFailed(t *testing.T) {
 	e.crash("upgrade", 3, release.StatusUpgrading)
 	rel := e.release() // revision 2 failed: 1 is still the current one
 	rel.CurrentRevision = 1
-	if err := e.svc.store.SaveRelease(context.Background(), rel); err != nil {
+	if err := e.svc.Store.SaveRelease(context.Background(), rel); err != nil {
 		t.Fatal(err)
 	}
 	delete(e.rt.Workloads, e.rt.Name("cache-redis"))
@@ -164,7 +165,7 @@ func TestResumeClosesAnUninstallWhoseReleaseIsGone(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	e.crash("uninstall", 1, release.StatusUninstalling)
-	if err := e.svc.store.DeleteRelease(ctx, "cache"); err != nil {
+	if err := e.svc.Store.DeleteRelease(ctx, "cache"); err != nil {
 		t.Fatal(err)
 	}
 	<-e.svc.Recovery.Resume(ctx)
@@ -186,7 +187,7 @@ func TestResumeKeepsHistoryMax(t *testing.T) {
 	e.crashWith("upgrade", 3, release.StatusUpgrading, release.Options{HistoryMax: &keep})
 	<-e.svc.Recovery.Resume(context.Background())
 	// The default (10) would keep all 3; 1 prunes to the current one and what is still in use.
-	if revs := must[[]release.Revision](t)(e.svc.store.ListRevisions(context.Background(), "cache")); len(revs) == 3 {
+	if revs := must[[]release.Revision](t)(e.svc.Store.ListRevisions(context.Background(), "cache")); len(revs) == 3 {
 		t.Fatalf("kept all %d revisions: the request's --history-max was not used", len(revs))
 	}
 }
@@ -217,14 +218,14 @@ func TestResumeAbortsOtherOperationsAndUninstallsAgain(t *testing.T) {
 	must[*Result](t)(e.install())
 	e.crashWith("uninstall", 2, release.StatusUninstalling, release.Options{})
 	<-e.svc.Recovery.Resume(context.Background())
-	if _, err := e.svc.store.GetRelease(context.Background(), "cache"); err == nil {
+	if _, err := e.svc.Store.GetRelease(context.Background(), "cache"); err == nil {
 		t.Fatal("release kept by an uninstall without --keep-history")
 	}
 }
 
 func TestOperationsRecordTheirUser(t *testing.T) {
 	e := newEnv(t)
-	ctx := WithActor(context.Background(), "alice")
+	ctx := journal.WithActor(context.Background(), "alice")
 	must[*Result](t)(e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "cache", Package: redisPkg, Values: e.opts()}, nil))
 	if op := e.lastOps(1)[0]; op.Actor != "alice" {
 		t.Fatalf("actor: %+v", op)
@@ -245,7 +246,7 @@ func TestResumeWaitsForTheRuntime(t *testing.T) {
 
 	done := e.svc.Recovery.Resume(context.Background())
 	// The release is held: a command waits for its resume instead of meeting it interrupted.
-	if _, err := e.svc.locks.tryLock("cache"); !errors.Is(err, ErrLocked) {
+	if _, err := e.svc.Locks.TryLock("cache"); !errors.Is(err, ErrLocked) {
 		t.Fatalf("the release was not held while it waits to be resumed: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond) // a few failed tries

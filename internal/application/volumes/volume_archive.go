@@ -1,6 +1,6 @@
 // The volume backup format and reading and writing it.
 
-package releases
+package volumes
 
 import (
 	"archive/tar"
@@ -34,12 +34,12 @@ type BackupManifest struct {
 }
 
 // write copies the volume, through the workload src that mounts it, to w as a backup archive.
-func (s *Volumes) write(ctx context.Context, req VolumeBackupRequest, src mounter, w io.Writer) error {
+func (s *Service) write(ctx context.Context, req VolumeBackupRequest, src mounter, w io.Writer) error {
 	rt := s.rt
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
-	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.path, Created: s.now().UTC()})
-	if err := tw.WriteHeader(&tar.Header{Name: backupManifest, Mode: 0o600, Size: int64(len(man)), ModTime: s.now()}); err != nil {
+	man, _ := yaml.Marshal(BackupManifest{Release: req.Release, Volume: req.Volume, MountPath: src.path, Created: s.Now().UTC()})
+	if err := tw.WriteHeader(&tar.Header{Name: backupManifest, Mode: 0o600, Size: int64(len(man)), ModTime: s.Now()}); err != nil {
 		return err
 	}
 	if _, err := tw.Write(man); err != nil {
@@ -61,7 +61,7 @@ func (s *Volumes) write(ctx context.Context, req VolumeBackupRequest, src mounte
 }
 
 // checkBackup refuses a file that is not a karga volume backup, or one of another volume without Force.
-func (s *Volumes) checkBackup(in restoreInput) error {
+func (s *Service) checkBackup(in restoreInput) error {
 	f, err := os.Open(in.From)
 	if err != nil {
 		return err
@@ -108,7 +108,7 @@ func openBackup(r io.Reader, name string) (BackupManifest, *tar.Reader, error) {
 
 // importBackup writes the backup's files into the volume, through dst (stopped or created). It
 // writes at the mount itself, not its parent: that works with a read-only root filesystem too.
-func (s *Volumes) importBackup(ctx context.Context, in restoreInput, dst mounter) error {
+func (s *Service) importBackup(ctx context.Context, in restoreInput, dst mounter) error {
 	f, err := os.Open(in.From)
 	if err != nil {
 		return err

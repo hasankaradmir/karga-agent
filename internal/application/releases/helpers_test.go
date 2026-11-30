@@ -69,7 +69,7 @@ func (e *env) upgrade(sets ...string) (*Result, error) {
 
 func (e *env) release() release.Release {
 	e.t.Helper()
-	r, err := e.svc.store.GetRelease(context.Background(), "cache")
+	r, err := e.svc.Store.GetRelease(context.Background(), "cache")
 	if err != nil {
 		e.t.Fatal(err)
 	}

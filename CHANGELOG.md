@@ -5,6 +5,10 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Changed
+- A package a client sends is read in memory (at most 64 MiB) instead of a file under
+  `$KARGA_HOME/tmp`: a full disk no longer stops a deploy for want of room for the package.
+
 ### Removed
 - **API 5.0 (breaking):** the gateway settings change through documents only (D47).
   `Gateway.SetAccessLog`, `SetListen`, `AddListener`, `SetListenerOptions` and `RemoveListener` are
@@ -12,8 +16,9 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   of API 4 is refused with a message to upgrade it.
 
 ### Added
-- `WatchEvents` streams the operations (`karga events -f`): karga-server looks at them every half
-  second itself, instead of the client asking for up to 10000 every 2 seconds.
+- `WatchEvents` streams the operations (`karga events -f`) as karga-server records them: each one
+  when it begins and when it ends, at once, with no reading of the state while nothing happens (a
+  watcher that falls behind reads what it missed). It used to look at them every half second.
 - The operations log names the client that asked (`client=karga/0.2.0`, its User-Agent).
 - A gateway plan has a risk (the user must agree) when a listener starts to serve on an address other
   machines reach: `listener pg opens 192.0.2.1:5432 to other machines`. `karga gateway listener add`

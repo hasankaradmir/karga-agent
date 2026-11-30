@@ -58,10 +58,10 @@ func (s *Containers) logTargets(ctx context.Context, req LogsRequest) ([]logTarg
 		name, err := s.gw.Current(ctx)
 		return []logTarget{{"gateway", name}}, err
 	}
-	if _, err := s.store.GetRelease(ctx, req.Release); err != nil {
+	if _, err := s.Store.GetRelease(ctx, req.Release); err != nil {
 		return nil, err
 	}
-	applied, err := s.store.ListResources(ctx, req.Release)
+	applied, err := s.Store.ListResources(ctx, req.Release)
 	if err != nil {
 		return nil, err
 	}
@@ -142,10 +142,10 @@ func (p *prefixWriter) line(l []byte) error {
 
 // Exec runs a command in a running workload of a release and returns its exit code.
 func (s *Containers) Exec(ctx context.Context, rel, workload string, opts ports.ExecOptions) (int, error) {
-	if _, err := s.store.GetRelease(ctx, rel); err != nil {
+	if _, err := s.Store.GetRelease(ctx, rel); err != nil {
 		return -1, err
 	}
-	applied, err := s.store.ListResources(ctx, rel)
+	applied, err := s.Store.ListResources(ctx, rel)
 	if err != nil {
 		return -1, err
 	}

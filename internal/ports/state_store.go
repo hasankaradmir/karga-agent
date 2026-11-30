@@ -44,7 +44,8 @@ type StateStore interface {
 	// RunningOperations returns the running operation of every release, of releases that are gone
 	// too.
 	RunningOperations(ctx context.Context) ([]release.Operation, error)
-	// FinishOperation stores the final status, steps and error of an operation.
+	// FinishOperation stores the final status, steps and error of an operation, and when it ended:
+	// op.FinishedAt, or now when that is zero.
 	FinishOperation(ctx context.Context, op release.Operation) error
 	// SaveOperationSteps records progress so an interrupted operation shows how far it got.
 	SaveOperationSteps(ctx context.Context, rel string, id int64, steps []release.Step) error

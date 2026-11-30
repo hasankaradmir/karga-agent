@@ -2,26 +2,26 @@
 package releases
 
 import (
-	"errors"
 	"log/slog"
 	"os"
 	"time"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/application/events"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
 // Errors callers can check.
 var (
-	ErrLocked      = errors.New("another operation is running on this release")
-	ErrInterrupted = errors.New("a previous operation on this release was interrupted")
+	ErrLocked      = journal.ErrLocked
+	ErrInterrupted = journal.ErrInterrupted
 	ErrExists      = release.ErrExists
-	// ErrNotReady: the operation did its work, but workloads it started again did not get ready.
-	ErrNotReady = errors.New("not ready")
 )
 
 // DefaultHistoryMax is how many revisions are kept per release unless a request says otherwise (D13).
@@ -57,11 +57,12 @@ type Service struct {
 	// Containers reach into a release's containers: logs and exec.
 	Containers *Containers
 	// Volumes backs up and restores a release's volumes.
-	Volumes *Volumes
+	Volumes *volumes.Service
 	// Gateway reads and changes the host gateway.
 	Gateway *gatewaysettings.Service
 
 	*core
+	events *events.Broker
 }
 
 // Lifecycle changes releases.
@@ -75,7 +76,7 @@ type Repairs struct{ *core }
 type Recovery struct {
 	*core
 	life *Lifecycle
-	vols *Volumes
+	vols *volumes.Service
 }
 
 // Reads reads releases; it changes nothing.
@@ -84,20 +85,15 @@ type Reads struct{ *core }
 // Containers reach into a release's containers.
 type Containers struct{ *core }
 
-// Volumes copies volume data in and out.
-type Volumes struct{ *core }
-
 // core is what the faces share. It is set up by New and does not change after.
 type core struct {
-	journal
+	*journal.Journal
 	// env plans and applies deployments on this host; gw is the host gateway.
 	env    *deployment.Env
 	gw     *gateway.Gateway
 	rt     ports.Runtime
 	home   string
 	redact func(string) // registers secret values with the log redactor
-	// freeSpace is how many bytes can still be written below a directory (statfs; tests replace it).
-	freeSpace func(dir string) (uint64, error)
 	// notify is told the name of a release an install, upgrade or rollback changed.
 	notify func(name string)
 
@@ -142,16 +138,20 @@ func New(d Deps) (*Service, error) {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
 	env := deployment.NewEnv(d.Host, deployment.EnvConfig{Home: d.Home, DigestKey: key, Redact: d.Redact, AllowedCaps: d.AllowedCaps, Log: d.Log})
+	// Watchers get operations as stored: published below the masking, never with a secret in them.
+	broker := &events.Broker{}
+	d.Store = events.Publishing(d.Store, broker)
 	if d.Mask != nil {
 		d.Store = maskingStore{d.Store, d.Mask}
 	}
 	if d.Notify == nil {
 		d.Notify = func(string) {}
 	}
-	c := &core{journal: journal{store: d.Store, log: d.Log, now: time.Now, pid: os.Getpid(), hostname: hostname},
+	c := &core{Journal: &journal.Journal{Store: d.Store, Log: d.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname},
 		env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact,
-		freeSpace: freeSpace, notify: d.Notify}
-	life, vols := &Lifecycle{c}, &Volumes{c}
+		notify: d.Notify}
+	life := &Lifecycle{c}
+	vols := volumes.New(volumes.Deps{Journal: c.Journal, Runtime: c.rt, Env: c.env, Home: c.home, Redact: c.redact, Secrets: c})
 	return &Service{Lifecycle: life, Repairs: &Repairs{c}, Recovery: &Recovery{c, life, vols}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: vols,
-		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), core: c}, nil
+		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.Log, journal.ActorOf), core: c, events: broker}, nil
 }

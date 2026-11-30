@@ -1,8 +1,12 @@
 package releases
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,8 +18,14 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-server/internal/adapters/fakeruntime"
+	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
+	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-server/internal/infrastructure/hostnet"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -44,7 +54,7 @@ func TestDryRunTouchesNothing(t *testing.T) {
 	if err != nil || !res.DryRun || !changed(res.Plan) {
 		t.Fatalf("dry run: %+v %v", res, err)
 	}
-	if _, err := e.svc.store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
+	if _, err := e.svc.Store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("dry run created a release: %v", err)
 	}
 	if len(e.rt.Calls) != 1 || e.rt.Calls[0] != "Info:" { // reading runtime info is all it may do
@@ -71,7 +81,7 @@ func TestUpgradeFailRollback(t *testing.T) {
 	if rel.Status != release.StatusFailed || rel.CurrentRevision != 2 {
 		t.Fatalf("after failure: %+v", rel)
 	}
-	rev3 := must[release.Revision](t)(e.svc.store.GetRevision(context.Background(), "cache", 3))
+	rev3 := must[release.Revision](t)(e.svc.Store.GetRevision(context.Background(), "cache", 3))
 	if rev3.Status != release.RevisionFailed || !strings.Contains(rev3.Description, "unhealthy") {
 		t.Fatalf("revision 3: %+v", rev3)
 	}
@@ -141,8 +151,8 @@ func TestInterruptedOperation(t *testing.T) {
 	must[*Result](t)(e.install())
 	begin := func(pid int) {
 		t.Helper()
-		if _, err := e.svc.store.BeginOperation(ctx, release.Operation{Release: "cache", Type: "upgrade", Revision: 2,
-			PID: pid, Hostname: e.svc.hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
+		if _, err := e.svc.Store.BeginOperation(ctx, release.Operation{Release: "cache", Type: "upgrade", Revision: 2,
+			PID: pid, Hostname: e.svc.Hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -224,7 +234,7 @@ func TestUninstall(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache", DeleteVolumes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.store.GetRelease(ctx, "cache"); !errors.Is(err, ports.ErrNotFound) {
+	if _, err := e.svc.Store.GetRelease(ctx, "cache"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("release should be gone: %v", err)
 	}
 	if len(e.rt.Volumes) != 0 {
@@ -246,7 +256,7 @@ func TestManifestAndStatus(t *testing.T) {
 			t.Fatalf("manifest secret: %v", s.Values)
 		}
 	}
-	rev := must[release.Revision](t)(e.svc.store.GetRevision(ctx, "db", 1))
+	rev := must[release.Revision](t)(e.svc.Store.GetRevision(ctx, "db", 1))
 	if strings.Contains(string(rev.Manifest), "hunter2") {
 		t.Fatal("stored manifest contains the secret")
 	}
@@ -299,11 +309,11 @@ func TestReplaceUpgradeAndNonDisruptiveFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "revision 2 is still serving") {
 		t.Fatalf("failed replace: %v", err)
 	}
-	r := must[release.Release](t)(e.svc.store.GetRelease(ctx, "site"))
+	r := must[release.Release](t)(e.svc.Store.GetRelease(ctx, "site"))
 	if r.Status != release.StatusDeployed || r.CurrentRevision != 2 {
 		t.Fatalf("release after failed replace: %+v", r)
 	}
-	if rev := must[release.Revision](t)(e.svc.store.GetRevision(ctx, "site", 3)); rev.Status != release.RevisionFailed {
+	if rev := must[release.Revision](t)(e.svc.Store.GetRevision(ctx, "site", 3)); rev.Status != release.RevisionFailed {
 		t.Fatalf("revision 3: %+v", rev)
 	}
 	// The failed new container is kept stopped next to it.
@@ -365,7 +375,7 @@ func TestWriteOnlyValuesNotStored(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "db", Package: pgPkg, Values: pg("database.password=hunter2")}, nil); err != nil {
 		t.Fatal(err)
 	}
-	rev := must[release.Revision](t)(e.svc.store.GetRevision(ctx, "db", 1))
+	rev := must[release.Revision](t)(e.svc.Store.GetRevision(ctx, "db", 1))
 	for _, v := range []map[string]any{rev.Values, rev.ValuesAll} {
 		if v["database"].(map[string]any)["password"] != "<redacted>" {
 			t.Fatalf("stored values: %#v", v)
@@ -410,7 +420,7 @@ func TestStateKeyAndKeyedDigests(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 || info.Size() != 32 {
 		t.Fatalf("state key: %v %v", info, err)
 	}
-	rev, err := e.svc.store.GetRevision(ctx, "cache", 1)
+	rev, err := e.svc.Store.GetRevision(ctx, "cache", 1)
 	if err != nil || !strings.HasPrefix(rev.ValuesDigest, "hmac-sha256:") {
 		t.Fatalf("values digest not keyed: %q %v", rev.ValuesDigest, err)
 	}
@@ -455,7 +465,7 @@ func TestFailedInstallLeavesNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "nothing was installed") {
 		t.Fatalf("install: %v", err)
 	}
-	if _, err := e.svc.store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
+	if _, err := e.svc.Store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("failed install left a release: %v", err)
 	}
 	// Its Config and Secret files were written before the image pull failed; they go too.
@@ -542,7 +552,7 @@ func TestUpgradeDeletingVolumeNeedsFlag(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Upgrade(ctx, without, nil); err == nil || !strings.Contains(err.Error(), "deletes volume scratch and its data") {
 		t.Fatalf("upgrade without --delete-volumes: %v", err)
 	}
-	if rel := must[release.Release](t)(e.svc.store.GetRelease(ctx, "s")); rel.CurrentRevision != 1 {
+	if rel := must[release.Release](t)(e.svc.Store.GetRelease(ctx, "s")); rel.CurrentRevision != 1 {
 		t.Fatalf("refused upgrade changed the release: %+v", rel)
 	}
 	if _, ok := e.rt.Volumes["s-scratch"]; !ok {
@@ -564,7 +574,7 @@ func TestDeletedVolumeLosesItsRestorePoint(t *testing.T) {
 	ctx := context.Background()
 	pkgDir := scratchPkg(t)
 	must[*Result](t)(e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "s", Package: pkgDir}, nil))
-	point, other := restorePointPath(e.svc.home, "s", "scratch"), restorePointPath(e.svc.home, "s", "kept")
+	point, other := volumes.RestorePointPath(e.svc.home, "s", "scratch"), volumes.RestorePointPath(e.svc.home, "s", "kept")
 	for _, p := range []string{point, other} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -619,32 +629,6 @@ func TestConcurrentUpgradesSerialize(t *testing.T) {
 	}
 }
 
-// A user's command waits for the release; giving up waiting does not take it.
-func TestLockHonoursContext(t *testing.T) {
-	e := newEnv(t)
-	unlock, err := e.svc.locks.lock(context.Background(), "cache")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.svc.locks.tryLock("cache"); !errors.Is(err, ErrLocked) {
-		t.Fatalf("try: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := e.svc.locks.lock(ctx, "cache"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("wait: %v", err)
-	}
-	unlock()
-	again, err := e.svc.locks.tryLock("cache")
-	if err != nil {
-		t.Fatalf("after unlock: %v", err)
-	}
-	again()
-	if n := len(e.svc.locks.busy); n != 0 {
-		t.Fatalf("%d lock entries left for releases nobody holds", n)
-	}
-}
-
 // A restarted server masks the Secret values of the releases it has before applying any of them.
 func TestRegisterSecretsAfterRestart(t *testing.T) {
 	e := newEnv(t)
@@ -654,7 +638,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -692,7 +676,7 @@ func TestRegisterSecretsOfAFailedRevision(t *testing.T) {
 		t.Fatal("upgrade did not fail")
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
+	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Home: e.svc.home,
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -742,13 +726,13 @@ spec:
 func TestLockWaitEndsWithTheClient(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
-	unlock, err := e.svc.locks.lock(context.Background(), "cache")
+	unlock, err := e.svc.Locks.Lock(context.Background(), "cache")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
 	client, cancel := context.WithCancel(context.Background())
-	ctx := WithWait(context.WithoutCancel(client), client)
+	ctx := journal.WithWait(context.WithoutCancel(client), client)
 	done := make(chan error, 1)
 	go func() {
 		_, err := e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: common(), Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.2")}, nil)
@@ -895,7 +879,7 @@ func TestUpgradeWithoutChangesIsNoRevision(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	must[*Result](t)(e.install())
-	revisions := func() int { return len(must[[]release.Revision](t)(e.svc.store.ListRevisions(ctx, "cache"))) }
+	revisions := func() int { return len(must[[]release.Revision](t)(e.svc.Store.ListRevisions(ctx, "cache"))) }
 
 	res := must[*Result](t)(e.upgrade())
 	if !res.NoOp || res.Revision != 1 || revisions() != 1 {
@@ -914,5 +898,91 @@ func TestUpgradeWithoutChangesIsNoRevision(t *testing.T) {
 		Name: "cache", Package: redisPkg, Values: e.opts()}, nil))
 	if res.NoOp || res.Revision != 3 {
 		t.Fatalf("forced upgrade: %+v", res)
+	}
+}
+
+// A package a client sent is read from memory: the same package as from its directory, so the
+// same digest, and installing it again is a no-op.
+func TestInstallFromArchive(t *testing.T) {
+	e := newEnv(t)
+	tgz := tgzOf(t, redisPkg)
+	req := InstallRequest{CommonOptions: common(), Name: "cache", Archive: tgz, Values: e.opts()}
+	res := must[*Result](t)(e.svc.Lifecycle.Install(context.Background(), req, nil))
+	if res.Revision != 1 || res.NoOp {
+		t.Fatalf("install: %+v", res)
+	}
+	if res := must[*Result](t)(e.install()); !res.NoOp {
+		t.Fatalf("the directory is not the package the archive was: %+v", res)
+	}
+	req.Archive = []byte("not gzip")
+	if _, err := e.svc.Lifecycle.Install(context.Background(), req, nil); !errors.Is(err, ports.ErrInvalid) {
+		t.Fatalf("a broken archive: %v", err)
+	}
+}
+
+// tgzOf packs the package directory dir as a client sends it.
+func tgzOf(t *testing.T, dir string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	// The archive holds the package under one top-level directory, as karga package does.
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		hdr := &tar.Header{Name: "pkg/" + filepath.ToSlash(rel), Mode: 0o644, Size: int64(len(data))}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		_, err = tw.Write(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// A watcher gets an operation as it is stored: masked, never with a secret value in its error.
+func TestWatchSeesMaskedOperations(t *testing.T) {
+	home := t.TempDir()
+	store, err := filestore.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	rt := fakeruntime.New().WithGateway()
+	host := &proxyops.Host{Proxies: fakeruntime.Proxies{}, Net: hostnet.Net{}}
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home,
+		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan release.Operation, 4)
+	go func() {
+		_ = svc.Watch(ctx, "r", 0, func(op release.Operation) error { got <- op; return nil })
+	}()
+	for svc.events.Watchers() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	op, err := svc.Begin(ctx, "r", "install", 1, false, release.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Finish(ctx, op, errors.New("password s3cret refused"))
+	<-got // running
+	if end := <-got; end.Status != release.OperationFailed || strings.Contains(end.Error, "s3cret") {
+		t.Fatalf("watched: %+v", end)
 	}
 }

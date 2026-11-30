@@ -13,7 +13,9 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
+	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
@@ -25,15 +27,16 @@ type Backend struct {
 	repairs    *releases.Repairs
 	reads      *releases.Reads
 	containers *releases.Containers
-	volumes    *releases.Volumes
+	volumes    *volumes.Service
 	gateway    *gatewaysettings.Service
 	streams    context.Context
+	watch      func(ctx context.Context, name string, limit int, send func(release.Operation) error) error
 }
 
 // NewBackend serves svc. Log streams and exec sessions end when streams does (the server stops):
 // they would hold its shutdown, which waits for running operations, for nothing.
 func NewBackend(svc *releases.Service, streams context.Context) Backend {
-	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams}
+	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams, watch: svc.Watch}
 }
 
 // stream is ctx, also canceled when the server stops.
@@ -51,7 +54,7 @@ var _ api.Backend = Backend{}
 // wait lets the service stop waiting for a busy release when the client goes away: the API runs
 // mutations on a context that is not canceled then, and gives the client's with ClientContext.
 func wait(ctx context.Context) context.Context {
-	return releases.WithWait(ctx, apiserver.ClientContext(ctx))
+	return journal.WithWait(ctx, apiserver.ClientContext(ctx))
 }
 
 func common(o api.CommonOptions) releases.CommonOptions {
@@ -77,14 +80,14 @@ func events(progress func(api.Event)) func(deployment.Event) {
 
 // Install implements api.Backend.
 func (b Backend) Install(ctx context.Context, req api.InstallRequest, progress func(api.Event)) (*api.Result, error) {
-	res, err := b.lifecycle.Install(wait(ctx), releases.InstallRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Package: req.Package,
+	res, err := b.lifecycle.Install(wait(ctx), releases.InstallRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Archive: req.Archive,
 		Values: values(req.Values)}, events(progress))
 	return wireResult(res), err
 }
 
 // Upgrade implements api.Backend.
 func (b Backend) Upgrade(ctx context.Context, req api.UpgradeRequest, progress func(api.Event)) (*api.Result, error) {
-	res, err := b.lifecycle.Upgrade(wait(ctx), releases.UpgradeRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Package: req.Package,
+	res, err := b.lifecycle.Upgrade(wait(ctx), releases.UpgradeRequest{CommonOptions: common(req.CommonOptions), Name: req.Name, Archive: req.Archive,
 		Values: values(req.Values), ReuseValues: req.ReuseValues, Install: req.Install, Strategy: req.Strategy}, events(progress))
 	return wireResult(res), err
 }
@@ -186,13 +189,13 @@ func (b Backend) Exec(ctx context.Context, req api.ExecRequest) (int, error) {
 
 // BackupVolume implements api.Backend.
 func (b Backend) BackupVolume(ctx context.Context, req api.VolumeBackupRequest, w io.Writer) (*api.VolumeResult, error) {
-	res, err := b.volumes.Backup(wait(ctx), releases.VolumeBackupRequest{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
+	res, err := b.volumes.Backup(wait(ctx), volumes.VolumeBackupRequest{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
 // RestoreVolume implements api.Backend.
 func (b Backend) RestoreVolume(ctx context.Context, req api.VolumeRestoreRequest, r io.Reader, progress func(api.Event)) (*api.VolumeResult, error) {
-	res, err := b.volumes.Restore(wait(ctx), releases.VolumeRestoreRequest{Release: req.Release, Volume: req.Volume, Force: req.Force,
+	res, err := b.volumes.Restore(wait(ctx), volumes.VolumeRestoreRequest{Release: req.Release, Volume: req.Volume, Force: req.Force,
 		Merge: req.Merge, NoRestorePoint: req.NoRestorePoint, Name: req.Name}, r, events(progress))
 	return wireVolume(req.Release, req.Volume, res), err
 }
@@ -203,7 +206,7 @@ func (b Backend) UndoRestoreVolume(ctx context.Context, req api.VolumeUndoRestor
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
-func wireVolume(rel, vol string, res *releases.VolumeResult) *api.VolumeResult {
+func wireVolume(rel, vol string, res *volumes.VolumeResult) *api.VolumeResult {
 	if res == nil {
 		return nil
 	}
@@ -235,21 +238,26 @@ func (b Backend) Resume(ctx context.Context, req api.ReleaseRequest) error {
 	return b.repairs.Pause(wait(ctx), req.Name, false)
 }
 
-// WatchEvents implements api.Backend: Events, looked at every half second, in the server.
+// WatchEvents implements api.Backend: the operations as karga-server records them. It ends when the
+// server stops too.
 func (b Backend) WatchEvents(ctx context.Context, req api.EventsRequest, send func(api.Operation) error) error {
-	return api.PollEvents(ctx, b, req, watchEvery, send)
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	ctx, stop := b.stream(ctx)
+	defer stop()
+	return b.watch(ctx, req.Name, req.Limit, func(o release.Operation) error { return send(wireOperation(o)) })
 }
-
-// watchEvery is how often WatchEvents looks at the operations.
-var watchEvery = 500 * time.Millisecond
 
 // Events implements api.Backend.
 func (b Backend) Events(ctx context.Context, req api.EventsRequest) ([]api.Operation, error) {
 	ops, err := b.reads.Operations(ctx, req.Name, req.AfterID, req.Limit)
-	return wireAll(ops, func(o release.Operation) api.Operation {
-		return api.Operation{ID: o.ID, Release: o.Release, Type: api.OperationType(o.Type), Revision: o.Revision, Status: api.OperationStatus(o.Status),
-			Actor: o.Actor, Steps: wireAll(o.Steps, wireStep), Error: o.Error, Downtime: api.Duration(o.Downtime), StartedAt: o.StartedAt, FinishedAt: o.FinishedAt}
-	}), err
+	return wireAll(ops, wireOperation), err
+}
+
+func wireOperation(o release.Operation) api.Operation {
+	return api.Operation{ID: o.ID, Release: o.Release, Type: api.OperationType(o.Type), Revision: o.Revision, Status: api.OperationStatus(o.Status),
+		Actor: o.Actor, Steps: wireAll(o.Steps, wireStep), Error: o.Error, Downtime: api.Duration(o.Downtime), StartedAt: o.StartedAt, FinishedAt: o.FinishedAt}
 }
 
 // ListGatewayRoutes implements api.Backend.
