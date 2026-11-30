@@ -18,7 +18,7 @@ import (
 func actionsOf(res *ReconcileResult) string {
 	var out []string
 	for _, a := range res.Actions {
-		out = append(out, a.Action+":"+a.Kind+"/"+a.Name+":"+string(a.Status))
+		out = append(out, a.Action+":"+string(a.Kind)+"/"+a.Name+":"+string(a.Status))
 	}
 	return strings.Join(out, ",")
 }

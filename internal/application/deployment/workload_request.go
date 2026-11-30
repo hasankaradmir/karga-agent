@@ -14,11 +14,11 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
-func labels(release string, revision int, kind, name string) map[string]string {
+func labels(release string, revision int, kind resource.Kind, name string) map[string]string {
 	return map[string]string{
 		ports.LabelManaged:  "true",
 		ports.LabelRelease:  release,
-		ports.LabelKind:     kind,
+		ports.LabelKind:     string(kind),
 		ports.LabelName:     name,
 		ports.LabelRevision: strconv.Itoa(revision),
 	}

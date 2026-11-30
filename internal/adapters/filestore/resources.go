@@ -6,21 +6,23 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/hasankaradmir/karga-sdk/resource"
+
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 )
 
 type resourceFile struct {
-	Kind        string `yaml:"kind"`
-	Name        string `yaml:"name"`
-	Revision    int    `yaml:"revision"`
-	RuntimeName string `yaml:"runtimeName"`
+	Kind        resource.Kind `yaml:"kind"`
+	Name        string        `yaml:"name"`
+	Revision    int           `yaml:"revision"`
+	RuntimeName string        `yaml:"runtimeName"`
 	// Spec is the canonical redacted spec; Digest covers it plus mounted content.
 	Spec   any    `yaml:"spec"`
 	Digest string `yaml:"digest"`
 }
 
-func resourcePath(rel, kind, name string) string {
-	return releaseDir(rel) + "/resources/" + kind + "_" + name + ".yaml"
+func resourcePath(rel string, kind resource.Kind, name string) string {
+	return releaseDir(rel) + "/resources/" + string(kind) + "_" + name + ".yaml"
 }
 
 // ListResources implements ports.StateStore. Resources come sorted by kind and name.
@@ -70,7 +72,7 @@ func (s *Store) SaveResource(_ context.Context, rel string, r release.AppliedRes
 }
 
 // DeleteResource implements ports.StateStore.
-func (s *Store) DeleteResource(_ context.Context, rel, kind, name string) error {
+func (s *Store) DeleteResource(_ context.Context, rel string, kind resource.Kind, name string) error {
 	if err := checkRelease(rel); err != nil {
 		return err
 	}

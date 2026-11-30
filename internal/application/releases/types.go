@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
+	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
@@ -49,7 +50,7 @@ type UpgradeRequest struct {
 	// Install installs the release if it does not exist.
 	Install bool
 	// Strategy overrides the workloads' updateStrategy (recreate or replace); empty uses the spec.
-	Strategy string
+	Strategy resource.Strategy
 }
 
 // RollbackRequest re-applies an earlier revision as a new revision.
@@ -58,7 +59,7 @@ type RollbackRequest struct {
 	Name string
 	// Revision 0 selects the last deployed revision before the current state.
 	Revision int
-	Strategy string
+	Strategy resource.Strategy
 }
 
 // UninstallRequest removes a release's runtime objects.
@@ -123,8 +124,9 @@ type VolumeResult struct {
 
 // ResourceStatus compares one applied resource with what the runtime reports.
 type ResourceStatus struct {
-	Kind, Name, RuntimeName string
-	Revision                int
+	Kind              resource.Kind
+	Name, RuntimeName string
+	Revision          int
 	// Desired is "applied", or "failed" when the last attempt to apply it failed.
 	Desired string
 	// Actual is the runtime state: running/healthy, exited, present or missing.

@@ -284,7 +284,7 @@ func TestReplaceUpgradeAndNonDisruptiveFailure(t *testing.T) {
 	var w deploymentChange
 	for _, c := range res.Plan {
 		if c.Kind == resource.KindWorkload {
-			w = deploymentChange{c.Action, c.Strategy}
+			w = deploymentChange{c.Action, string(c.Strategy)}
 		}
 	}
 	names := e.rt.Containers("site", "web")
@@ -478,7 +478,7 @@ func TestUpgradeRecreatesWhatWasRemoved(t *testing.T) {
 	var created []string
 	for _, c := range res.Plan {
 		if c.Action == deployment.ActionCreate {
-			created = append(created, c.Kind+"/"+c.Name)
+			created = append(created, string(c.Kind)+"/"+c.Name)
 		}
 	}
 	if !slices.Equal(created, []string{"Workload/redis"}) || e.rt.Workload("cache-redis") == nil {
@@ -877,7 +877,7 @@ func TestRecreateProgressOrder(t *testing.T) {
 	_, err := e.svc.Lifecycle.Upgrade(context.Background(), UpgradeRequest{CommonOptions: common(), Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.2")},
 		func(ev deployment.Event) {
 			if ev.Kind == resource.KindWorkload && ev.Name == "redis" && (ev.Phase == deployment.PhaseStart || ev.Phase == deployment.PhaseDone) {
-				got = append(got, ev.Phase+" "+ev.Detail)
+				got = append(got, string(ev.Phase)+" "+ev.Detail)
 			}
 		})
 	if err != nil {

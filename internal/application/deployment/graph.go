@@ -10,7 +10,7 @@ import (
 )
 
 // kindRank breaks ties between independent resources so the order is stable.
-var kindRank = map[string]int{
+var kindRank = map[resource.Kind]int{
 	resource.KindNetwork: 0, resource.KindVolume: 1, resource.KindConfig: 2, resource.KindSecret: 3, resource.KindWorkload: 4,
 	resource.KindService: 5, KindProxy: 6,
 }
@@ -102,7 +102,7 @@ func order(rs []resource.Resource, deps func(resource.Resource) []Key) ([]resour
 		var cyc []string
 		for k, n := range indegree {
 			if n > 0 {
-				cyc = append(cyc, k.Kind+"/"+k.Name)
+				cyc = append(cyc, string(k.Kind)+"/"+k.Name)
 			}
 		}
 		sort.Strings(cyc)

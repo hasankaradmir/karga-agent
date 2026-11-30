@@ -74,7 +74,7 @@ func serviceRes(name, workload string, port int, target string, expose ...resour
 		Workload: workload, Ports: []resource.ServicePort{{Name: "p", Port: port, TargetPort: target}}, Expose: expose}}
 }
 
-func changeOf(t *testing.T, p Plan, kind, name string) Change {
+func changeOf(t *testing.T, p Plan, kind resource.Kind, name string) Change {
 	t.Helper()
 	for _, c := range p.Changes {
 		if c.Kind == kind && (name == "" || c.Name == name) {
@@ -126,7 +126,7 @@ func TestProxyPlan(t *testing.T) {
 	applied := appliedWithProxy(t, replaceManifest(6379))
 	v2 := replaceManifest(6379)
 	v2[0].Spec.(*resource.WorkloadSpec).Image = "redis:7.2"
-	for override, want := range map[string]string{"": "replace", "recreate": "recreate"} {
+	for override, want := range map[resource.Strategy]string{"": "replace", "recreate": "recreate"} {
 		p, err = testEnv.Diff("cache", v2, applied, override, nil)
 		if err != nil {
 			t.Fatal(err)

@@ -220,7 +220,7 @@ func (l *Loop) one(ctx context.Context, name string) {
 		return
 	case len(res.Actions) > 0:
 		for _, a := range res.Actions {
-			l.log.Info("reconciled", "release", name, "resource", a.Kind+"/"+a.Name, "action", a.Action, "status", a.Status, "error", a.Error)
+			l.log.Info("reconciled", "release", name, "resource", string(a.Kind)+"/"+a.Name, "action", a.Action, "status", a.Status, "error", a.Error)
 		}
 	}
 	// A pass whose repair failed is not the problem gone: each failed action was just logged.

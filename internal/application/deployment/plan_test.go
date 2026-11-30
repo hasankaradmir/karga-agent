@@ -27,7 +27,7 @@ func appliedFrom(t *testing.T, rs []resource.Resource) []release.AppliedResource
 func actions(p Plan) string {
 	var s []string
 	for _, c := range p.Changes {
-		s = append(s, c.Action+":"+c.Kind+"/"+c.Name)
+		s = append(s, c.Action+":"+string(c.Kind)+"/"+c.Name)
 	}
 	return strings.Join(s, ",")
 }
@@ -126,7 +126,7 @@ func TestPlanFieldChanges(t *testing.T) {
 	var got []string
 	for _, c := range plan.Summaries() {
 		for _, f := range c.Fields {
-			got = append(got, c.Kind+" "+c.Name+" "+f.Path+": "+f.Old+" -> "+f.New)
+			got = append(got, string(c.Kind)+" "+c.Name+" "+f.Path+": "+f.Old+" -> "+f.New)
 		}
 	}
 	if want := []string{`Workload redis spec.image: "redis:7.4" -> "redis:7.2"`}; !reflect.DeepEqual(got, want) {
@@ -145,7 +145,7 @@ func TestStrategyNotInDigest(t *testing.T) {
 
 func TestStrategyResolution(t *testing.T) {
 	applied := appliedFrom(t, manifest(6379))
-	plan := func(mutate func(*resource.WorkloadSpec), override string, anon Anonymous) Change {
+	plan := func(mutate func(*resource.WorkloadSpec), override resource.Strategy, anon Anonymous) Change {
 		t.Helper()
 		v2 := manifest(6379)
 		w := v2[0].Spec.(*resource.WorkloadSpec)
@@ -170,7 +170,7 @@ func TestStrategyResolution(t *testing.T) {
 	tests := []struct {
 		name     string
 		mutate   func(*resource.WorkloadSpec)
-		override string
+		override resource.Strategy
 		want     string
 		anon     Anonymous
 	}{

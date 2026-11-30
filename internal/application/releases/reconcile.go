@@ -202,10 +202,11 @@ func (r *repairs) gaveUp(rel string, now time.Time) map[string]string {
 // planned is one repair the observation found: do makes it, as one step named action. A recreate
 // goes through the plan instead (recreate), which records its own steps.
 type planned struct {
-	key                repairKey
-	kind, name, action string
-	do                 func(ctx context.Context) error
-	recreate           bool
+	key          repairKey
+	kind         resource.Kind
+	name, action string
+	do           func(ctx context.Context) error
+	recreate     bool
 	// failed is the applied state of a workload whose last apply failed (its digest is empty).
 	failed *release.AppliedResource
 	// limit bounds do (repairTimeout when zero): a hung step must not hold up the loop.
@@ -372,7 +373,7 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 	for _, a := range applied {
 		if !slices.ContainsFunc(present, func(p release.AppliedResource) bool { return p.Kind == a.Kind && p.Name == a.Name }) {
 			if a.Kind == resource.KindVolume && !emptyVolumes {
-				lost = append(lost, planned{key: repairKey{name, a.Kind + "/" + a.Name}, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
+				lost = append(lost, planned{key: repairKey{name, string(a.Kind) + "/" + a.Name}, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
 			}
 			create = []planned{{key: repairKey{name, "plan"}, action: "create", recreate: true}}
 		}
@@ -389,7 +390,7 @@ func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.App
 	if a.Kind != resource.KindWorkload && a.Kind != deployment.KindProxy {
 		return planned{}, false
 	}
-	key := repairKey{name, a.Kind + "/" + a.Name}
+	key := repairKey{name, string(a.Kind) + "/" + a.Name}
 	st, err := s.rt.GetWorkload(ctx, a.RuntimeName)
 	if err != nil {
 		if !errors.Is(err, ports.ErrNotFound) { // a missing one is recreated by the plan

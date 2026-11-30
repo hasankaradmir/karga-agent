@@ -193,7 +193,7 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 	workloads, err := keepRouted(applied, objs, replacement{
 		kind: resource.KindWorkload,
 		mine: func(a release.AppliedResource, o ports.Object) bool {
-			return o.Labels[ports.LabelKind] == resource.KindWorkload && o.Labels[ports.LabelName] == a.Name
+			return o.Labels[ports.LabelKind] == string(resource.KindWorkload) && o.Labels[ports.LabelName] == a.Name
 		},
 		routed: func(a release.AppliedResource, o ports.Object) bool { return e.routedTo(ctx, rt, rel, a.Name, o.Name) },
 		remove: func(name string) error { return proxyops.RemoveWorkload(ctx, rt, name) },
@@ -217,7 +217,7 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 // replacement says how RepairReplace settles the containers of one kind: which are an applied
 // resource's, which one traffic goes to, and how one is removed.
 type replacement struct {
-	kind   string
+	kind   resource.Kind
 	mine   func(a release.AppliedResource, o ports.Object) bool
 	routed func(a release.AppliedResource, o ports.Object) bool
 	remove func(name string) error
