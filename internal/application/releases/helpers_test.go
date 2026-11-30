@@ -29,6 +29,7 @@ type env struct {
 	svc  *Service
 	rt   *fakeruntime.Runtime
 	port string
+	home string
 }
 
 func newEnv(t *testing.T) *env {
@@ -46,11 +47,11 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Home: home, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, svc: svc, rt: rt, port: strconv.Itoa(runtimetest.FreePort(t))}
+	return &env{t: t, svc: svc, rt: rt, home: home, port: strconv.Itoa(runtimetest.FreePort(t))}
 }
 
 func (e *env) opts(sets ...string) Values {

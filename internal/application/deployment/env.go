@@ -20,7 +20,6 @@ import (
 type Env struct {
 	host        *proxyops.Host
 	key         []byte
-	home        string
 	files       ports.Files
 	redact      func(string)
 	allowedCaps []string
@@ -30,9 +29,6 @@ type Env struct {
 
 // EnvConfig configures NewEnv.
 type EnvConfig struct {
-	// Home is the state home ($KARGA_HOME): revisions' Config and Secret files and proxy
-	// configurations are kept under it.
-	Home string
 	// Files keeps the revisions' Config and Secret files and the proxies' directories (nil: none,
 	// for tests that write no files).
 	Files ports.Files
@@ -55,7 +51,7 @@ func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
 	if c.Redact == nil {
 		c.Redact = func(string) {}
 	}
-	return &Env{host: host, key: c.DigestKey, home: c.Home, files: c.Files, redact: c.Redact, allowedCaps: c.AllowedCaps,
+	return &Env{host: host, key: c.DigestKey, files: c.Files, redact: c.Redact, allowedCaps: c.AllowedCaps,
 		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
 }
 
@@ -66,9 +62,6 @@ func (e *Env) gateway(rt ports.Runtime) *gateway.Gateway {
 
 // Host is the host the deployments run on.
 func (e *Env) Host() *proxyops.Host { return e.host }
-
-// Home is the state home.
-func (e *Env) Home() string { return e.home }
 
 func (e *Env) pollInterval() time.Duration { return e.poll }
 func (e *Env) waitEvery() time.Duration    { return e.every }

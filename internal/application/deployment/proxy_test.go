@@ -29,7 +29,7 @@ func envAt(home string, caps ...string) *Env {
 	if home != "" {
 		files = homefs.Files(home)
 	}
-	return NewEnv(testHost, EnvConfig{Home: home, Files: files, AllowedCaps: caps, PollInterval: time.Millisecond})
+	return NewEnv(testHost, EnvConfig{Files: files, AllowedCaps: caps, PollInterval: time.Millisecond})
 }
 
 // withProxySupport pretends to run on Linux (or not) for the duration of a test.

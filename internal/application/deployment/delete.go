@@ -40,7 +40,7 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 			}
 		}
 	}
-	if err := errors.Join(errs...); err != nil || e.home == "" {
+	if err := errors.Join(errs...); err != nil || e.files.Releases == nil {
 		return err // containers that are left keep the files they mount: a new uninstall finishes
 	}
 	return errors.Join(e.files.Releases.RemoveRelease(release), e.files.Releases.RemoveProxyDir(release),
@@ -49,7 +49,7 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 
 // SyncGateway takes the routes of releases that are gone out of the gateway.
 func (e *Env) SyncGateway(ctx context.Context, rt ports.Runtime) error {
-	if e.home == "" || !e.host.Supported() {
+	if e.files.Gateway == nil || !e.host.Supported() {
 		return nil
 	}
 	_, err := e.gateway(rt).Sync(ctx)

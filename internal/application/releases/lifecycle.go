@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -278,7 +276,7 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 	s.repairs.reset(req.Name) // what was repaired, or given up on, is no more
 	if req.DeleteVolumes {
 		// The volumes' restore points go with them.
-		if err := os.RemoveAll(volumes.RestorePointsDir(s.home, req.Name)); err != nil {
+		if err := s.volFiles.RemoveRestorePoints(req.Name); err != nil {
 			return err
 		}
 	}

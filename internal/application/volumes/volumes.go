@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +19,6 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -38,7 +36,7 @@ type Deps struct {
 	Journal *journal.Journal
 	Runtime ports.Runtime
 	Env     *deployment.Env
-	Home    string
+	Files   ports.VolumeFiles
 	Redact  func(string)
 	Secrets Secrets
 }
@@ -48,17 +46,18 @@ type Service struct {
 	*journal.Journal
 	rt      ports.Runtime
 	env     *deployment.Env
-	home    string
+	files   ports.VolumeFiles
 	redact  func(string)
 	secrets Secrets
-	// FreeSpace is how many bytes can still be written below a directory (statfs; tests replace it).
-	FreeSpace func(dir string) (uint64, error)
+	// FreeSpace is how many bytes can still be written where restore points are kept (the files';
+	// tests replace it).
+	FreeSpace func() (uint64, error)
 }
 
 // New returns the volume service of d.
 func New(d Deps) *Service {
-	return &Service{Journal: d.Journal, rt: d.Runtime, env: d.Env, home: d.Home, redact: d.Redact, secrets: d.Secrets,
-		FreeSpace: freeSpace}
+	return &Service{Journal: d.Journal, rt: d.Runtime, env: d.Env, files: d.Files, redact: d.Redact, secrets: d.Secrets,
+		FreeSpace: d.Files.FreeSpace}
 }
 
 // VolumeBackupRequest copies a volume's files out, as a gzip-compressed tar. The workloads writing
@@ -265,15 +264,11 @@ func (s *Service) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writ
 		s.Log.Info("volume backup", "release", req.Release, "volume", req.Volume, "user", journal.ActorOf(ctx))
 		return res, s.write(ctx, req, ms[0], w)
 	}
-	dir := homedir.Layout(s.home).Tmp()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.CreateTemp(dir, "karga-backup-")
+	f, err := s.files.BackupCopy()
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	defer func() { _ = f.Close(); _ = s.files.Remove(f.Name()) }()
 	err = s.stopped(ctx, req, f, res, emitter(progress))
 	if err != nil && !errors.Is(err, ErrNotReady) {
 		return nil, err
@@ -355,7 +350,7 @@ func (s *Service) Restore(ctx context.Context, req VolumeRestoreRequest, r io.Re
 	}
 	unlock, err := s.Locks.Lock(ctx, req.Release)
 	if err != nil {
-		_ = os.Remove(from)
+		_ = s.files.Remove(from)
 		return nil, err
 	}
 	defer unlock()
@@ -371,8 +366,8 @@ func (s *Service) UndoRestore(ctx context.Context, release, volume string, progr
 		return nil, err
 	}
 	defer unlock()
-	from := RestorePointPath(s.home, release, volume)
-	if _, err := os.Stat(from); errors.Is(err, os.ErrNotExist) {
+	from := s.files.RestorePoint(release, volume)
+	if !s.files.Exists(from) {
 		return nil, fmt.Errorf("volume %s of %s has no restore point (a restore keeps one): %w", volume, release, ports.ErrNotFound)
 	}
 	res, err := s.restore(ctx, restoreInput{Release: release, Volume: volume, Name: "its restore point", From: from, Force: true,
@@ -383,24 +378,8 @@ func (s *Service) UndoRestore(ctx context.Context, release, volume string, progr
 	return res, err
 }
 
-// Keep copies an uploaded backup to KARGA_HOME/restores, so a restore can be finished from it.
-func (s *Service) Keep(r io.Reader) (string, error) {
-	dir := homedir.Layout(s.home).Restores()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	f, err := os.CreateTemp(dir, "restore-*.tar.gz")
-	if err != nil {
-		return "", err
-	}
-	_, err = io.Copy(f, r)
-	err = errors.Join(err, f.Sync(), f.Close())
-	if err != nil {
-		_ = os.Remove(f.Name())
-		return "", fmt.Errorf("keeping the backup: %w", err)
-	}
-	return f.Name(), nil
-}
+// Keep keeps an uploaded backup (ports.VolumeFiles), so a restore can be finished from it.
+func (s *Service) Keep(r io.Reader) (string, error) { return s.files.Keep(r) }
 
 // restore runs one restore of a release the caller holds; resumed finishes one an earlier process
 // left running.
@@ -412,7 +391,7 @@ func (s *Service) restore(ctx context.Context, in restoreInput, emit func(kind r
 			// A crash leaves it for the resume, and so does a resume that fails before it begins:
 			// the interrupted operation is still running, and the next start resumes it from here.
 			if !resumed || begun {
-				_ = os.Remove(in.From)
+				_ = s.files.Remove(in.From)
 			}
 		}()
 	}
@@ -512,9 +491,9 @@ func (s *Service) restorePoint(ctx context.Context, in restoreInput, op *release
 		op.Steps = append(op.Steps, release.Step{Kind: resource.KindVolume, Name: in.Volume, Action: RestorePointStep, Status: release.StepDone})
 		return path, s.Store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps)
 	case in.pointTaken:
-		return RestorePointPath(s.home, in.Release, in.Volume), nil
+		return s.files.RestorePoint(in.Release, in.Volume), nil
 	case !in.Undo:
-		if err := os.Remove(RestorePointPath(s.home, in.Release, in.Volume)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.files.Remove(s.files.RestorePoint(in.Release, in.Volume)); err != nil {
 			return "", err
 		}
 	}

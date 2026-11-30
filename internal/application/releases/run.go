@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -419,7 +417,7 @@ func (s *core) record(ctx context.Context, op *release.Operation, in deployInput
 	case st.Status == release.StepDone && c.Action == planning.ActionDelete:
 		if c.DeletesVolume() {
 			// The volume's files are gone: a volume of that name added again is not undone to them.
-			if err := os.Remove(volumes.RestorePointPath(s.home, in.Name, c.Name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := s.volFiles.Remove(s.volFiles.RestorePoint(in.Name, c.Name)); err != nil {
 				return err
 			}
 		}

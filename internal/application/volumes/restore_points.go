@@ -4,26 +4,11 @@ package volumes
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"syscall"
+	"io"
 
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
-
-// RestorePointsDir holds the restore points of release rel's volumes.
-func RestorePointsDir(home, rel string) string {
-	return homedir.Layout(home).RestorePoints(rel)
-}
-
-// RestorePointPath is where a restore keeps a volume's previous files.
-func RestorePointPath(home, rel, vol string) string {
-	return filepath.Join(RestorePointsDir(home, rel), vol+".tar.gz")
-}
 
 // RestorePointStep marks, in a restore's steps, that its restore point was kept.
 const RestorePointStep = "restore-point"
@@ -31,18 +16,18 @@ const RestorePointStep = "restore-point"
 // roomForRestorePoint refuses a restore whose restore point (about as large as the backup) would not
 // fit under KARGA_HOME.
 func (s *Service) roomForRestorePoint(from string) error {
-	st, err := os.Stat(from)
+	size, err := s.files.Size(from)
 	if err != nil {
 		return err
 	}
-	need := uint64(st.Size()) + uint64(st.Size())/10 //nolint:gosec // a file size is not negative
-	free, err := s.FreeSpace(s.home)
+	need := uint64(size) + uint64(size)/10 //nolint:gosec // a file size is not negative
+	free, err := s.FreeSpace()
 	if err != nil {
 		return err
 	}
 	if free < need {
 		return fmt.Errorf("not enough space under %s for a restore point (%d MB free, about %d MB needed): free some, or restore with --no-restore-point: %w",
-			s.home, free>>20, need>>20, ports.ErrInvalid)
+			s.files.Where(), free>>20, need>>20, ports.ErrInvalid)
 	}
 	return nil
 }
@@ -50,25 +35,7 @@ func (s *Service) roomForRestorePoint(from string) error {
 // saveRestorePoint copies the volume, through src, to its restore point, replacing the last one only
 // once the copy is complete.
 func (s *Service) saveRestorePoint(ctx context.Context, in restoreInput, src mounter) (string, error) {
-	dst := RestorePointPath(s.home, in.Release, in.Volume)
-	if err := fsutil.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return "", err
-	}
-	f, err := os.OpenFile(dst+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", err
-	}
-	err = s.write(ctx, VolumeBackupRequest{Release: in.Release, Volume: in.Volume}, src, f)
-	err = errors.Join(err, f.Sync(), f.Close())
-	if err == nil {
-		err = os.Rename(dst+".tmp", dst)
-	}
-	if err != nil {
-		_ = os.Remove(dst + ".tmp")
-		if errors.Is(err, syscall.ENOSPC) {
-			return "", fmt.Errorf("not enough space under %s for a restore point: free some, or restore with --no-restore-point: %w", s.home, err)
-		}
-		return "", fmt.Errorf("restore point: %w", err)
-	}
-	return dst, nil
+	return s.files.SaveRestorePoint(in.Release, in.Volume, func(w io.Writer) error {
+		return s.write(ctx, VolumeBackupRequest{Release: in.Release, Volume: in.Volume}, src, w)
+	})
 }

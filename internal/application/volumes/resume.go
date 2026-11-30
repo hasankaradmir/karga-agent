@@ -3,7 +3,6 @@ package volumes
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
@@ -16,7 +15,7 @@ import (
 func (s *Service) ResumeRestore(ctx context.Context, rel release.Release, op release.Operation) error {
 	o := op.Options.Restore
 	if o != nil {
-		if _, err := os.Stat(o.From); err == nil {
+		if s.files.Exists(o.From) {
 			taken := slices.ContainsFunc(op.Steps, func(st release.Step) bool { return st.Action == RestorePointStep })
 			_, err := s.restore(ctx, restoreInput{Release: rel.Name, Volume: o.Volume, Name: o.Name, From: o.From, Force: true,
 				Merge: o.Merge, NoRestorePoint: o.NoRestorePoint, Undo: o.Undo, pointTaken: taken}, emitter(nil), true)

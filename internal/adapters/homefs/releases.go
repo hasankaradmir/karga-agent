@@ -194,5 +194,5 @@ func (f Releases) RemoveProxyDir(rel string) error { return os.RemoveAll(f.Proxy
 
 // Files are the file ports of the KARGA_HOME home.
 func Files(home string) ports.Files {
-	return ports.Files{Keys: Keys{Home: home}, Releases: Releases{Home: home}, Gateway: Gateway{Home: home}, GatewaySettings: Gateway{Home: home}}
+	return ports.Files{Keys: Keys{Home: home}, Releases: Releases{Home: home}, Gateway: Gateway{Home: home}, GatewaySettings: Gateway{Home: home}, Volumes: Volumes{Home: home}}
 }

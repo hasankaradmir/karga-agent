@@ -9,9 +9,18 @@ linters:
   enable:
     - exhaustive
     - depguard
+    - forbidigo
   settings:
     exhaustive:
       default-signifies-exhaustive: true # a default is a decision, not a gap
+    # The application touches no file itself (exclusions below keep this to internal/application).
+    forbidigo:
+      forbid:
+        - pattern: ^os\.(ReadFile|WriteFile|ReadDir|Mkdir|MkdirAll|MkdirTemp|Remove|RemoveAll|Rename|Create|CreateTemp|Open|OpenFile|Stat|Lstat|Chmod|Link)$
+          msg: the application reaches files through the file ports (internal/ports/files.go)
+        - pattern: ^syscall\.(Flock|Statfs)$
+          msg: the application reaches files through the file ports (internal/ports/files.go)
+      analyze-types: true
     depguard:
       rules:
         # karga-server serves the CLI over the API in karga-sdk; it never imports the CLI.
@@ -34,6 +43,10 @@ linters:
               desc: the application uses ports, not infrastructure
             - pkg: github.com/moby
               desc: the application uses ports.Runtime, not Docker
+            - pkg: github.com/hasankaradmir/karga-server/internal/fsutil
+              desc: the application writes files through the file ports (ports.ReleaseFiles, ...)
+            - pkg: github.com/hasankaradmir/karga-server/internal/home
+              desc: the application knows no KARGA_HOME layout; the file ports do
         # The domain is the model and its rules: plain Go over karga-sdk/resource (the shared language),
         # with no ports, use cases, adapters or files.
         domain:
@@ -79,6 +92,15 @@ linters:
           deny:
             - pkg: github.com/hasankaradmir/karga-server/internal/application/releases
               desc: volumes and journal sit below the release service
+
+  exclusions:
+    rules:
+      - path-except: internal/application/
+        linters:
+          - forbidigo
+      - path: _test\.go
+        linters:
+          - forbidigo
 
 formatters:
   enable:

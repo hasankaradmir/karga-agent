@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -62,7 +61,7 @@ func (s *Service) write(ctx context.Context, req VolumeBackupRequest, src mounte
 
 // checkBackup refuses a file that is not a karga volume backup, or one of another volume without Force.
 func (s *Service) checkBackup(in restoreInput) error {
-	f, err := os.Open(in.From)
+	f, err := s.files.Open(in.From)
 	if err != nil {
 		return err
 	}
@@ -109,7 +108,7 @@ func openBackup(r io.Reader, name string) (BackupManifest, *tar.Reader, error) {
 // importBackup writes the backup's files into the volume, through dst (stopped or created). It
 // writes at the mount itself, not its parent: that works with a read-only root filesystem too.
 func (s *Service) importBackup(ctx context.Context, in restoreInput, dst mounter) error {
-	f, err := os.Open(in.From)
+	f, err := s.files.Open(in.From)
 	if err != nil {
 		return err
 	}

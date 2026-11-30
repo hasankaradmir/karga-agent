@@ -402,7 +402,7 @@ func TestRepairRoutesTheProxyOnceTheWorkloadRuns(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true"))
 	must[*Result](t)(e.upgrade("service.enabled=true", "service.port=6380")) // revision 2; redis keeps r1
-	cds := filepath.Join(e.svc.home, "proxies", "cache", "cds.yaml")
+	cds := filepath.Join(e.home, "proxies", "cache", "cds.yaml")
 	if data, _ := os.ReadFile(cds); !strings.Contains(string(data), "karga-redis-r1") {
 		t.Fatalf("before the repair the proxy routes to: %s", data)
 	}
