@@ -94,6 +94,9 @@ type deployInput struct {
 	warn func(string)
 	// resumed deploys a revision that is already recorded, for an operation a stopped karga-server left.
 	resumed bool
+	// unchanged is an upgrade with the package and values of the deployed revision: with nothing to
+	// change on the runtime either, it is no new revision (NoOp).
+	unchanged bool
 }
 
 func (s *core) nextRevision(ctx context.Context, name string) (int, error) {
@@ -122,6 +125,12 @@ func (s *core) deploy(ctx context.Context, in deployInput) (*Result, error) {
 		Warnings: resource.Warnings(in.Resources)}
 	if in.Existing != nil {
 		res.From = in.Existing.CurrentRevision
+	}
+	if in.unchanged && !in.Force && !plan.HasChanges() {
+		// A revision would only move the release away from the one its workloads were created from.
+		cur := in.Existing.CurrentRevision
+		res.Revision, res.NoOp, res.Status = cur, true, string(in.Existing.Status)
+		return res, nil
 	}
 	if in.DryRun {
 		res.Warnings = append(res.Warnings, anonymousWarnings(anon)...)

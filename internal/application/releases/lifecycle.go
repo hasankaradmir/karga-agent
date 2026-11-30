@@ -68,17 +68,9 @@ func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress fu
 	if err != nil {
 		return nil, err
 	}
-	same := false
-	if existing != nil && existing.Status == release.StatusDeployed {
-		cur, err := s.store.GetRevision(ctx, req.Name, existing.CurrentRevision)
-		if err != nil {
-			return nil, err
-		}
-		valuesDigest, _, err := s.digestJSON(in.Values)
-		if err != nil {
-			return nil, err
-		}
-		same = cur.PackageDigest == in.PackageDigest && cur.ValuesDigest == valuesDigest
+	same, err := s.sameAsCurrent(ctx, existing, in)
+	if err != nil {
+		return nil, err
 	}
 	switch action, err := release.Install(existing, same); {
 	case err != nil:
@@ -89,6 +81,22 @@ func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress fu
 	}
 	in.CommonOptions, in.Type, in.Description, in.Existing, in.Progress = req.CommonOptions, release.OpInstall, "Install complete", existing, progress
 	return s.deploy(ctx, in)
+}
+
+// sameAsCurrent reports whether existing is deployed with in's package and values.
+func (s *core) sameAsCurrent(ctx context.Context, existing *release.Release, in deployInput) (bool, error) {
+	if existing == nil || existing.Status != release.StatusDeployed {
+		return false, nil
+	}
+	cur, err := s.store.GetRevision(ctx, existing.Name, existing.CurrentRevision)
+	if err != nil {
+		return false, err
+	}
+	valuesDigest, _, err := s.digestJSON(in.Values)
+	if err != nil {
+		return false, err
+	}
+	return cur.PackageDigest == in.PackageDigest && cur.ValuesDigest == valuesDigest, nil
 }
 
 // Upgrade renders the package with new values and applies the difference.
@@ -138,6 +146,9 @@ func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress fu
 	}
 	in.CommonOptions, in.Type, in.Description, in.Existing = req.CommonOptions, release.OpUpgrade, "Upgrade complete", existing
 	in.Strategy, in.Progress = req.Strategy, progress
+	if in.unchanged, err = s.sameAsCurrent(ctx, existing, in); err != nil {
+		return nil, err
+	}
 	return s.deploy(ctx, in)
 }
 

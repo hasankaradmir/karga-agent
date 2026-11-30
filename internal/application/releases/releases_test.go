@@ -887,3 +887,32 @@ func TestRecreateProgressOrder(t *testing.T) {
 		t.Fatalf("events: %q", got)
 	}
 }
+
+// An upgrade with the package and values the release runs, and nothing to change on the runtime,
+// is no new revision: it would only move the revision away from what its workloads were created
+// from. Something gone from the runtime is put back by a new revision, and --force makes one anyway.
+func TestUpgradeWithoutChangesIsNoRevision(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	must[*Result](t)(e.install())
+	revisions := func() int { return len(must[[]release.Revision](t)(e.svc.store.ListRevisions(ctx, "cache"))) }
+
+	res := must[*Result](t)(e.upgrade())
+	if !res.NoOp || res.Revision != 1 || revisions() != 1 {
+		t.Fatalf("unchanged upgrade: %+v, %d revisions", res, revisions())
+	}
+
+	if err := e.rt.DeleteWorkload(ctx, e.rt.Name("cache-redis")); err != nil {
+		t.Fatal(err)
+	}
+	res = must[*Result](t)(e.upgrade())
+	if res.NoOp || res.Revision != 2 || e.rt.Workload("cache-redis") == nil {
+		t.Fatalf("upgrade with a workload gone: %+v", res)
+	}
+
+	res = must[*Result](t)(e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: CommonOptions{Timeout: time.Second, Force: true},
+		Name: "cache", Package: redisPkg, Values: e.opts()}, nil))
+	if res.NoOp || res.Revision != 3 {
+		t.Fatalf("forced upgrade: %+v", res)
+	}
+}
