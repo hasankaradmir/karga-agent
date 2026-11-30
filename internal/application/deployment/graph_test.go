@@ -7,13 +7,14 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 )
 
-func res(kind, name string) resource.Resource {
+func res(kind resource.Kind, name string) resource.Resource {
 	r := resource.Resource{Kind: kind, Metadata: resource.Metadata{Name: name}}
 	switch kind {
 	case resource.KindNetwork:
 		r.Spec = &resource.NetworkSpec{}
 	case resource.KindVolume:
 		r.Spec = &resource.VolumeSpec{}
+	default: // the tests give only networks and volumes a spec
 	}
 	return r
 }
@@ -26,7 +27,7 @@ func workload(name string, networks []string, mounts ...resource.Mount) resource
 func names(rs []resource.Resource) string {
 	var s []string
 	for _, r := range rs {
-		s = append(s, r.Kind+"/"+r.Metadata.Name)
+		s = append(s, string(r.Kind)+"/"+r.Metadata.Name)
 	}
 	return strings.Join(s, ",")
 }

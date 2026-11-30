@@ -69,7 +69,7 @@ func (e *Env) DeletePlan(ctx context.Context, rt ports.Runtime, release string, 
 		return nil, err
 	}
 	plan := []Summary{}
-	kinds := map[string]string{ports.ObjectWorkload: resource.KindWorkload, ports.ObjectNetwork: resource.KindNetwork, ports.ObjectVolume: resource.KindVolume}
+	kinds := map[string]resource.Kind{ports.ObjectWorkload: resource.KindWorkload, ports.ObjectNetwork: resource.KindNetwork, ports.ObjectVolume: resource.KindVolume}
 	for _, kind := range []string{ports.ObjectWorkload, ports.ObjectNetwork, ports.ObjectVolume} {
 		for _, o := range objs {
 			if o.Kind != kind {

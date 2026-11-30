@@ -140,9 +140,9 @@ func summarize(v any) any {
 		}
 		var plan []string
 		for _, c := range r.Plan {
-			line := c.Action + " " + c.Kind + "/" + c.Name
+			line := c.Action + " " + string(c.Kind) + "/" + c.Name
 			if c.Strategy != "" {
-				line += " (" + c.Strategy + ")"
+				line += " (" + string(c.Strategy) + ")"
 			}
 			for _, f := range c.Fields {
 				line += " " + f.Path

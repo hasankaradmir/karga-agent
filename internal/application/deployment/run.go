@@ -132,7 +132,7 @@ func (r *run) removeProxies(ctx context.Context) error {
 }
 
 // pull makes image available; while Docker pulls it, every WaitEvery it reports how far it got.
-func (r *run) pull(ctx context.Context, kind, name, image, policy string) error {
+func (r *run) pull(ctx context.Context, kind resource.Kind, name, image, policy string) error {
 	var current, total atomic.Int64
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -417,6 +417,7 @@ func (r *run) deleteRemoved(ctx context.Context) error {
 				r.disrupted = true
 				err = r.rt.DeleteVolume(ctx, c.Applied.RuntimeName)
 			}
+		default: // Configs, Secrets and Services have no runtime object of their own to delete
 		}
 		if err := r.report(ctx, c, ActionDelete, err); err != nil {
 			return err

@@ -81,7 +81,7 @@ type deployInput struct {
 	Resources     []resource.Resource
 	Revision      int
 	// Strategy overrides the workloads' updateStrategy ("" = use the spec).
-	Strategy string
+	Strategy resource.Strategy
 	// SecretPaths are writeOnly values: stored as <redacted>, never in plain text.
 	SecretPaths [][]string
 	// Existing is the current release row, nil for a new release.
@@ -232,7 +232,7 @@ func anonymousVolumes(ctx context.Context, rt ports.Runtime, name string) (deplo
 	}
 	anon := deployment.Anonymous{}
 	for _, o := range objs { // found by label: a workload's container name ends with its digest
-		if o.Kind != ports.ObjectWorkload || o.Labels[ports.LabelKind] != resource.KindWorkload {
+		if o.Kind != ports.ObjectWorkload || o.Labels[ports.LabelKind] != string(resource.KindWorkload) {
 			continue
 		}
 		st, err := rt.GetWorkload(ctx, o.Name)
@@ -271,7 +271,7 @@ func existing(ctx context.Context, rt ports.Runtime, name string, applied []rele
 	for _, o := range objs {
 		have[o.Kind+"/"+o.Name] = o.Labels
 	}
-	kinds := map[string]string{resource.KindWorkload: ports.ObjectWorkload, deployment.KindProxy: ports.ObjectWorkload,
+	kinds := map[resource.Kind]string{resource.KindWorkload: ports.ObjectWorkload, deployment.KindProxy: ports.ObjectWorkload,
 		resource.KindNetwork: ports.ObjectNetwork, resource.KindVolume: ports.ObjectVolume}
 	var out []release.AppliedResource
 	for _, a := range applied {
@@ -296,7 +296,7 @@ func (s *core) replan(ctx context.Context, rt ports.Runtime, in deployInput, app
 		return plan, err
 	}
 	for _, a := range repaired {
-		s.log.Warn("repaired interrupted replace", "release", in.Name, "resource", a.Kind+"/"+a.Name)
+		s.log.Warn("repaired interrupted replace", "release", in.Name, "resource", string(a.Kind)+"/"+a.Name)
 		if err := s.store.SaveResource(ctx, in.Name, a); err != nil {
 			return plan, err
 		}
@@ -310,7 +310,7 @@ func (s *core) replan(ctx context.Context, rt ports.Runtime, in deployInput, app
 
 // planLive plans resources rs of release name against those of applied the runtime still has. It
 // returns the anonymous volumes found too.
-func (s *core) planLive(ctx context.Context, rt ports.Runtime, name string, rs []resource.Resource, applied []release.AppliedResource, strategy string) (deployment.Plan, deployment.Anonymous, error) {
+func (s *core) planLive(ctx context.Context, rt ports.Runtime, name string, rs []resource.Resource, applied []release.AppliedResource, strategy resource.Strategy) (deployment.Plan, deployment.Anonymous, error) {
 	live, err := existing(ctx, rt, name, applied)
 	if err != nil {
 		return deployment.Plan{}, nil, err
@@ -319,7 +319,7 @@ func (s *core) planLive(ctx context.Context, rt ports.Runtime, name string, rs [
 }
 
 // diffLive plans resources rs of release name against live, the applied resources the runtime has.
-func (s *core) diffLive(ctx context.Context, rt ports.Runtime, name string, rs []resource.Resource, live []release.AppliedResource, strategy string) (deployment.Plan, deployment.Anonymous, error) {
+func (s *core) diffLive(ctx context.Context, rt ports.Runtime, name string, rs []resource.Resource, live []release.AppliedResource, strategy resource.Strategy) (deployment.Plan, deployment.Anonymous, error) {
 	anon, err := anonymousVolumes(ctx, rt, name)
 	if err != nil {
 		return deployment.Plan{}, nil, err
@@ -421,7 +421,7 @@ func downHint(down []string, name string, from int) string {
 func (s *core) record(ctx context.Context, op *release.Operation, in deployInput, c deployment.Change, st release.Step) error {
 	ctx = context.WithoutCancel(ctx)
 	op.Steps = append(op.Steps, st)
-	s.log.Debug("step", "operation_id", op.ID, "release", in.Name, "resource", c.Kind+"/"+c.Name, "action", st.Action, "status", st.Status)
+	s.log.Debug("step", "operation_id", op.ID, "release", in.Name, "resource", string(c.Kind)+"/"+c.Name, "action", st.Action, "status", st.Status)
 	if err := s.store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps); err != nil {
 		return err
 	}

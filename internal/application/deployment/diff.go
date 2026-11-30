@@ -12,7 +12,7 @@ import (
 // How stored revisions and resource specs differ, field by field.
 
 // fieldChanges lists leaf differences between two resource JSON documents. Lists compare as a whole.
-func fieldChanges(kind string, oldJS, newJS json.RawMessage) []FieldChange {
+func fieldChanges(kind resource.Kind, oldJS, newJS json.RawMessage) []FieldChange {
 	var o, n any
 	// Specs karga encoded itself; one that does not decode shows as every field changed.
 	_ = json.Unmarshal(oldJS, &o)
@@ -114,7 +114,7 @@ func manifestDocs(js json.RawMessage) (map[Key]json.RawMessage, error) {
 	out := map[Key]json.RawMessage{}
 	for _, d := range docs {
 		var head struct {
-			Kind     string            `json:"kind"`
+			Kind     resource.Kind     `json:"kind"`
 			Metadata resource.Metadata `json:"metadata"`
 		}
 		if err := json.Unmarshal(d, &head); err != nil {
