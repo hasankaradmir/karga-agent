@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/hasankaradmir/karga-server/internal/domain/mounts"
 	"github.com/hasankaradmir/karga-server/internal/ports"
 )
 
@@ -34,7 +35,7 @@ func (s *Service) roomForRestorePoint(from string) error {
 
 // saveRestorePoint copies the volume, through src, to its restore point, replacing the last one only
 // once the copy is complete.
-func (s *Service) saveRestorePoint(ctx context.Context, in restoreInput, src mounter) (string, error) {
+func (s *Service) saveRestorePoint(ctx context.Context, in restoreInput, src mounts.Mounter) (string, error) {
 	return s.files.SaveRestorePoint(in.Release, in.Volume, func(w io.Writer) error {
 		return s.write(ctx, VolumeBackupRequest{Release: in.Release, Volume: in.Volume}, src, w)
 	})

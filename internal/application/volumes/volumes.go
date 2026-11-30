@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/journal"
+	"github.com/hasankaradmir/karga-server/internal/domain/mounts"
 	"github.com/hasankaradmir/karga-server/internal/domain/planning"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -87,35 +88,16 @@ type VolumeResult struct {
 	RestorePoint string
 }
 
-type mounter struct {
-	name, runtime, path string
-	readOnly            bool
-}
-
 // mounters lists the workloads of a release that mount volume.
-func (s *Service) mounters(ctx context.Context, rel, volume string) ([]mounter, error) {
+func (s *Service) mounters(ctx context.Context, rel, volume string) ([]mounts.Mounter, error) {
 	applied, err := s.Store.ListResources(ctx, rel)
 	if err != nil {
 		return nil, err
 	}
-	var out []mounter
-	known := false
-	for _, a := range applied {
-		known = known || (a.Kind == resource.KindVolume && a.Name == volume)
-		if a.Kind != resource.KindWorkload {
-			continue
-		}
-		r, err := resource.DecodeStored(a.Spec)
-		if err != nil {
-			return nil, err
-		}
-		for _, m := range r.Spec.(*resource.WorkloadSpec).Mounts {
-			if m.Volume == volume {
-				out = append(out, mounter{a.Name, a.RuntimeName, m.MountPath, m.ReadOnly})
-			}
-		}
-	}
+	out, known, err := mounts.Mounters(volume, applied)
 	switch {
+	case err != nil:
+		return nil, err
 	case !known:
 		return nil, fmt.Errorf("release %s has no volume %q: %w", rel, volume, ports.ErrNotFound)
 	case len(out) == 0:
@@ -124,66 +106,34 @@ func (s *Service) mounters(ctx context.Context, rel, volume string) ([]mounter, 
 	return out, nil
 }
 
-// scope is what a volume operation stops and starts again: workloads in start order (those they
-// depend on first), with their containers and specs.
-type scope struct {
-	order     []string
-	container map[string]string
-	spec      map[string]*resource.WorkloadSpec
-}
-
-// scopeOf is the mounters (only those writing to the volume, with writers) and every workload
-// that depends on them through dependsOn. The dependencies come from the current revision's
-// manifest (the applied specs leave dependsOn out); containers and specs from what is applied.
-func (s *Service) scopeOf(ctx context.Context, rel string, ms []mounter, writers bool) (scope, error) {
+// scopeOf is what a volume operation on ms stops and starts again (mounts.ScopeOf), from the
+// current revision's manifest and what is applied.
+func (s *Service) scopeOf(ctx context.Context, rel string, ms []mounts.Mounter, writers bool) (mounts.Scope, error) {
 	r, err := s.Store.GetRelease(ctx, rel)
 	if err != nil {
-		return scope{}, err
+		return mounts.Scope{}, err
 	}
 	rev, err := s.Store.GetRevision(ctx, rel, r.CurrentRevision)
 	if err != nil {
-		return scope{}, err
+		return mounts.Scope{}, err
 	}
 	rs, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
-		return scope{}, err
+		return mounts.Scope{}, err
 	}
 	applied, err := s.Store.ListResources(ctx, rel)
 	if err != nil {
-		return scope{}, err
+		return mounts.Scope{}, err
 	}
-	sc := scope{container: map[string]string{}, spec: map[string]*resource.WorkloadSpec{}}
-	for _, a := range applied {
-		if a.Kind != resource.KindWorkload {
-			continue
-		}
-		r, err := resource.DecodeStored(a.Spec)
-		if err != nil {
-			return scope{}, err
-		}
-		sc.container[a.Name], sc.spec[a.Name] = a.RuntimeName, r.Spec.(*resource.WorkloadSpec)
-	}
-	var names []string
-	for _, m := range ms {
-		if !writers || !m.readOnly {
-			names = append(names, m.name)
-		}
-	}
-	order, err := deployment.WithDependents(rs, names)
-	for _, n := range order {
-		if _, ok := sc.container[n]; ok { // applied: it has a container to stop
-			sc.order = append(sc.order, n)
-		}
-	}
-	return sc, err
+	return mounts.ScopeOf(rs, applied, ms, writers)
 }
 
 // stop stops the running workloads of sc, dependents first, and returns those it stopped in start
 // order.
-func stop(ctx context.Context, rt ports.Runtime, sc scope, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) ([]string, error) {
+func stop(ctx context.Context, rt ports.Runtime, sc mounts.Scope, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) ([]string, error) {
 	var stopped []string
-	for _, n := range slices.Backward(sc.order) {
-		st, err := rt.GetWorkload(ctx, sc.container[n])
+	for _, n := range slices.Backward(sc.Order) {
+		st, err := rt.GetWorkload(ctx, sc.Container[n])
 		if errors.Is(err, ports.ErrNotFound) {
 			continue
 		}
@@ -193,8 +143,8 @@ func stop(ctx context.Context, rt ports.Runtime, sc scope, emit func(kind resour
 		if st.State != ports.StateRunning {
 			continue
 		}
-		emit(resource.KindWorkload, n, deployment.PhaseStop, "stopping "+sc.container[n])
-		if err := rt.StopWorkload(ctx, sc.container[n], 0); err != nil {
+		emit(resource.KindWorkload, n, deployment.PhaseStop, "stopping "+sc.Container[n])
+		if err := rt.StopWorkload(ctx, sc.Container[n], 0); err != nil {
 			return stopped, err
 		}
 		stopped = slices.Insert(stopped, 0, n)
@@ -203,10 +153,10 @@ func stop(ctx context.Context, rt ports.Runtime, sc scope, emit func(kind resour
 }
 
 // notRunning returns the workloads of sc whose containers exist but do not run, in start order.
-func notRunning(ctx context.Context, rt ports.Runtime, sc scope) ([]string, error) {
+func notRunning(ctx context.Context, rt ports.Runtime, sc mounts.Scope) ([]string, error) {
 	var out []string
-	for _, n := range sc.order {
-		st, err := rt.GetWorkload(ctx, sc.container[n])
+	for _, n := range sc.Order {
+		st, err := rt.GetWorkload(ctx, sc.Container[n])
 		if errors.Is(err, ports.ErrNotFound) {
 			continue
 		}
@@ -222,14 +172,14 @@ func notRunning(ctx context.Context, rt ports.Runtime, sc scope) ([]string, erro
 
 // start starts the workloads stopped, in order, each once it is ready: those after it may need it.
 // One that does not get ready fails it with ErrNotReady; the others are started all the same.
-func (s *Service) start(ctx context.Context, rt ports.Runtime, sc scope, stopped []string, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) error {
+func (s *Service) start(ctx context.Context, rt ports.Runtime, sc mounts.Scope, stopped []string, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) error {
 	var errs []error
 	for _, n := range stopped {
-		emit(resource.KindWorkload, n, deployment.PhaseStart, "starting "+sc.container[n])
-		err := rt.StartWorkload(context.WithoutCancel(ctx), sc.container[n])
+		emit(resource.KindWorkload, n, deployment.PhaseStart, "starting "+sc.Container[n])
+		err := rt.StartWorkload(context.WithoutCancel(ctx), sc.Container[n])
 		if err == nil {
 			// The wait reports what it waits for, as a deployment's does.
-			err = s.env.WaitReady(deployment.WithProgress(ctx, toEvent(emit)), rt, map[string]*resource.WorkloadSpec{sc.container[n]: sc.spec[n]}, 0)
+			err = s.env.WaitReady(deployment.WithProgress(ctx, toEvent(emit)), rt, map[string]*resource.WorkloadSpec{sc.Container[n]: sc.Spec[n]}, 0)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("workload %s did not get ready: %w: %w", n, ErrNotReady, err))
@@ -428,7 +378,7 @@ func (s *Service) restore(ctx context.Context, in restoreInput, emit func(kind r
 	}
 	if resumed {
 		// The interrupted restore had stopped them already: they are all started again, in order.
-		res.Stopped = sc.order
+		res.Stopped = sc.Order
 	}
 	if res.RestorePoint, err = s.restorePoint(ctx, in, &op, p.ms[0], point, emit); err != nil {
 		return res, err
@@ -438,8 +388,8 @@ func (s *Service) restore(ctx context.Context, in restoreInput, emit func(kind r
 
 // restorePlan is what a restore works with, read before anything changes.
 type restorePlan struct {
-	ms       []mounter
-	sc       scope
+	ms       []mounts.Mounter
+	sc       mounts.Scope
 	dst      int // the mounter that writes
 	rel      release.Release
 	vol      ports.VolumeRequest // recreated (not with Merge), and the workloads mounting it
@@ -455,7 +405,7 @@ func (s *Service) planRestore(ctx context.Context, in restoreInput, point bool) 
 	if p.sc, err = s.scopeOf(ctx, in.Release, p.ms, false); err != nil {
 		return p, err
 	}
-	if p.dst = slices.IndexFunc(p.ms, func(m mounter) bool { return !m.readOnly }); p.dst < 0 {
+	if p.dst = slices.IndexFunc(p.ms, func(m mounts.Mounter) bool { return !m.ReadOnly }); p.dst < 0 {
 		return p, fmt.Errorf("every workload mounts volume %q read-only; nothing can write to it", in.Volume)
 	}
 	if err := s.checkBackup(in); err != nil {
@@ -480,7 +430,7 @@ func (s *Service) planRestore(ctx context.Context, in restoreInput, point bool) 
 // restorePoint keeps the volume's files as its restore point (point), recorded as a step of op
 // so a resume does not take it again; it returns the point's path. A restore without one removes
 // the older point: it would undo to the files of before an earlier restore.
-func (s *Service) restorePoint(ctx context.Context, in restoreInput, op *release.Operation, m mounter, point bool, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) (string, error) {
+func (s *Service) restorePoint(ctx context.Context, in restoreInput, op *release.Operation, m mounts.Mounter, point bool, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) (string, error) {
 	switch {
 	case point:
 		emit(resource.KindVolume, in.Volume, deployment.PhaseCreate, "keeping its files as a restore point")

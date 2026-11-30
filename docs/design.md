@@ -101,6 +101,8 @@ internal/domain/release         releases, revisions, operations, their lifecycle
 internal/domain/hostgateway     the gateway settings: document, validation, listener limits, what a
                                 change is and which addresses it opens to other machines
 internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid)
+internal/domain/mounts          what a volume operation acts on: the workloads mounting a volume, what
+                                a backup or restore stops and starts again (dependsOn order)
 internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,
                                 the release proxy's spec (planning.Make; no runtime, no files)
 internal/ports                  Runtime, StateStore, ProxyControl and HostNet; the file ports (KeyStore,

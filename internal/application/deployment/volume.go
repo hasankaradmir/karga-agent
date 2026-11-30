@@ -17,54 +17,6 @@ import (
 // WithProgress sends the progress events of what runs with the returned context to fn.
 func WithProgress(ctx context.Context, fn func(Event)) context.Context { return withProgress(ctx, fn) }
 
-// WithDependents returns the workloads among names and those that depend on them through
-// dependsOn (one of their Services), at any depth, in start order: dependencies first. Stopping
-// them goes the other way.
-func WithDependents(rs []resource.Resource, names []string) ([]string, error) {
-	target := map[string]string{} // Service -> its workload
-	for _, r := range rs {
-		if s, ok := r.Spec.(*resource.ServiceSpec); ok {
-			target[r.Metadata.Name] = s.Workload
-		}
-	}
-	// Workloads only, ordered by dependsOn alone: rs need not hold networks, volumes or files.
-	var ws []resource.Resource
-	for _, r := range rs {
-		if _, ok := r.Spec.(*resource.WorkloadSpec); ok {
-			ws = append(ws, r)
-		}
-	}
-	ordered, err := planning.OrderBy(ws, func(r resource.Resource) []planning.Key {
-		var deps []planning.Key
-		for _, s := range r.Spec.(*resource.WorkloadSpec).DependsOn {
-			if w, ok := target[s]; ok {
-				deps = append(deps, planning.Key{Kind: resource.KindWorkload, Name: w})
-			}
-		}
-		return deps
-	})
-	if err != nil {
-		return nil, err
-	}
-	in := map[string]bool{}
-	for _, n := range names {
-		in[n] = true
-	}
-	for _, r := range ordered { // dependencies come first, so one pass reaches every depth
-		w := r.Spec.(*resource.WorkloadSpec)
-		if slices.ContainsFunc(w.DependsOn, func(s string) bool { return in[target[s]] }) {
-			in[r.Metadata.Name] = true
-		}
-	}
-	var out []string
-	for _, r := range ordered {
-		if in[r.Metadata.Name] {
-			out = append(out, r.Metadata.Name)
-		}
-	}
-	return out, nil
-}
-
 // WaitReady waits until each container (name -> its workload's spec) is ready, as a deployment
 // waits: Docker's health for exec checks, karga's probes for tcp and http, a crash loop or the
 // timeout (DefaultTimeout when 0) fails it.

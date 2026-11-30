@@ -6,6 +6,8 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 ## [Unreleased]
 
 ### Changed
+- Code layout: which workloads a volume backup or restore stops, and in which order, is domain code
+  (`internal/domain/mounts`).
 - Code layout: volume backup copies, kept uploads and restore points are behind `ports.VolumeFiles`
   (homefs); the application layer has no KARGA_HOME path and no file call left (depguard and
   forbidigo keep it so).
