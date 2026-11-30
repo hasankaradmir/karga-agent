@@ -181,7 +181,7 @@ func (r *repairs) next(rel string, now time.Time) time.Time {
 
 // NextRepair is when a failed repair of release name may be tried again (zero if none waits): a
 // loop that reacts to events only must come back then, as no event may follow.
-func (s *Repairs) NextRepair(name string) time.Time { return s.repairs.next(name, s.now()) }
+func (s *Repairs) NextRepair(name string) time.Time { return s.repairs.next(name, s.Now()) }
 
 // gaveUp lists what karga stopped repairing in a release.
 func (r *repairs) gaveUp(rel string, now time.Time) map[string]string {
@@ -267,7 +267,7 @@ func (s *Repairs) RepairEmptyVolumes(ctx context.Context, name string) (*Reconci
 func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes bool) (*ReconcileResult, error) {
 	// What is observed below is acted on: nothing else may change the release meanwhile. A busy
 	// release is skipped; the command working on it leaves it as it should be.
-	unlock, err := s.locks.tryLock(name)
+	unlock, err := s.Locks.TryLock(name)
 	if errors.Is(err, ErrLocked) {
 		return &ReconcileResult{Release: name, Skipped: SkippedBusy}, nil
 	}
@@ -275,7 +275,7 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 		return nil, err
 	}
 	defer unlock()
-	rel, err := s.store.GetRelease(ctx, name)
+	rel, err := s.Store.GetRelease(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 		}
 		return res, nil
 	}
-	applied, err := s.store.ListResources(ctx, name)
+	applied, err := s.Store.ListResources(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -298,11 +298,11 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 		return nil, err
 	}
 	todo := s.diagnose(ctx, name, applied, present, emptyVolumes)
-	res.GaveUp = s.repairs.gaveUp(name, s.now())
+	res.GaveUp = s.repairs.gaveUp(name, s.Now())
 	if len(todo) == 0 {
 		return res, nil
 	}
-	op, err := s.begin(ctx, name, ReconcileOperation, rel.CurrentRevision, false, release.Options{})
+	op, err := s.Begin(ctx, name, ReconcileOperation, rel.CurrentRevision, false, release.Options{})
 	if err != nil {
 		if errors.Is(err, ErrInterrupted) { // the lock is held (tryLock above): begin cannot be locked out
 			res.Skipped = "an interrupted operation waits to be resumed"
@@ -311,17 +311,17 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 		return nil, err
 	}
 	err = s.act(ctx, &op, rel, present, todo, res)
-	s.finish(ctx, op, err)
-	res.GaveUp = s.repairs.gaveUp(name, s.now())
+	s.Finish(ctx, op, err)
+	res.GaveUp = s.repairs.gaveUp(name, s.Now())
 	return res, nil
 }
 
 // skipReason says why rel is not repaired now ("" if it is): paused, not deployed, or an
 // operation running on it.
 func (s *Repairs) skipReason(ctx context.Context, rel release.Release) (string, error) {
-	s.recordUnfinished(ctx, rel.Name)
+	s.RecordUnfinished(ctx, rel.Name)
 	why := rel.Unreconcilable()
-	if _, err := s.store.RunningOperation(ctx, rel.Name); err == nil {
+	if _, err := s.Store.RunningOperation(ctx, rel.Name); err == nil {
 		why = "an operation is running"
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return "", err
@@ -334,7 +334,7 @@ func (s *Repairs) skipReason(ctx context.Context, rel release.Release) (string, 
 // gateway synced if an exposure has none. A missing Volume is not, unless emptyVolumes: its repair
 // fails, and what is missing waits. Repairs waiting out their backoff, or given up on, are left out.
 func (s *Repairs) diagnose(ctx context.Context, name string, applied, present []release.AppliedResource, emptyVolumes bool) []planned {
-	now := s.now()
+	now := s.Now()
 	var todo []planned
 	add := func(p planned) {
 		s.repairs.relapsed(p.key, now)
@@ -394,7 +394,7 @@ func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.App
 	st, err := s.rt.GetWorkload(ctx, a.RuntimeName)
 	if err != nil {
 		if !errors.Is(err, ports.ErrNotFound) { // a missing one is recreated by the plan
-			s.log.Warn("reconcile: read workload", "release", name, "workload", a.RuntimeName, "error", err)
+			s.Log.Warn("reconcile: read workload", "release", name, "workload", a.RuntimeName, "error", err)
 		}
 		return planned{}, false
 	}
@@ -451,7 +451,7 @@ func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Re
 		}
 		res.Actions = append(res.Actions, st)
 		op.Steps = append(op.Steps, st)
-		s.repairs.done(p.key, s.now(), err)
+		s.repairs.done(p.key, s.Now(), err)
 		if err == nil && p.failed != nil {
 			s.healed(ctx, rt, rel.Name, *p.failed)
 		}
@@ -466,7 +466,7 @@ func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Re
 		if err != nil {
 			errs = append(errs, err)
 		}
-		s.repairs.done(p.key, s.now(), err)
+		s.repairs.done(p.key, s.Now(), err)
 	}
 	return errors.Join(errs...)
 }
@@ -475,7 +475,7 @@ func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Re
 // an upgrade, without a new revision. Only creates are applied: anything else that differs (a newer
 // karga's defaults, for example) waits for the user's next upgrade.
 func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Operation, rel release.Release, present []release.AppliedResource) ([]release.Step, error) {
-	rev, err := s.store.GetRevision(ctx, rel.Name, rel.CurrentRevision)
+	rev, err := s.Store.GetRevision(ctx, rel.Name, rel.CurrentRevision)
 	if err != nil {
 		return nil, err
 	}
@@ -518,8 +518,8 @@ func (s *Repairs) healed(ctx context.Context, rt ports.Runtime, rel string, a re
 		return // a container of another revision (a failed upgrade's) stays failed
 	}
 	a.Digest = st.Labels[ports.LabelDigest]
-	if err := s.store.SaveResource(context.WithoutCancel(ctx), rel, a); err != nil {
-		s.log.Warn("reconcile: record repaired workload", "release", rel, "workload", a.Name, "error", err)
+	if err := s.Store.SaveResource(context.WithoutCancel(ctx), rel, a); err != nil {
+		s.Log.Warn("reconcile: record repaired workload", "release", rel, "workload", a.Name, "error", err)
 	}
 }
 
@@ -530,12 +530,12 @@ func pkgOf(rev release.Revision) packages.Metadata {
 
 // Pause stops (or with paused false, resumes) reconciliation of a release.
 func (s *Repairs) Pause(ctx context.Context, name string, paused bool) error {
-	unlock, err := s.locks.lock(ctx, name)
+	unlock, err := s.Locks.Lock(ctx, name)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	rel, err := s.store.GetRelease(ctx, name)
+	rel, err := s.Store.GetRelease(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -543,5 +543,5 @@ func (s *Repairs) Pause(ctx context.Context, name string, paused bool) error {
 	if !paused {
 		s.repairs.reset(name)
 	}
-	return s.store.SaveRelease(ctx, rel)
+	return s.Store.SaveRelease(ctx, rel)
 }

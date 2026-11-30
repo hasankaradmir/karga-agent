@@ -13,6 +13,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/releases"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -51,7 +52,7 @@ var _ api.Backend = Backend{}
 // wait lets the service stop waiting for a busy release when the client goes away: the API runs
 // mutations on a context that is not canceled then, and gives the client's with ClientContext.
 func wait(ctx context.Context) context.Context {
-	return releases.WithWait(ctx, apiserver.ClientContext(ctx))
+	return journal.WithWait(ctx, apiserver.ClientContext(ctx))
 }
 
 func common(o api.CommonOptions) releases.CommonOptions {

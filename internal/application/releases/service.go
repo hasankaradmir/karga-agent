@@ -10,6 +10,7 @@ import (
 	"github.com/hasankaradmir/karga-server/internal/application/deployment"
 	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-server/internal/application/journal"
 	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-server/internal/domain/release"
 	"github.com/hasankaradmir/karga-server/internal/ports"
@@ -17,8 +18,8 @@ import (
 
 // Errors callers can check.
 var (
-	ErrLocked      = errors.New("another operation is running on this release")
-	ErrInterrupted = errors.New("a previous operation on this release was interrupted")
+	ErrLocked      = journal.ErrLocked
+	ErrInterrupted = journal.ErrInterrupted
 	ErrExists      = release.ErrExists
 	// ErrNotReady: the operation did its work, but workloads it started again did not get ready.
 	ErrNotReady = errors.New("not ready")
@@ -89,7 +90,7 @@ type Volumes struct{ *core }
 
 // core is what the faces share. It is set up by New and does not change after.
 type core struct {
-	journal
+	*journal.Journal
 	// env plans and applies deployments on this host; gw is the host gateway.
 	env    *deployment.Env
 	gw     *gateway.Gateway
@@ -148,10 +149,10 @@ func New(d Deps) (*Service, error) {
 	if d.Notify == nil {
 		d.Notify = func(string) {}
 	}
-	c := &core{journal: journal{store: d.Store, log: d.Log, now: time.Now, pid: os.Getpid(), hostname: hostname},
+	c := &core{Journal: &journal.Journal{Store: d.Store, Log: d.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname},
 		env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact,
 		freeSpace: freeSpace, notify: d.Notify}
 	life, vols := &Lifecycle{c}, &Volumes{c}
 	return &Service{Lifecycle: life, Repairs: &Repairs{c}, Recovery: &Recovery{c, life, vols}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: vols,
-		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), core: c}, nil
+		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.Log, journal.ActorOf), core: c}, nil
 }
