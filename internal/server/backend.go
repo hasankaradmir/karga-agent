@@ -71,7 +71,7 @@ func events(progress func(api.Event)) func(deployment.Event) {
 		return nil
 	}
 	return func(e deployment.Event) {
-		progress(api.Event{Kind: e.Kind, Name: e.Name, Phase: e.Phase, Detail: e.Detail})
+		progress(api.Event{Kind: e.Kind, Name: e.Name, Phase: api.Phase(e.Phase), Detail: e.Detail})
 	}
 }
 
