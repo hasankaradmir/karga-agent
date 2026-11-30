@@ -200,6 +200,7 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
   value is set when the container is created, and a new value recreates the container.
 
 ### Fixed
+- A restore of a volume no workload mounts says it cannot be restored (it said copied).
 - A Service whose workload was recreated (a repair, a recreate upgrade) was unreachable until the
   new container passed its health check, and for good when it did not: the release proxy routes to
   the alias of the revision a container was created from, an upgrade that left the workload as it

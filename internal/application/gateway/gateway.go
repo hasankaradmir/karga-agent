@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -215,7 +214,7 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 		} else {
 			err = g.files.Gateway.WriteExpose(rel, before)
 		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
 			return err
 		}
 		_, err = g.syncLocked(ctx, "")
