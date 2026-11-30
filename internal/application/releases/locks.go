@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/hasankaradmir/karga-server/internal/application/gateway"
 )
 
 // opLocks serialize the operations of each release inside this process: a user's command waits
@@ -11,7 +13,7 @@ import (
 //
 // Lock order: a release's lock first, then the gateway's (gateway.Lock, taken by its syncs and
 // exposes). Gateway settings changes take only the gateway's; nothing that holds the gateway's
-// lock may wait for a release's, or it deadlocks against a running deploy.
+// lock may wait for a release's, or it deadlocks against a running deploy: lock refuses it.
 type opLocks struct {
 	mu   sync.Mutex
 	busy map[string]*releaseLock // releases someone holds or waits for
@@ -21,6 +23,10 @@ type opLocks struct {
 // what an operation plans cannot go stale before it runs. It waits until rel is free or the wait's
 // context (WithWait; ctx otherwise) ends. Call the returned function to let go.
 func (o *opLocks) lock(ctx context.Context, rel string) (func(), error) {
+	if gateway.Held(ctx) {
+		// The lock order is the release's, then the gateway's: waiting here could deadlock.
+		return nil, fmt.Errorf("release %s: its lock taken under the gateway lock (a release's lock comes first)", rel)
+	}
 	l := o.ref(rel)
 	wait := waitContext(ctx)
 	select {

@@ -188,6 +188,9 @@ func Lock(ctx context.Context, home string) (context.Context, func(), error) {
 // heldKey marks a context whose caller holds the gateway lock of the home it names.
 type heldKey struct{}
 
+// Held reports whether ctx's caller holds a gateway lock (Lock's context).
+func Held(ctx context.Context) bool { _, ok := ctx.Value(heldKey{}).(string); return ok }
+
 var (
 	semsMu sync.Mutex
 	sems   = map[string]chan struct{}{}
