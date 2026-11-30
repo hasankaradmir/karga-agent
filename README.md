@@ -60,7 +60,7 @@ $ karga version                          # the CLI's and the server's version an
   failed one at `warn`, with its error: `journalctl -u karga-server -p warning` finds them). It
   waits up to 30 seconds for Docker to answer when it starts. One server owns a `KARGA_HOME`.
 - **Compatibility:** the CLI and the server work together when they speak the same major API
-  version (`4.x`), whatever their release versions; otherwise every command says which one to
+  version (`6.x`), whatever their release versions; otherwise every command says which one to
   upgrade.
 - **Operations** run in the server: a client that goes away (Ctrl-C) does not stop them. Operations
   on one release run one after the other, from planning to the end. On `systemctl stop` the server
