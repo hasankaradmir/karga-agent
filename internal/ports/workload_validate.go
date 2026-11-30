@@ -12,7 +12,7 @@ import (
 
 // RestartPolicies are the restart policies a WorkloadRequest may ask for: a Workload's, and ""
 // ("never").
-var RestartPolicies = append([]string{""}, resource.RestartPolicies...)
+var RestartPolicies = append([]string{""}, resource.RestartPolicies()...)
 
 // Validate checks r as every Runtime does before it creates anything, so that a fake runtime
 // refuses what Docker refuses: the error wraps ErrInvalid.
@@ -28,7 +28,7 @@ func (r WorkloadRequest) Validate() error {
 		if !resource.ValidPort(p.ContainerPort) {
 			errs = append(errs, fmt.Errorf("invalid port %d", p.ContainerPort))
 		}
-		if !slices.Contains(resource.Protocols, strings.ToLower(p.Protocol)) {
+		if !slices.Contains(resource.Protocols(), strings.ToLower(p.Protocol)) {
 			errs = append(errs, fmt.Errorf("port %d: invalid protocol %q", p.ContainerPort, p.Protocol))
 		}
 		if p.HostPort == 0 {
