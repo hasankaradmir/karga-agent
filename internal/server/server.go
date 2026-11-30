@@ -161,7 +161,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	host.UseRuntime(info)
 	s := &Server{cfg: cfg, svc: svc, store: store, unlock: unlock}
 	if !cfg.NoReconcile {
-		s.loop = reconciler.New(q, svc.Reads, svc.Lifecycle, rt, reconciler.Options{Interval: cfg.ReconcileInterval, Log: cfg.Log})
+		s.loop = reconciler.New(q, svc.Reads, svc.Repairs, rt, reconciler.Options{Interval: cfg.ReconcileInterval, Log: cfg.Log})
 	}
 	return s, nil
 }
@@ -232,7 +232,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 	// while every other release is served at once. The reconciler starts when they are done.
 	// An interrupted gateway settings change is undone before any resume syncs the gateway.
 	s.svc.Gateway.Recover(ctx)
-	resumed := s.svc.Lifecycle.Resume(ctx)
+	resumed := s.svc.Recovery.Resume(ctx)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(l) }()
 	loopDone := make(chan struct{})

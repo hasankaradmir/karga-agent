@@ -52,7 +52,7 @@ resume, the others are served at once.
 
 **Reconciliation.** Desired state is each release's current revision and its applied resources;
 only install, upgrade and rollback change it. karga-server's reconciler (`internal/application/
-reconciler`, the queue and the loop; `releases.Lifecycle.Repair`, the repairs) brings the runtime back to it:
+reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs) brings the runtime back to it:
 
 - *Triggers:* Docker events of karga's containers (die, stop, destroy, oom, unhealthy; 2 s debounce),
   a pass over every release every 30 s (`--reconcile-interval`), the server's start, and every

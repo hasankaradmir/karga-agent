@@ -84,7 +84,7 @@ func TestLifecycleGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.rt.Calls = nil
-	rep, err := e.svc.Lifecycle.Repair(ctx, "cache", false)
+	rep, err := e.svc.Repairs.Repair(ctx, "cache", false)
 	record("repair a removed container", rep, err)
 
 	// A karga-server that stopped in the middle of an upgrade to revision 5: the revision is recorded,
@@ -95,7 +95,7 @@ func TestLifecycleGolden(t *testing.T) {
 		PID: deadPID(t), Hostname: e.svc.hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
 		t.Fatal(err)
 	}
-	<-e.svc.Lifecycle.Resume(ctx)
+	<-e.svc.Recovery.Resume(ctx)
 	record("resume an interrupted upgrade", nil, nil)
 
 	res, err = e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache"})

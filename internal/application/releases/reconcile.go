@@ -181,7 +181,7 @@ func (r *repairs) next(rel string, now time.Time) time.Time {
 
 // NextRepair is when a failed repair of release name may be tried again (zero if none waits): a
 // loop that reacts to events only must come back then, as no event may follow.
-func (s *Lifecycle) NextRepair(name string) time.Time { return s.repairs.next(name, s.now()) }
+func (s *Repairs) NextRepair(name string) time.Time { return s.repairs.next(name, s.now()) }
 
 // gaveUp lists what karga stopped repairing in a release.
 func (r *repairs) gaveUp(rel string, now time.Time) map[string]string {
@@ -213,11 +213,11 @@ type planned struct {
 }
 
 // startRepair, restartRepair and syncGateway are repairs of one step.
-func (s *Lifecycle) startRepair(container string) func(context.Context) error {
+func (s *Repairs) startRepair(container string) func(context.Context) error {
 	return func(ctx context.Context) error { return s.rt.StartWorkload(ctx, container) }
 }
 
-func (s *Lifecycle) restartRepair(container string) func(context.Context) error {
+func (s *Repairs) restartRepair(container string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		if err := s.rt.StopWorkload(ctx, container, 0); err != nil {
 			return err
@@ -226,7 +226,7 @@ func (s *Lifecycle) restartRepair(container string) func(context.Context) error 
 	}
 }
 
-func (s *Lifecycle) syncGateway(ctx context.Context) error {
+func (s *Repairs) syncGateway(ctx context.Context) error {
 	_, err := s.gw.Sync(ctx)
 	return err
 }
@@ -253,17 +253,17 @@ func lostVolume(rel, vol string) func(context.Context) error {
 // Repair brings release name's runtime back to its current revision. force forgets earlier
 // failures first (karga reconcile). A Volume missing in the runtime is not created: its files are
 // gone, and its workloads would start empty (RepairEmptyVolumes does).
-func (s *Lifecycle) Repair(ctx context.Context, name string, force bool) (*ReconcileResult, error) {
+func (s *Repairs) Repair(ctx context.Context, name string, force bool) (*ReconcileResult, error) {
 	return s.repair(ctx, name, force, false)
 }
 
 // RepairEmptyVolumes is a forced Repair that also creates the missing Volumes, empty (karga
 // reconcile --empty-volumes).
-func (s *Lifecycle) RepairEmptyVolumes(ctx context.Context, name string) (*ReconcileResult, error) {
+func (s *Repairs) RepairEmptyVolumes(ctx context.Context, name string) (*ReconcileResult, error) {
 	return s.repair(ctx, name, true, true)
 }
 
-func (s *Lifecycle) repair(ctx context.Context, name string, force, emptyVolumes bool) (*ReconcileResult, error) {
+func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes bool) (*ReconcileResult, error) {
 	// What is observed below is acted on: nothing else may change the release meanwhile. A busy
 	// release is skipped; the command working on it leaves it as it should be.
 	unlock, err := s.locks.tryLock(name)
@@ -317,7 +317,7 @@ func (s *Lifecycle) repair(ctx context.Context, name string, force, emptyVolumes
 
 // skipReason says why rel is not repaired now ("" if it is): paused, not deployed, or an
 // operation running on it.
-func (s *Lifecycle) skipReason(ctx context.Context, rel release.Release) (string, error) {
+func (s *Repairs) skipReason(ctx context.Context, rel release.Release) (string, error) {
 	s.recordUnfinished(ctx, rel.Name)
 	why := rel.Unreconcilable()
 	if _, err := s.store.RunningOperation(ctx, rel.Name); err == nil {
@@ -332,7 +332,7 @@ func (s *Lifecycle) skipReason(ctx context.Context, rel release.Release) (string
 // to make now: what is missing is recreated, a stopped or unhealthy container restarted, the
 // gateway synced if an exposure has none. A missing Volume is not, unless emptyVolumes: its repair
 // fails, and what is missing waits. Repairs waiting out their backoff, or given up on, are left out.
-func (s *Lifecycle) diagnose(ctx context.Context, name string, applied, present []release.AppliedResource, emptyVolumes bool) []planned {
+func (s *Repairs) diagnose(ctx context.Context, name string, applied, present []release.AppliedResource, emptyVolumes bool) []planned {
 	now := s.now()
 	var todo []planned
 	add := func(p planned) {
@@ -385,7 +385,7 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 
 // workloadRepair is the repair of applied workload or proxy a, if it needs one: started when it
 // does not run, restarted when unhealthy (Docker's healthcheck, or karga's probe failing again).
-func (s *Lifecycle) workloadRepair(ctx context.Context, name string, a release.AppliedResource) (planned, bool) {
+func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.AppliedResource) (planned, bool) {
 	if a.Kind != resource.KindWorkload && a.Kind != deployment.KindProxy {
 		return planned{}, false
 	}
@@ -423,7 +423,7 @@ func (s *Lifecycle) workloadRepair(ctx context.Context, name string, a release.A
 
 // gatewayRepair is the gateway's sync when a release exposes something and the gateway is
 // missing or not running.
-func (s *Lifecycle) gatewayRepair(ctx context.Context, name string) (planned, bool) {
+func (s *Repairs) gatewayRepair(ctx context.Context, name string) (planned, bool) {
 	gw, err := s.gw.Current(ctx)
 	if err == nil {
 		var st ports.WorkloadStatus
@@ -439,7 +439,7 @@ func (s *Lifecycle) gatewayRepair(ctx context.Context, name string) (planned, bo
 }
 
 // act makes the repairs of todo as steps of op and returns their errors.
-func (s *Lifecycle) act(ctx context.Context, op *release.Operation, rel release.Release, present []release.AppliedResource, todo []planned, res *ReconcileResult) error {
+func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Release, present []release.AppliedResource, todo []planned, res *ReconcileResult) error {
 	rt := s.rt
 	var errs []error
 	step := func(p planned, err error) {
@@ -473,7 +473,7 @@ func (s *Lifecycle) act(ctx context.Context, op *release.Operation, rel release.
 // recreate creates what is missing from the current revision, through the same plan and executor as
 // an upgrade, without a new revision. Only creates are applied: anything else that differs (a newer
 // karga's defaults, for example) waits for the user's next upgrade.
-func (s *Lifecycle) recreate(ctx context.Context, rt ports.Runtime, op *release.Operation, rel release.Release, present []release.AppliedResource) ([]release.Step, error) {
+func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Operation, rel release.Release, present []release.AppliedResource) ([]release.Step, error) {
 	rev, err := s.store.GetRevision(ctx, rel.Name, rel.CurrentRevision)
 	if err != nil {
 		return nil, err
@@ -508,7 +508,7 @@ func (s *Lifecycle) recreate(ctx context.Context, rt ports.Runtime, op *release.
 
 // healed marks a workload applied again once its container, created from the current revision by
 // an earlier (interrupted) repair, runs: its digest label says which spec it runs.
-func (s *Lifecycle) healed(ctx context.Context, rt ports.Runtime, rel string, a release.AppliedResource) {
+func (s *Repairs) healed(ctx context.Context, rt ports.Runtime, rel string, a release.AppliedResource) {
 	st, err := rt.GetWorkload(ctx, a.RuntimeName)
 	if err != nil || st.State != ports.StateRunning || st.Labels[ports.LabelDigest] == "" {
 		return
@@ -528,7 +528,7 @@ func pkgOf(rev release.Revision) packages.Metadata {
 }
 
 // Pause stops (or with paused false, resumes) reconciliation of a release.
-func (s *Lifecycle) Pause(ctx context.Context, name string, paused bool) error {
+func (s *Repairs) Pause(ctx context.Context, name string, paused bool) error {
 	unlock, err := s.locks.lock(ctx, name)
 	if err != nil {
 		return err

@@ -29,7 +29,7 @@ func TestReconcileRepairs(t *testing.T) {
 	must[*Result](t)(e.install())
 	reconcile := func() *ReconcileResult {
 		t.Helper()
-		return must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", true))
+		return must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", true))
 	}
 	if res := reconcile(); len(res.Actions) != 0 || res.Skipped != "" {
 		t.Fatalf("nothing to do: %+v", res)
@@ -108,7 +108,7 @@ func TestReconcileDoesNotCreateAMissingVolume(t *testing.T) {
 	if err := e.rt.DeleteVolume(ctx, "cache-redis-data"); err != nil {
 		t.Fatal(err)
 	}
-	res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", true))
+	res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", true))
 	if actionsOf(res) != "create:Volume/redis-data:failed" || !strings.Contains(res.Actions[0].Error, "'karga reconcile cache --empty-volumes'") {
 		t.Fatalf("repair: %s %+v", actionsOf(res), res.Actions)
 	}
@@ -119,7 +119,7 @@ func TestReconcileDoesNotCreateAMissingVolume(t *testing.T) {
 	if st.Reconcile == nil || st.Reconcile.Status != string(release.OperationFailed) {
 		t.Fatalf("status: %+v", st.Reconcile)
 	}
-	res = must[*ReconcileResult](t)(e.svc.Lifecycle.RepairEmptyVolumes(ctx, "cache"))
+	res = must[*ReconcileResult](t)(e.svc.Repairs.RepairEmptyVolumes(ctx, "cache"))
 	if !strings.Contains(actionsOf(res), "create:Volume/redis-data:done") || !strings.Contains(actionsOf(res), "create:Workload/redis:done") {
 		t.Fatalf("--empty-volumes: %s", actionsOf(res))
 	}
@@ -132,13 +132,13 @@ func TestReconcileLeavesAlone(t *testing.T) {
 	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Lifecycle.Pause(ctx, "cache", true); err != nil {
+	if err := e.svc.Repairs.Pause(ctx, "cache", true); err != nil {
 		t.Fatal(err)
 	}
-	if res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false)); res.Skipped != "paused" || e.rt.Workload("cache-redis").State == ports.StateRunning {
+	if res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false)); res.Skipped != "paused" || e.rt.Workload("cache-redis").State == ports.StateRunning {
 		t.Fatalf("paused: %+v", res)
 	}
-	if err := e.svc.Lifecycle.Pause(ctx, "cache", false); err != nil {
+	if err := e.svc.Repairs.Pause(ctx, "cache", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,7 +148,7 @@ func TestReconcileLeavesAlone(t *testing.T) {
 		t.Fatal("expected failed upgrade")
 	}
 	e.rt.Health = ""
-	if res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false)); !strings.Contains(res.Skipped, "failed") {
+	if res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false)); !strings.Contains(res.Skipped, "failed") {
 		t.Fatalf("failed release: %+v", res)
 	}
 }
@@ -164,24 +164,24 @@ func TestReconcileBacksOffAndGivesUp(t *testing.T) {
 	}
 	e.rt.Fail["StartWorkload:cache-redis"] = errors.New("boom")
 	for i := range 5 {
-		res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
+		res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 		if actionsOf(res) != "start:Workload/redis:failed" {
 			t.Fatalf("attempt %d: %s", i, actionsOf(res))
 		}
 		// Too early for the next attempt: backoff.
-		if res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false)); len(res.Actions) != 0 {
+		if res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false)); len(res.Actions) != 0 {
 			t.Fatalf("attempt %d retried without backoff", i)
 		}
 		now = now.Add(2 * time.Minute) // past the backoff (10s doubling), within the 10-minute window
 	}
 	now = now.Add(-time.Minute) // 5 failures in the last 9 minutes
-	res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
+	res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 	if len(res.Actions) != 0 || !strings.Contains(res.GaveUp["Workload/redis"], "boom") {
 		t.Fatalf("after 5 failures: %+v", res)
 	}
 	// karga reconcile forgets the failures.
 	delete(e.rt.Fail, "StartWorkload:cache-redis")
-	if res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", true)); actionsOf(res) != "start:Workload/redis:done" || res.GaveUp != nil {
+	if res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", true)); actionsOf(res) != "start:Workload/redis:done" || res.GaveUp != nil {
 		t.Fatalf("forced: %+v", res)
 	}
 }
@@ -191,7 +191,7 @@ func TestNextRepair(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	must[*Result](t)(e.install())
-	if at := e.svc.Lifecycle.NextRepair("cache"); !at.IsZero() {
+	if at := e.svc.Repairs.NextRepair("cache"); !at.IsZero() {
 		t.Fatalf("nothing waits: %v", at)
 	}
 	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
@@ -200,17 +200,17 @@ func TestNextRepair(t *testing.T) {
 	e.rt.Fail = map[string]error{"StartWorkload:cache-redis": errors.New("busy")}
 	now := time.Now()
 	e.svc.now = func() time.Time { return now }
-	must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
-	if at := e.svc.Lifecycle.NextRepair("cache"); !at.Equal(now.Add(repairFirstDelay)) {
+	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
+	if at := e.svc.Repairs.NextRepair("cache"); !at.Equal(now.Add(repairFirstDelay)) {
 		t.Fatalf("next repair at %v, want %v", at, now.Add(repairFirstDelay))
 	}
-	if at := e.svc.Lifecycle.NextRepair("other"); !at.IsZero() {
+	if at := e.svc.Repairs.NextRepair("other"); !at.IsZero() {
 		t.Fatalf("another release waits: %v", at)
 	}
 	e.rt.Fail = nil
 	now = now.Add(repairFirstDelay)
-	must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
-	if at := e.svc.Lifecycle.NextRepair("cache"); !at.IsZero() {
+	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
+	if at := e.svc.Repairs.NextRepair("cache"); !at.IsZero() {
 		t.Fatalf("a successful repair waits for nothing: %v", at)
 	}
 }
@@ -285,7 +285,7 @@ func TestReconcileBacksOffACrashLoop(t *testing.T) {
 		if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
 			t.Fatal(err)
 		}
-		res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
+		res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 		if actionsOf(res) == "start:Workload/redis:done" {
 			starts++
 		}
@@ -294,20 +294,20 @@ func TestReconcileBacksOffACrashLoop(t *testing.T) {
 		}
 		now = now.Add(15 * time.Second)
 	}
-	res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
+	res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 	if !strings.Contains(res.GaveUp["Workload/redis"], "failed again within 10m0s of its last repair") || starts > 6 {
 		t.Fatalf("after %d starts: %+v", starts, res)
 	}
 	// Up for longer than the window, a later failure is repaired at once again.
-	if err := e.svc.Lifecycle.Pause(ctx, "cache", false); err != nil { // forgets the failures, as karga resume does
+	if err := e.svc.Repairs.Pause(ctx, "cache", false); err != nil { // forgets the failures, as karga resume does
 		t.Fatal(err)
 	}
-	must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false))
+	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 	now = now.Add(11 * time.Minute)
 	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if res := must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", false)); actionsOf(res) != "start:Workload/redis:done" {
+	if res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false)); actionsOf(res) != "start:Workload/redis:done" {
 		t.Fatalf("later failure: %s", actionsOf(res))
 	}
 }
@@ -321,7 +321,7 @@ func TestStatusShowsOnlyThisInstallsRepairs(t *testing.T) {
 	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
 		t.Fatal(err)
 	}
-	must[*ReconcileResult](t)(e.svc.Lifecycle.Repair(ctx, "cache", true))
+	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", true))
 	if st := must[*StatusReport](t)(e.svc.Reads.Status(ctx, "cache")); st.Reconcile.Last.IsZero() {
 		t.Fatal("the repair is not shown")
 	}
@@ -354,7 +354,7 @@ func TestRepairStepHasATimeout(t *testing.T) {
 	repairTimeout = 50 * time.Millisecond
 	done := make(chan *ReconcileResult, 1)
 	go func() {
-		res, _ := e.svc.Lifecycle.Repair(ctx, "cache", true)
+		res, _ := e.svc.Repairs.Repair(ctx, "cache", true)
 		done <- res
 	}()
 	select {
@@ -380,7 +380,7 @@ func TestRepairPullHasATimeout(t *testing.T) {
 	repairPullTimeout = 50 * time.Millisecond
 	done := make(chan error, 1)
 	go func() {
-		_, err := e.svc.Lifecycle.Repair(ctx, "cache", true)
+		_, err := e.svc.Repairs.Repair(ctx, "cache", true)
 		done <- err
 	}()
 	select {
@@ -428,7 +428,7 @@ func TestRepairRoutesTheProxyOnceTheWorkloadRuns(t *testing.T) {
 			}
 		}
 	}()
-	_, _ = e.svc.Lifecycle.Repair(ctx, "cache", true)
+	_, _ = e.svc.Repairs.Repair(ctx, "cache", true)
 	close(done)
 	if !<-routed {
 		data, _ := os.ReadFile(cds)

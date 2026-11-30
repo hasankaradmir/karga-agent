@@ -47,8 +47,12 @@ func (invalid) Is(target error) bool { return target == ports.ErrInvalid }
 // Service is the release service. Its faces share one core: the state, the runtime, the locks and
 // the deploy steps; nothing outside the package reaches it.
 type Service struct {
-	// Lifecycle installs, upgrades, rolls back, uninstalls, resumes and repairs releases.
+	// Lifecycle installs, upgrades, rolls back and uninstalls releases.
 	Lifecycle *Lifecycle
+	// Repairs brings releases back to their current revision (the reconciler) and pauses them.
+	Repairs *Repairs
+	// Recovery finishes or aborts, at start, the operations a stopped karga-server left running.
+	Recovery *Recovery
 	// Reads answers questions about releases; it changes nothing.
 	Reads *Reads
 	// Containers reach into a release's containers: logs and exec.
@@ -63,6 +67,17 @@ type Service struct {
 
 // Lifecycle changes releases.
 type Lifecycle struct{ *core }
+
+// Repairs repairs releases and pauses their repairs.
+type Repairs struct{ *core }
+
+// Recovery resumes interrupted operations: deployments and uninstalls through life, volume
+// restores and backups through vols.
+type Recovery struct {
+	*core
+	life *Lifecycle
+	vols *Volumes
+}
 
 // Reads reads releases; it changes nothing.
 type Reads struct{ *core }
@@ -144,6 +159,7 @@ func New(d Deps) (*Service, error) {
 	}
 	c := &core{store: d.Store, env: env, gw: gateway.New(d.Runtime, d.Host, d.Home).WithLog(d.Log), rt: d.Runtime, home: d.Home, redact: d.Redact, log: d.Log, now: time.Now,
 		freeSpace: freeSpace, pid: os.Getpid(), hostname: hostname, notify: d.Notify}
-	return &Service{Lifecycle: &Lifecycle{c}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: &Volumes{c},
+	life, vols := &Lifecycle{c}, &Volumes{c}
+	return &Service{Lifecycle: life, Repairs: &Repairs{c}, Recovery: &Recovery{c, life, vols}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: vols,
 		Gateway: gatewaysettings.New(c.gw, c.home, c.rt, c.log, actorOf), core: c}, nil
 }

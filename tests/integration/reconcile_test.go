@@ -28,7 +28,7 @@ func TestReconcilerRepairsFromDockerEvents(t *testing.T) {
 		Values: releases.Values{Sets: packages.Sets([]string{"strategy=recreate"}...)}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	loop := reconciler.New(reconciler.NewQueue(0), s.Reads, s.Lifecycle, rt,
+	loop := reconciler.New(reconciler.NewQueue(0), s.Reads, s.Repairs, rt,
 		reconciler.Options{Only: func(rel string) bool { return rel == name }}) // other tests share the host
 	go loop.Run(ctx)
 	container := containerName(t, rt, name, "web")
