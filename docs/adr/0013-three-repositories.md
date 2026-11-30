@@ -1,10 +1,10 @@
-# ADR-0013: three repositories: karga-cli, karga-server, karga-sdk
+# ADR-0013: three repositories: karga-cli, karga-agent, karga-sdk
 
 **Status:** accepted; ADR-0014 replaces what karga-sdk holds and the compatibility rules.
 
 **Decision:** karga lives in three public repositories:
 
-- **karga-server** (`github.com/hasankaradmir/karga-server`): the server, its adapters (Docker,
+- **karga-agent** (`github.com/hasankaradmir/karga-agent`): the server, its adapters (Docker,
   file store, Envoy), the systemd unit and install script, the integration and e2e tests, and the
   design documents (`docs/`).
 - **karga-cli** (`github.com/hasankaradmir/karga-cli`): the CLI, its install script, the user

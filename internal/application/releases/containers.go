@@ -12,8 +12,8 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Logs writes container logs to w. Several containers are prefixed "name | " per line; without

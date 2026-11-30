@@ -23,13 +23,13 @@ linters:
       analyze-types: true
     depguard:
       rules:
-        # karga-server serves the CLI over the API in karga-sdk; it never imports the CLI.
+        # karga-agent serves the CLI over the API in karga-sdk; it never imports the CLI.
         server:
           files:
             - "$all"
           deny:
             - pkg: github.com/hasankaradmir/karga-cli/
-              desc: karga-server must not depend on the CLI
+              desc: karga-agent must not depend on the CLI
         # The application talks to the runtime, the state and the proxies only through ports; the
         # composition root (internal/bootstrap, cmd) picks the adapters. Tests may use the fakes.
         application:
@@ -37,15 +37,15 @@ linters:
             - "**/internal/application/**"
             - "!$test"
           deny:
-            - pkg: github.com/hasankaradmir/karga-server/internal/adapters
+            - pkg: github.com/hasankaradmir/karga-agent/internal/adapters
               desc: the application uses ports, not adapters
-            - pkg: github.com/hasankaradmir/karga-server/internal/infrastructure
+            - pkg: github.com/hasankaradmir/karga-agent/internal/infrastructure
               desc: the application uses ports, not infrastructure
             - pkg: github.com/moby
               desc: the application uses ports.Runtime, not Docker
-            - pkg: github.com/hasankaradmir/karga-server/internal/fsutil
+            - pkg: github.com/hasankaradmir/karga-agent/internal/fsutil
               desc: the application writes files through the file ports (ports.ReleaseFiles, ...)
-            - pkg: github.com/hasankaradmir/karga-server/internal/home
+            - pkg: github.com/hasankaradmir/karga-agent/internal/home
               desc: the application knows no KARGA_HOME layout; the file ports do
         # The domain is the model and its rules: plain Go over karga-sdk/resource (the shared language),
         # with no ports, use cases, adapters or files.
@@ -53,22 +53,22 @@ linters:
           files:
             - "**/internal/domain/**"
           deny:
-            - pkg: github.com/hasankaradmir/karga-server/internal/ports
+            - pkg: github.com/hasankaradmir/karga-agent/internal/ports
               desc: the domain does not reach the runtime or the state
-            - pkg: github.com/hasankaradmir/karga-server/internal/application
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application
               desc: use cases build on the domain, not the other way
-            - pkg: github.com/hasankaradmir/karga-server/internal/adapters
+            - pkg: github.com/hasankaradmir/karga-agent/internal/adapters
               desc: the domain knows no adapter
-            - pkg: github.com/hasankaradmir/karga-server/internal/fsutil
+            - pkg: github.com/hasankaradmir/karga-agent/internal/fsutil
               desc: the domain writes no files
-            - pkg: github.com/hasankaradmir/karga-server/internal/home
+            - pkg: github.com/hasankaradmir/karga-agent/internal/home
               desc: the domain knows no KARGA_HOME
         # The test fakes stand in for adapters; they do not build on them.
         testing:
           files:
             - "**/internal/testing/**"
           deny:
-            - pkg: github.com/hasankaradmir/karga-server/internal/adapters
+            - pkg: github.com/hasankaradmir/karga-agent/internal/adapters
               desc: a fake implements the ports itself
         # The wire (karga-sdk/api) is the socket adapter's business: the application, the ports, the
         # domain and the composition root have their own types, and adapters/socketapi maps them.
@@ -90,7 +90,7 @@ linters:
             - "**/internal/application/volumes/**"
             - "**/internal/application/journal/**"
           deny:
-            - pkg: github.com/hasankaradmir/karga-server/internal/application/releases
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
               desc: volumes and journal sit below the release service
         # The journal is below every use case: the gateway marks its lock in the journal's context
         # (journal.WithGatewayLock), not the other way.
@@ -99,7 +99,7 @@ linters:
             - "**/internal/application/journal/**"
             - "!$test"
           deny:
-            - pkg: github.com/hasankaradmir/karga-server/internal/application/gateway
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/gateway
               desc: the gateway builds on the journal
 
   exclusions:
@@ -118,4 +118,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/hasankaradmir/karga-server
+        - github.com/hasankaradmir/karga-agent

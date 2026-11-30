@@ -11,17 +11,17 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
-	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports/runtimetest"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 // failingProxies is envoy.Offline whose next failures WaitReady calls fail.
@@ -175,7 +175,7 @@ func TestGatewayDocuments(t *testing.T) {
 	}
 }
 
-// TestInterruptedGatewayChangeIsUndone: revisions an apply wrote before karga-server stopped,
+// TestInterruptedGatewayChangeIsUndone: revisions an apply wrote before karga-agent stopped,
 // unconfirmed, go when it starts; the revision before is in force again (SA-09). Without a mark,
 // and after an apply that ended, nothing changes.
 func TestInterruptedGatewayChangeIsUndone(t *testing.T) {

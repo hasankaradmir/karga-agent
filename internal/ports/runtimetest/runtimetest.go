@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Config tells the suite which image and commands to use.

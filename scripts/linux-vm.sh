@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs make targets in a Linux VM with Docker, Go and gcc, for the Linux-only parts of karga-server
+# Runs make targets in a Linux VM with Docker, Go and gcc, for the Linux-only parts of karga-agent
 # (gateway, release proxy). Uses OrbStack (orb) when installed, otherwise Lima (limactl).
 #
 #   scripts/linux-vm.sh [make targets...]     default: test-integration test-e2e
 #   KARGA_VM=name   machine name (default karga-linux)
 #
 # The machine is created and provisioned on first use. The working tree (without .git, bin and
-# docs) is copied to ~/src/karga-server in the machine before every run, with the karga-cli (for the
+# docs) is copied to ~/src/karga-agent in the machine before every run, with the karga-cli (for the
 # e2e tests) and karga-sdk checkouts next to it when they exist, and a go.work next to them (to test
 # unreleased changes of the three together).
 set -euo pipefail

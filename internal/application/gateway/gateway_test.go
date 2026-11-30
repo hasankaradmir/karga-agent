@@ -16,13 +16,13 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
-	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/testing/fakeruntime"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
 func testSettings() hostgateway.Settings {
@@ -251,7 +251,7 @@ func TestLockHonoursContext(t *testing.T) {
 	}
 }
 
-// A gateway another KARGA_HOME's karga-server runs is left alone: replacing it would make the two
+// A gateway another KARGA_HOME's karga-agent runs is left alone: replacing it would make the two
 // servers replace each other's for ever.
 func TestSyncRefusesAnotherHomesGateway(t *testing.T) {
 	h := testHost(true)

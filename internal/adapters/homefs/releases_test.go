@@ -7,7 +7,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 )
 
 func cfgRes(name string, files map[string]string) resource.Resource {

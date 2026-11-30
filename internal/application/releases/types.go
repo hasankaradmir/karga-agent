@@ -6,8 +6,8 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // What the release service is asked and what it answers. internal/adapters/socketapi maps them to and from the

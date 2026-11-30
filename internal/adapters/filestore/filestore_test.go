@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/ports/storetest"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports/storetest"
 )
 
 func open(t *testing.T) *Store {
@@ -76,7 +76,7 @@ func TestOpenGuards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "state", "version.yaml"), []byte("version: 99\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(home); err == nil || !strings.Contains(err.Error(), "newer karga-server") {
+	if _, err := Open(home); err == nil || !strings.Contains(err.Error(), "newer karga-agent") {
 		t.Fatalf("newer format: %v", err)
 	}
 	for _, bad := range []string{"", "version: 0\n", "other: 1\n"} {

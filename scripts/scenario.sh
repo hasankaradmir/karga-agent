@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real-run scenario: builds karga-server and the karga CLI and drives them against the local Docker
+# Real-run scenario: builds karga-agent and the karga CLI and drives them against the local Docker
 # daemon, checking the business logic end to end. Linux only (the gateway and release proxy need it);
 # from macOS run it in the VM: make test-linux TARGETS=scenario.
 #
@@ -38,10 +38,10 @@ container() { docker ps -a --filter "label=io.karga.release=$1" --filter "label=
 psql() { k exec scn-pg postgres -- psql -U app -d app -tAc "$1" 2>&1 | tr -d '[:space:]'; }
 
 start_server() {
-  "$W/karga-server" --home "$H" --socket "$KARGA_SOCKET" >>"$W/server.log" 2>&1 &
+  "$W/karga-agent" --home "$H" --socket "$KARGA_SOCKET" >>"$W/server.log" 2>&1 &
   SRV=$!
   for _ in $(seq 100); do k list >/dev/null 2>&1 && return 0; sleep 0.2; done
-  bad "karga-server did not start: $(tail -5 "$W/server.log")"; exit 1
+  bad "karga-agent did not start: $(tail -5 "$W/server.log")"; exit 1
 }
 cleanup() {
   for r in scn-r scn-pg scn-gw scn-bad scn-out; do k uninstall "$r" --delete-volumes --yes >/dev/null 2>&1; done
@@ -52,7 +52,7 @@ cleanup() {
   done
 }
 
-(cd "$root" && go build -o "$W/karga-server" ./cmd/karga-server) || { echo "FAIL build server"; exit 1; }
+(cd "$root" && go build -o "$W/karga-agent" ./cmd/karga-agent) || { echo "FAIL build server"; exit 1; }
 (cd "$cli" && go build -o "$W/karga" ./cmd/karga) || { echo "FAIL build cli"; exit 1; }
 start_server
 trap cleanup EXIT

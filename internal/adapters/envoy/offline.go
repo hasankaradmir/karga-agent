@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Offline is Proxies without a running Envoy, for tests: it writes the configuration files like

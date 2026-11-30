@@ -15,8 +15,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/mounts"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // A volume backup is a gzipped tar: a manifest entry, then the volume's files below "data/".

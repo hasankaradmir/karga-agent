@@ -14,7 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -87,7 +87,7 @@ func TestLifecycleGolden(t *testing.T) {
 	rep, err := e.svc.Repairs.Repair(ctx, "cache", false)
 	record("repair a removed container", rep, err)
 
-	// A karga-server that stopped in the middle of an upgrade to revision 5: the revision is recorded,
+	// A karga-agent that stopped in the middle of an upgrade to revision 5: the revision is recorded,
 	// the operation still running.
 	res, err = e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: CommonOptions{DryRun: true}, Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.4.3")}, nil)
 	record("dry-run upgrade", res, err)

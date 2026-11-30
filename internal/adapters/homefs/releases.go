@@ -1,4 +1,4 @@
-// Package homefs keeps karga-server's files under KARGA_HOME besides the state: the state key, the
+// Package homefs keeps karga-agent's files under KARGA_HOME besides the state: the state key, the
 // releases' Config and Secret files and proxy directories, the gateway's files and the volumes'
 // restore points. It implements the file ports (ports.KeyStore, ports.ReleaseFiles, ...); writes are
 // atomic (internal/fsutil) and directories private to the karga user unless a container mounts them.
@@ -12,10 +12,10 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-agent/internal/home"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // File modes for materialized Config and Secret files. The revision directory is private to the

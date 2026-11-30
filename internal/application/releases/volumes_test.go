@@ -15,11 +15,11 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 const volPkg = "testdata/volapp"
@@ -308,7 +308,7 @@ func TestVolumeRestoreWriteFailureKeepsTheWorkloadsStopped(t *testing.T) {
 	}
 }
 
-// A restore karga-server stopped in the middle is finished when it starts again, from the backup it
+// A restore karga-agent stopped in the middle is finished when it starts again, from the backup it
 // kept, without taking the restore point again from a volume that may be half written.
 func TestVolumeRestoreResumes(t *testing.T) {
 	e := installVolApp(t)
@@ -423,7 +423,7 @@ func TestVolumeRestoreResumeWithoutBackup(t *testing.T) {
 }
 
 // TestResumedBackupStartsWhatItStopped: the workloads an interrupted backup stopped run again when
-// karga-server starts, in dependsOn order, on a paused release too (SA-19).
+// karga-agent starts, in dependsOn order, on a paused release too (SA-19).
 func TestResumedBackupStartsWhatItStopped(t *testing.T) {
 	e := installVolApp(t)
 	ctx := context.Background()

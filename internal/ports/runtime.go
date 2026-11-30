@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/fault"
+	"github.com/hasankaradmir/karga-agent/internal/domain/fault"
 )
 
 // Errors every Runtime implementation wraps (with %w) so callers can react to them.
@@ -52,8 +52,8 @@ const (
 	// LabelDigest on a workload container is the digest of the spec it was created from, so a
 	// container changed outside karga is told apart.
 	LabelDigest = "io.karga.digest"
-	// LabelHome is the KARGA_HOME of the karga-server that created an object (SI-04): another
-	// karga-server on the same Docker does not take its objects for its own.
+	// LabelHome is the KARGA_HOME of the karga-agent that created an object (SI-04): another
+	// karga-agent on the same Docker does not take its objects for its own.
 	LabelHome = "io.karga.home"
 )
 
@@ -68,7 +68,7 @@ func WithHome(home string, labels map[string]string) map[string]string {
 	return out
 }
 
-// OfHome reports whether an object with labels belongs to the karga-server of home: it has no
+// OfHome reports whether an object with labels belongs to the karga-agent of home: it has no
 // LabelHome (created before the label, Docker cannot add one later), or home's. With home unset,
 // every object does.
 func OfHome(home string, labels map[string]string) bool {

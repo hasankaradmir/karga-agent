@@ -1,5 +1,5 @@
 // Package volumes copies a release's volume data in and out: backups, restores, their restore
-// points, and the recovery of either when karga-server stopped during one. It shares the release
+// points, and the recovery of either when karga-agent stopped during one. It shares the release
 // service's journal, so an operation on a volume holds its release like any other.
 package volumes
 
@@ -15,12 +15,12 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/domain/mounts"
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // ErrNotReady: the backup or restore did its work, but workloads it started again did not get ready.
@@ -292,7 +292,7 @@ type restoreInput struct {
 // workloads mounting it, and those that depend on them, are stopped meanwhile and start again, in
 // order and ready, before it returns. The volume's files are kept as its restore point first
 // (UndoRestore puts them back) unless NoRestorePoint. The backup stays under KARGA_HOME until the
-// restore ends: an interrupted one is finished when karga-server starts again.
+// restore ends: an interrupted one is finished when karga-agent starts again.
 func (s *Service) Restore(ctx context.Context, req VolumeRestoreRequest, r io.Reader, progress func(deployment.Event)) (*VolumeResult, error) {
 	from, err := s.Keep(r)
 	if err != nil {

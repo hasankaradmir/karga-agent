@@ -18,9 +18,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/hostgateway"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // The gateway is the host's single Envoy: it belongs to no release; karga creates it when a Service
@@ -77,7 +77,7 @@ func (t Target) upstream(service string, port int) (string, bool) {
 	return net.JoinHostPort(t.IP, strconv.Itoa(port)), true
 }
 
-// Gateway is the host gateway as karga-server runs it: a container on rt, configured through the
+// Gateway is the host gateway as karga-agent runs it: a container on rt, configured through the
 // host's proxies, with its files.
 type Gateway struct {
 	rt    Runtime
@@ -269,7 +269,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 		return nil, err
 	}
 	// The host has one gateway. Another KARGA_HOME's is never replaced nor removed: two servers
-	// would replace each other's for ever (one karga-server per host).
+	// would replace each other's for ever (one karga-agent per host).
 	for _, o := range gws {
 		if strings.HasPrefix(o.Labels[labelSource], dir+" ") {
 			continue
@@ -278,7 +278,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 			return nil, g.files.Gateway.RemoveDir(dir)
 		}
 		other, _, _ := strings.Cut(o.Labels[labelSource], " ")
-		return nil, fmt.Errorf("%w: the host gateway %s is the one of the karga-server with its state in %s; one karga-server runs per host",
+		return nil, fmt.Errorf("%w: the host gateway %s is the one of the karga-agent with its state in %s; one karga-agent runs per host",
 			ports.ErrConflict, o.Name, filepath.Dir(other))
 	}
 	if !exposed {

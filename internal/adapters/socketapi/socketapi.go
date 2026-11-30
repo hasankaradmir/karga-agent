@@ -1,4 +1,4 @@
-// Package socketapi is karga-server's driving adapter: it serves the API (karga-sdk/api) on the unix
+// Package socketapi is karga-agent's driving adapter: it serves the API (karga-sdk/api) on the unix
 // socket with the release service, maps the wire's requests and answers, gives the service's errors
 // their kinds and names each request's actor (the client's user) and agent (its User-Agent).
 package socketapi
@@ -13,12 +13,12 @@ import (
 	"github.com/hasankaradmir/karga-sdk/api"
 	apiserver "github.com/hasankaradmir/karga-sdk/api/server"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/version"
+	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/version"
 )
 
 // unknownPeer is the actor of a request whose user the kernel did not report.
@@ -48,7 +48,7 @@ func NewHTTPServer(svc *releases.Service, streams context.Context, o Options) *h
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return journal.WithActor(ctx, peerUser(c)) }}
 }
 
-// classify gives karga-server's errors their kind, with its reason, for the client; anything else
+// classify gives karga-agent's errors their kind, with its reason, for the client; anything else
 // is internal.
 func classify(err error) error {
 	conflict := func(r api.Reason) error { return api.WithReason(api.ErrConflict, r) }

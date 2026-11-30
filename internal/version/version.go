@@ -1,4 +1,4 @@
-// Package version reports the build of karga and karga-server.
+// Package version reports the build of karga and karga-agent.
 package version
 
 import (
@@ -6,7 +6,7 @@ import (
 	"runtime/debug"
 )
 
-// Version is set at build time: -ldflags "-X github.com/hasankaradmir/karga-server/internal/version.Version=v0.1.0".
+// Version is set at build time: -ldflags "-X github.com/hasankaradmir/karga-agent/internal/version.Version=v0.1.0".
 var Version = "dev"
 
 // Info describes a build.

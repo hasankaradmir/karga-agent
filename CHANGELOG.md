@@ -5,6 +5,13 @@ All notable changes are listed here, newest first ([Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Changed (names)
+- **karga-server is now karga-agent**: the repository (github.com/hasankaradmir/karga-agent, the Go
+  module path), the binary, the systemd unit (`karga-agent.service`), the release archives and the
+  actor of its own operations (`karga-agent`; those recorded before keep `karga-server`). The
+  install script replaces a `karga-server.service` it finds; the state, the socket and API 6.0 do
+  not change (D49).
+
 ### Changed
 - docs: design.md describes the layers (domain, application, adapters, composition root) and
   ADR-0020 records why the domain has its own packages and every file is behind a port.

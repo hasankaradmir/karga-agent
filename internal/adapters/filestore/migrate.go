@@ -10,7 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // migrations bring a state of format n-1 to n, at Open under the home's lock. Each one is idempotent:

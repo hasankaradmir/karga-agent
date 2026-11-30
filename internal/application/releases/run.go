@@ -12,10 +12,10 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // encodeManifest stores resources as a JSON array with secret values replaced by digests.
@@ -72,7 +72,7 @@ type deployInput struct {
 	Progress func(deployment.Event)
 	// warn receives problems that do not stop the deployment (they become the result's warnings).
 	warn func(string)
-	// resumed deploys a revision that is already recorded, for an operation a stopped karga-server left.
+	// resumed deploys a revision that is already recorded, for an operation a stopped karga-agent left.
 	resumed bool
 	// unchanged is an upgrade with the package and values of the deployed revision: with nothing to
 	// change on the runtime either, it is no new revision (NoOp).

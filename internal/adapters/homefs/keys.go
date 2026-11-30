@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
+	homedir "github.com/hasankaradmir/karga-agent/internal/home"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Keys is the state key of a KARGA_HOME (ports.KeyStore).

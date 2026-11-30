@@ -25,8 +25,8 @@ package marketplace, automatic database migration rollback, platforms other than
 
 ## 2. Architecture
 
-karga is two programs (ADR-0012) in three repositories (ADR-0013): karga-server (this one), the
-karga CLI, and karga-sdk, the Go module both use. **karga-server** owns the state and the container
+karga is two programs (ADR-0012) in three repositories (ADR-0013): karga-agent (this one), the
+karga CLI, and karga-sdk, the Go module both use. **karga-agent** owns the state and the container
 runtime; it serves the release operations on a local unix socket (`/run/karga/karga.sock`, HTTP and
 JSON, no remote API). The **karga** CLI is its client: it packs packages and values files and sends
 them, and streams progress, logs, `exec` (an upgraded connection carrying frames) and backups. Only
@@ -51,7 +51,7 @@ in the background before it repairs anything (section 5); a command on such a re
 resume, the others are served at once.
 
 **Reconciliation.** Desired state is each release's current revision and its applied resources;
-only install, upgrade and rollback change it. karga-server's reconciler (`internal/application/
+only install, upgrade and rollback change it. karga-agent's reconciler (`internal/application/
 reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs; `release.RepairHistory`, when one may run again) brings the runtime back to it:
 
 - *Triggers:* Docker events of karga's containers (die, stop, destroy, oom, unhealthy; 2 s debounce),
@@ -78,7 +78,7 @@ reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs; `re
 - Every repair is an operation of type `reconcile`; `karga events` lists them.
 
 ```
-cmd/karga-server                entry point
+cmd/karga-agent                entry point
 internal/bootstrap              the composition root: takes KARGA_HOME, builds the adapters and the
                                 services, serves the socket, runs the reconciler, shuts down in order
 internal/application/releases   the release service, built once by New(Deps): one unexported core
@@ -205,10 +205,10 @@ file that cannot be read, or lacks its name or status (cut short by a disk error
 stops only its release: it is listed as `unreadable` (its status says why), the reconciler leaves
 it alone, and an operation reads and writes only its own release's file.
 
-Every mutating command records an operation first. One karga-server runs per home and only it runs
+Every mutating command records an operation first. One karga-agent runs per home and only it runs
 operations, so an operation found running after a restart is interrupted: it is resumed, or aborted
 only with `--force`. Operations do
-not depend on their client's connection. When karga-server starts it resumes the operations it
+not depend on their client's connection. When karga-agent starts it resumes the operations it
 left running, with the options recorded on the operation (`--delete-volumes`, `--strategy`,
 `--timeout`, `--keep-history`): install, upgrade and rollback deploy their recorded revision again
 (the plan skips what is done; no new revision), uninstall runs again, a volume restore runs again
@@ -281,7 +281,7 @@ digits of the workload's digest (its spec and the contents of the Configs and Se
 like a Kubernetes pod-template-hash: the same spec keeps its name, a changed one gets a new name.
 The state records each container's name; karga finds the containers of a release by label
 (`io.karga.release`, `io.karga.name`), never by building the name. Every object karga creates
-carries the `KARGA_HOME` of its karga-server (`io.karga.home`): a second karga-server on the same
+carries the `KARGA_HOME` of its karga-agent (`io.karga.home`): a second karga-agent on the same
 Docker leaves another's objects alone; objects created before the label count as its own (Docker
 cannot label an existing object). A failed replace leaves its new
 container stopped next to the old one, for its logs; the next deployment removes it. The release
@@ -319,7 +319,7 @@ Services is refused.
   publishes no port (D42). Every proxy also joins the edge network `karga-edge`: one Docker bridge
   for the host, `internal` (no way out), with traffic between its containers off
   (`enable_icc=false`), so releases stay apart while the host, and so the gateway in its network,
-  reaches every address on it. Its range is karga-server's `--edge-subnet` (`KARGA_EDGE_SUBNET`,
+  reaches every address on it. Its range is karga-agent's `--edge-subnet` (`KARGA_EDGE_SUBNET`,
   default `10.213.0.0/16`); it cannot change while proxies use it. Each release gets a pair of
   addresses, given in order from a counter in `$KARGA_HOME/edge.yaml` (an address a release leaves is
   not given again until the counter wraps); a proxy takes the one its predecessor does not hold, so
@@ -437,7 +437,7 @@ fails later. A `tcp` check is an empty connection; services that penalize those 
 - Integration tests against Docker on Linux (`make test-integration`, or `make test-linux` in a VM),
   run in parallel with one shared `KARGA_HOME`.
   Zero-loss claims are measured with clients on the host and on the release network.
-- End-to-end tests drive the built binaries, karga-server and the karga CLI built from its
+- End-to-end tests drive the built binaries, karga-agent and the karga CLI built from its
   repository (`make test-e2e`), including a server killed mid-upgrade that resumes it.
 - The CLI's own tests run against a fake `Backend` behind the SDK's HTTP handler (`apitest.Serve`),
   with golden files for the text output; the SDK's tests cover the package engine, plans and the

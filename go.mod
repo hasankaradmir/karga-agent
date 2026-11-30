@@ -1,4 +1,4 @@
-module github.com/hasankaradmir/karga-server
+module github.com/hasankaradmir/karga-agent
 
 go 1.27.4
 

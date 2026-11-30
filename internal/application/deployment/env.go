@@ -8,14 +8,14 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Env is what deployments need from where they run: the host's proxies, network and runtime
-// support, the state home, and the key of the digests of secret material. karga-server makes one
+// support, the state home, and the key of the digests of secret material. karga-agent makes one
 // per state home; nothing in it changes after NewEnv.
 type Env struct {
 	host        *proxyops.Host

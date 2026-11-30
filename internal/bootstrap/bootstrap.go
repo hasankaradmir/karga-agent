@@ -1,4 +1,4 @@
-// Package bootstrap is karga-server's composition root: it takes the KARGA_HOME, builds the adapters
+// Package bootstrap is karga-agent's composition root: it takes the KARGA_HOME, builds the adapters
 // (the file store, Envoy, the host network) and the release service on the runtime it is given,
 // serves the API (socketapi) on the unix socket and runs the reconciler.
 package bootstrap
@@ -14,27 +14,27 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/envoy"
-	"github.com/hasankaradmir/karga-server/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-server/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-server/internal/fsutil"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/fsutil"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
 
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
+	"github.com/hasankaradmir/karga-agent/internal/infrastructure/logging"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/socketapi"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/socketapi"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-server/internal/application/reconciler"
-	"github.com/hasankaradmir/karga-server/internal/application/releases"
-	homedir "github.com/hasankaradmir/karga-server/internal/home"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/config"
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/version"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
+	"github.com/hasankaradmir/karga-agent/internal/application/reconciler"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	homedir "github.com/hasankaradmir/karga-agent/internal/home"
+	"github.com/hasankaradmir/karga-agent/internal/infrastructure/config"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/version"
 )
 
-// Config is how karga-server runs.
+// Config is how karga-agent runs.
 type Config struct {
 	Home   string
 	Socket string
@@ -58,7 +58,7 @@ type Config struct {
 // DefaultReconcileInterval is how often every release is looked at besides runtime events.
 const DefaultReconcileInterval = 30 * time.Second
 
-// Server is a running karga-server.
+// Server is a running karga-agent.
 type Server struct {
 	cfg    Config
 	svc    *releases.Service
@@ -78,7 +78,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	if err := config.EnsureHome(config.Config{Home: cfg.Home}); err != nil {
 		return nil, err
 	}
-	// Uploaded packages and volume backups wait here, private to karga-server.
+	// Uploaded packages and volume backups wait here, private to karga-agent.
 	if err := os.MkdirAll(homedir.Layout(cfg.Home).Tmp(), 0o700); err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func lockHome(home string) (func(), error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("another karga-server uses %s", home)
+		return nil, fmt.Errorf("another karga-agent uses %s", home)
 	}
 	return func() { _ = f.Close() }, nil
 }
@@ -185,7 +185,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 	hs := socketapi.NewHTTPServer(s.svc, streams, socketapi.Options{TempDir: homedir.Layout(s.cfg.Home).Tmp(), Mask: s.mask})
 	// Secret values are masked in the log from the start, not only once a release is applied again.
 	s.svc.RegisterSecrets(ctx)
-	// Operations a stopped karga-server left running are resumed in the background: Resume holds
+	// Operations a stopped karga-agent left running are resumed in the background: Resume holds
 	// their releases first, so a command on one waits for its resume and never meets it half done,
 	// while every other release is served at once. The reconciler starts when they are done.
 	// An interrupted gateway settings change is undone before any resume syncs the gateway.
@@ -207,7 +207,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, grace time.Duration)
 			s.loop.Run(ctx)
 		}
 	}()
-	s.cfg.Log.Info("karga-server listening", "socket", s.cfg.Socket, "home", s.cfg.Home, "version", version.Current().Version)
+	s.cfg.Log.Info("karga-agent listening", "socket", s.cfg.Socket, "home", s.cfg.Home, "version", version.Current().Version)
 	select {
 	case err := <-errc:
 		return err

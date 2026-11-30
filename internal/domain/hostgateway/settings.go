@@ -14,7 +14,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/fault"
+	"github.com/hasankaradmir/karga-agent/internal/domain/fault"
 )
 
 // Limits bound the requests of an HTTP listener; zero values mean no limit (IdleTimeout: the

@@ -2,7 +2,7 @@
 
 **Status:** accepted
 
-**Decision:** karga-server is layered domain, application, adapters, composition root, and the
+**Decision:** karga-agent is layered domain, application, adapters, composition root, and the
 layers are a rule, not a convention. The domain (`internal/domain`: `release`, `planning`,
 `hostgateway`, `mounts`, `fault`) is plain Go over `karga-sdk/resource`, the language the SDK
 publishes and the server shares: it imports no port, use case, adapter or file helper. The

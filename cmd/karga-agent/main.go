@@ -1,4 +1,4 @@
-// Command karga-server owns karga's state and container runtime and serves the karga CLI on a
+// Command karga-agent owns karga's state and container runtime and serves the karga CLI on a
 // local unix socket.
 package main
 
@@ -16,25 +16,25 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/logging"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/infrastructure/logging"
 
 	"github.com/hasankaradmir/karga-sdk/api"
 
-	"github.com/hasankaradmir/karga-server/internal/adapters/docker"
-	"github.com/hasankaradmir/karga-server/internal/bootstrap"
-	"github.com/hasankaradmir/karga-server/internal/infrastructure/config"
-	"github.com/hasankaradmir/karga-server/internal/version"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/docker"
+	"github.com/hasankaradmir/karga-agent/internal/bootstrap"
+	"github.com/hasankaradmir/karga-agent/internal/infrastructure/config"
+	"github.com/hasankaradmir/karga-agent/internal/version"
 )
 
 func main() {
 	switch err := run(os.Args[1:], os.Stdout, os.Stderr); {
 	case errors.Is(err, flag.ErrHelp):
 	case errors.As(err, new(usageError)):
-		fmt.Fprintln(os.Stderr, "karga-server:", err)
+		fmt.Fprintln(os.Stderr, "karga-agent:", err)
 		os.Exit(2)
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "karga-server:", err)
+		fmt.Fprintln(os.Stderr, "karga-agent:", err)
 		os.Exit(1)
 	}
 }
@@ -44,9 +44,9 @@ type usageError struct{ error }
 
 func (e usageError) Unwrap() error { return e.error }
 
-// run is karga-server with its arguments: it serves until a signal stops it.
+// run is karga-agent with its arguments: it serves until a signal stops it.
 func run(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("karga-server", flag.ContinueOnError)
+	fs := flag.NewFlagSet("karga-agent", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	home := fs.String("home", "", "state directory (default $KARGA_HOME, $XDG_DATA_HOME/karga or ~/.local/share/karga)")
 	socket := fs.String("socket", envOr("KARGA_SOCKET", api.DefaultSocket), "unix socket the CLI connects to")
@@ -71,7 +71,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if *showVersion {
 		v := version.Current()
-		_, err := fmt.Fprintf(stdout, "karga-server %s (commit %s, %s)\n", v.Version, v.Commit, v.GoVersion)
+		_, err := fmt.Fprintf(stdout, "karga-agent %s (commit %s, %s)\n", v.Version, v.Commit, v.GoVersion)
 		return err
 	}
 	cfg, err := config.Resolve(*home, os.Getenv)

@@ -6,15 +6,15 @@ import (
 	"os"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/application/deployment"
-	"github.com/hasankaradmir/karga-server/internal/application/events"
-	"github.com/hasankaradmir/karga-server/internal/application/gateway"
-	"github.com/hasankaradmir/karga-server/internal/application/gatewaysettings"
-	"github.com/hasankaradmir/karga-server/internal/application/journal"
-	"github.com/hasankaradmir/karga-server/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-server/internal/application/volumes"
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/events"
+	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Errors callers can check.
@@ -50,7 +50,7 @@ type Service struct {
 	Lifecycle *Lifecycle
 	// Repairs brings releases back to their current revision (the reconciler) and pauses them.
 	Repairs *Repairs
-	// Recovery finishes or aborts, at start, the operations a stopped karga-server left running.
+	// Recovery finishes or aborts, at start, the operations a stopped karga-agent left running.
 	Recovery *Recovery
 	// Reads answers questions about releases; it changes nothing.
 	Reads *Reads
@@ -118,7 +118,7 @@ type Deps struct {
 	Mask   func(string) string
 	Log    *slog.Logger
 	// AllowedCaps are the Linux capabilities, besides resource.DefaultCaps, the host administrator
-	// lets packages add (karga-server --allow-capabilities).
+	// lets packages add (karga-agent --allow-capabilities).
 	AllowedCaps []string
 	// Notify, if set, is told the name of a release an install, upgrade or rollback changed (the
 	// reconciler's queue).

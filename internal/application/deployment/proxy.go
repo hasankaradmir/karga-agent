@@ -9,7 +9,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 )
 
 // ProxyAdminDir is the directory holding the admin socket of proxy container name: its instance

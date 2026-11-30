@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Remover is what removing karga's workloads needs of a container runtime.
@@ -66,7 +66,7 @@ func IPOverlap(a, b string) bool {
 }
 
 // Host is what karga's proxies and probes need from the host: the proxies' control, the host's
-// network, and whether the runtime can run the proxies. karga-server makes one and passes it down.
+// network, and whether the runtime can run the proxies. karga-agent makes one and passes it down.
 type Host struct {
 	Proxies ports.ProxyControl
 	Net     ports.HostNet
@@ -78,7 +78,7 @@ type Host struct {
 	supported atomic.Bool
 }
 
-// DefaultEdgeSubnet is the edge network's range unless karga-server is told another one.
+// DefaultEdgeSubnet is the edge network's range unless karga-agent is told another one.
 const DefaultEdgeSubnet = "10.213.0.0/16"
 
 // Edge returns the edge network's range.

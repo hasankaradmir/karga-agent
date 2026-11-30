@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hasankaradmir/karga-server/internal/domain/release"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // A format 1 state (every operation of a release in one file) is converted at Open: each operation

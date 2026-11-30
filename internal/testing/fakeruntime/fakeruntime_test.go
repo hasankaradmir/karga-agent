@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
-	"github.com/hasankaradmir/karga-server/internal/ports/runtimetest"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports/runtimetest"
 )
 
 func TestContract(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 
 // peerUser is the user of the process at the other end of a unix socket (SO_PEERCRED), as the
 // kernel reports it: a client cannot claim another user. "unknown" when the kernel does not say:
-// an empty actor would read as karga-server's own work in the operation record.
+// an empty actor would read as karga-agent's own work in the operation record.
 func peerUser(c net.Conn) string {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

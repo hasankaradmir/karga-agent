@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hasankaradmir/karga-server/internal/ports"
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // EnsureImage implements ports.Runtime. Images under "missing/" or "karga.invalid/" cannot be pulled.

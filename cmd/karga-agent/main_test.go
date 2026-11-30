@@ -11,7 +11,7 @@ import (
 // run stops before serving on what it cannot use; --version prints and returns.
 func TestRun(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if err := run([]string{"--version"}, &out, &errOut); err != nil || !strings.HasPrefix(out.String(), "karga-server ") {
+	if err := run([]string{"--version"}, &out, &errOut); err != nil || !strings.HasPrefix(out.String(), "karga-agent ") {
 		t.Fatalf("--version: %q %v", out.String(), err)
 	}
 	if err := run([]string{"--no-such-flag"}, &out, &errOut); !errors.As(err, new(usageError)) {
