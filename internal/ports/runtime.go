@@ -8,7 +8,10 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strconv"
 	"time"
+
+	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/domain/fault"
 )
@@ -313,4 +316,15 @@ type PublishedPort struct {
 	Release string
 	// Workload is the container name.
 	Workload string
+}
+
+// ManagedLabels are the labels karga puts on what it creates for a resource of a release's revision.
+func ManagedLabels(releaseName string, revision int, kind resource.Kind, name string) map[string]string {
+	return map[string]string{
+		LabelManaged:  "true",
+		LabelRelease:  releaseName,
+		LabelKind:     string(kind),
+		LabelName:     name,
+		LabelRevision: strconv.Itoa(revision),
+	}
 }

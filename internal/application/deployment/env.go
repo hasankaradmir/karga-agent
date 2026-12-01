@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
@@ -26,6 +27,7 @@ import (
 type Env struct {
 	host        *proxyops.Host
 	secrets     Secrets
+	proxies     *releaseproxy.Proxies
 	files       ports.Files
 	allowedCaps []string
 	poll, every time.Duration
@@ -62,7 +64,7 @@ func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
 	if c.Secrets == nil {
 		c.Secrets = secrets.New(secrets.Config{})
 	}
-	return &Env{host: host, secrets: c.Secrets, files: c.Files, allowedCaps: c.AllowedCaps,
+	return &Env{host: host, secrets: c.Secrets, proxies: releaseproxy.New(host, c.Files), files: c.Files, allowedCaps: c.AllowedCaps,
 		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
 }
 
@@ -124,4 +126,9 @@ func (e *Env) createNetwork(ctx context.Context, rt ports.Runtime, req ports.Net
 		}
 	}
 	return err
+}
+
+// ProxyAdminDir is the directory holding the admin socket of release proxy container name.
+func (e *Env) ProxyAdminDir(releaseName, name string) string {
+	return e.proxies.AdminDir(releaseName, name)
 }

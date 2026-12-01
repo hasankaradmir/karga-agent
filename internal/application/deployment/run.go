@@ -15,6 +15,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -27,7 +28,7 @@ type run struct {
 	rt  ports.Runtime
 	req ExecRequest
 
-	svcs  services
+	svcs  releaseproxy.Services
 	paths map[planning.Key]string // materialized Config and Secret files
 	owned map[string]bool
 
@@ -79,7 +80,7 @@ func (r *run) prepare(ctx context.Context) error {
 	if r.paths, err = r.e.Materialize(r.req.Release, r.req.Revision, r.req.Resources); err != nil {
 		return err
 	}
-	r.svcs = servicesOf(r.req.Resources)
+	r.svcs = releaseproxy.ServicesOf(r.req.Resources)
 	for _, c := range r.req.Plan.Changes {
 		if c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate {
 			continue
@@ -96,7 +97,7 @@ func (r *run) prepare(ctx context.Context) error {
 			}
 		}
 	}
-	if len(r.svcs.published()) > 0 {
+	if len(r.svcs.Published()) > 0 {
 		if err := r.pull(ctx, "Gateway", gateway.ContainerName, r.e.host.Proxies.Container().Image, "if-not-present"); err != nil {
 			return fmt.Errorf("gateway: %w", err)
 		}
@@ -124,7 +125,7 @@ func (r *run) removeProxies(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
 		if c.Kind == planning.KindProxy && (c.Action == planning.ActionDelete || c.Strategy == planning.ProxyRecreate) {
 			r.disrupted = true
-			if err := r.report(ctx, c, planning.ActionDelete, removeProxy(ctx, r.rt, r.e.files, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
+			if err := r.report(ctx, c, planning.ActionDelete, r.e.proxies.Remove(ctx, r.rt, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
 				return err
 			}
 		}
@@ -209,7 +210,7 @@ func (r *run) proxyUp(ctx context.Context) error {
 		if c.Strategy == planning.ProxyReplace {
 			progress(ctx, c.Kind, c.Name, PhaseCreate, "starting %s next to %s", c.RuntimeName, c.Applied.RuntimeName)
 		}
-		if err := r.report(ctx, c, c.Action, r.e.createProxy(ctx, r.rt, r.req, c, r.svcs, r.owned)); err != nil {
+		if err := r.report(ctx, c, c.Action, r.e.proxies.Create(ctx, r.rt, r.req.proxyRequest(), c, r.svcs, r.owned)); err != nil {
 			return err
 		}
 	}
@@ -242,7 +243,7 @@ func (r *run) retireProxy(ctx context.Context) error {
 			progress(ctx, c.Kind, c.Name, PhaseDrain, "%s still had connections (%v); they are closed", old, err)
 		}
 		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
-		if err := removeProxy(ctx, r.rt, r.e.files, r.req.Release, c, false); err != nil {
+		if err := r.e.proxies.Remove(ctx, r.rt, r.req.Release, c, false); err != nil {
 			return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 		}
 	}
@@ -265,18 +266,18 @@ func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.W
 	if err := r.proxyUp(ctx); err != nil {
 		return err
 	}
-	if err := r.e.writeProxy(ctx, r.rt, r.req, r.svcs, nil); err != nil {
+	if err := r.e.proxies.Write(ctx, r.rt, r.req.Release, r.req.Plan, r.svcs, nil); err != nil {
 		return err
 	}
 	progress(ctx, c.Kind, c.Name, PhaseWait, "waiting for %s", strings.Join(w.DependsOn, ", "))
 	want := map[string]string{}
 	for _, d := range w.DependsOn {
-		if dep := r.svcs.svc[d]; dep != nil {
-			rev, err := revisionOf(ctx, r.rt, r.req.Plan.Containers(dep.Workload))
+		if dep := r.svcs.Service(d); dep != nil {
+			rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(dep.Workload))
 			if err != nil {
 				return fmt.Errorf("%s %q depends on service %s, whose workload %s does not run: %w", c.Kind, c.Name, d, dep.Workload, err)
 			}
-			maps.Copy(want, proxyWant(r.svcs, dep.Workload, planning.BackendAlias(dep.Workload, rev)))
+			maps.Copy(want, releaseproxy.Want(r.svcs, dep.Workload, planning.BackendAlias(dep.Workload, rev)))
 		}
 	}
 	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, r.req.Timeout))
@@ -305,7 +306,7 @@ func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 		}
 	}
 	name := release.RuntimeName(r.req.Release, c.Name)
-	lbl := labels(r.req.Release, r.req.Revision, c.Kind, c.Name)
+	lbl := ports.ManagedLabels(r.req.Release, r.req.Revision, c.Kind, c.Name)
 	var err error
 	switch s := c.Resource.Spec.(type) {
 	case *resource.NetworkSpec:
@@ -345,37 +346,34 @@ func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 // Services unreachable all that time, and for good when it did not get ready. A plan that changes the
 // proxy itself routes once it is up (proxyUp).
 func (r *run) routeRecreated(ctx context.Context, c planning.Change) error {
-	used := false
-	for _, s := range r.svcs.svc {
-		used = used || s.Workload == c.Name
-	}
+	used := len(r.svcs.Targeting(c.Name)) > 0
 	if !used || slices.ContainsFunc(r.req.Plan.Changes, func(p planning.Change) bool {
 		return p.Kind == planning.KindProxy && (p.Action == planning.ActionCreate || p.Action == planning.ActionUpdate)
 	}) {
 		return nil
 	}
-	return r.e.writeProxy(ctx, r.rt, r.req, r.svcs, nil)
+	return r.e.proxies.Write(ctx, r.rt, r.req.Release, r.req.Plan, r.svcs, nil)
 }
 
 // routeProxy points the release proxy at what runs now and waits until it routes there.
 func (r *run) routeProxy(ctx context.Context) error {
-	if len(r.svcs.svc) == 0 {
+	if r.svcs.Empty() {
 		return nil
 	}
-	if err := r.e.writeProxy(ctx, r.rt, r.req, r.svcs, nil); err != nil {
+	if err := r.e.proxies.Write(ctx, r.rt, r.req.Release, r.req.Plan, r.svcs, nil); err != nil {
 		return err
 	}
 	want := map[string]string{}
 	for _, c := range r.req.Plan.Changes {
 		changedService := c.Kind == resource.KindService && c.Action != planning.ActionUnchanged && c.Action != planning.ActionDelete
-		if r.svcs.wl[c.Name] != nil && c.Kind == resource.KindWorkload && (r.waitAll || c.Action != planning.ActionUnchanged) {
-			if rev, err := revisionOf(ctx, r.rt, r.req.Plan.Containers(c.Name)); err == nil {
-				maps.Copy(want, proxyWant(r.svcs, c.Name, planning.BackendAlias(c.Name, rev)))
+		if r.svcs.Behind(c.Name) && c.Kind == resource.KindWorkload && (r.waitAll || c.Action != planning.ActionUnchanged) {
+			if rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(c.Name)); err == nil {
+				maps.Copy(want, releaseproxy.Want(r.svcs, c.Name, planning.BackendAlias(c.Name, rev)))
 			}
 		}
-		if s := r.svcs.svc[c.Name]; changedService && s != nil {
-			if rev, err := revisionOf(ctx, r.rt, r.req.Plan.Containers(s.Workload)); err == nil {
-				maps.Copy(want, proxyWant(r.svcs, s.Workload, planning.BackendAlias(s.Workload, rev)))
+		if s := r.svcs.Service(c.Name); changedService && s != nil {
+			if rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(s.Workload)); err == nil {
+				maps.Copy(want, releaseproxy.Want(r.svcs, s.Workload, planning.BackendAlias(s.Workload, rev)))
 			}
 		}
 	}
@@ -392,7 +390,7 @@ func (r *run) expose(ctx context.Context) error {
 	}
 	progress(ctx, "Gateway", gateway.ContainerName, PhaseSwitch, "updating the host gateway")
 	gw := r.e.gateway(r.rt)
-	targets, undo, err := gw.Expose(ctx, r.req.Release, r.proxy(), r.req.Resources, exposeRoutes(r.svcs, r.paths))
+	targets, undo, err := gw.Expose(ctx, r.req.Release, r.proxy(), r.req.Resources, releaseproxy.Routes(r.svcs, r.paths))
 	if err == nil {
 		err = gw.Wait(ctx, r.req.Release, targets)
 		if name, nerr := gw.Current(ctx); nerr == nil {

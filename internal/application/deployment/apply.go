@@ -5,6 +5,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
@@ -44,4 +45,9 @@ type ExecRequest struct {
 	ProxyUser  string
 	// OnWarning, if set, receives problems that do not stop the deployment.
 	OnWarning func(string)
+}
+
+// proxyRequest is the release proxy the deployment of req creates.
+func (req ExecRequest) proxyRequest() releaseproxy.Request {
+	return releaseproxy.Request{Release: req.Release, Revision: req.Revision, User: req.ProxyUser, Plan: req.Plan}
 }

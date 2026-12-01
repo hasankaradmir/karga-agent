@@ -97,8 +97,11 @@ internal/application/volumes    volume backup, restore, restore points, their re
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
 internal/application/reconciler when to repair a release: Docker events, a timer, a queue
 internal/application/deployment executes a plan: what the host supports, materialized files, pulls,
-                                release proxy, probes (deployment.Env, made once by NewEnv with the
-                                state home and the digest key; Env.Diff = planning.Make + host checks)
+                                probes, and when the release proxy and the gateway change
+                                (deployment.Env, made once by NewEnv with the state home and the
+                                secret keeper; Env.Diff = planning.Make + host checks)
+internal/application/releaseproxy a release's Envoy: its configuration, container, edge address, what
+                                it routes to and its removal (ADR-0010); the executor calls it
 internal/application/gateway    the host gateway: its settings' files and revisions, exposures, its Envoy
 internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
 internal/application/proxyops   what both share: runtime names and removal, the proxy Host

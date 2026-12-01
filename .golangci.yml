@@ -115,6 +115,18 @@ linters:
               desc: recovery calls no other use case
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/repairs
               desc: recovery calls no other use case
+        # The release proxy is a step the deployment executor takes; it knows no deployment nor use case.
+        releaseproxy:
+          files:
+            - "**/internal/application/releaseproxy/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/deployment
+              desc: the executor calls the release proxy, not the other way
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/deploying
+              desc: the release proxy calls no use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
+              desc: the release proxy calls no use case
         # Secret material is kept in one package any use case can rely on: it builds on the domain and
         # the ports only, never on another use case.
         secrets:

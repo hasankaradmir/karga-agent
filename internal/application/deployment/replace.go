@@ -9,6 +9,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -128,7 +129,7 @@ func withAnonymous(st ports.WorkloadStatus, mounts []ports.Mount) []ports.Mount 
 func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resource.WorkloadSpec, lbl map[string]string) (touched bool, err error) {
 	e, rt, req, owned, paths, svcs, proxy := r.e, r.rt, r.req, r.owned, r.paths, r.svcs, r.proxy()
 	next := c.RuntimeName
-	behind := svcs.wl[c.Name] != nil
+	behind := svcs.Behind(c.Name)
 	if owned[ports.ObjectWorkload+"/"+next] {
 		if err := proxyops.RemoveWorkload(ctx, rt, next); err != nil {
 			return false, err
@@ -159,17 +160,17 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 	if behind {
 		progress(ctx, c.Kind, c.Name, PhaseSwitch, "switching traffic to %s", next)
 		alias := planning.BackendAlias(c.Name, req.Revision)
-		if err := e.writeProxy(ctx, rt, req, svcs, map[string]string{c.Name: alias}); err != nil {
+		if err := e.proxies.Write(ctx, rt, req.Release, req.Plan, svcs, map[string]string{c.Name: alias}); err != nil {
 			return false, stopNext(err)
 		}
-		if err := proxyops.EnvoyErr(ctx, rt, proxy, e.host.Proxies.WaitReady(ctx, e.ProxyAdminDir(req.Release, proxy), proxyWant(svcs, c.Name, alias), proxyops.ProxyReadyTimeout)); err != nil {
+		if err := proxyops.EnvoyErr(ctx, rt, proxy, e.host.Proxies.WaitReady(ctx, e.ProxyAdminDir(req.Release, proxy), releaseproxy.Want(svcs, c.Name, alias), proxyops.ProxyReadyTimeout)); err != nil {
 			// The proxy may have routed to the new backend for a moment: count it as touched. The new
 			// container stops first, so the proxy goes back to the old one, which still runs.
 			err = stopNext(err)
-			return true, errors.Join(err, e.writeProxy(ctx, rt, req, svcs, nil))
+			return true, errors.Join(err, e.proxies.Write(ctx, rt, req.Release, req.Plan, svcs, nil))
 		}
 		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", drain, c.Applied.RuntimeName)
-		if _, err := e.host.Proxies.WaitDrained(ctx, e.ProxyAdminDir(req.Release, proxy), proxyClusters(svcs, c.Name), drain); err != nil {
+		if _, err := e.host.Proxies.WaitDrained(ctx, e.ProxyAdminDir(req.Release, proxy), releaseproxy.Clusters(svcs, c.Name), drain); err != nil {
 			return true, fmt.Errorf("traffic already goes to %s, but whether connections to %s ended could not be checked, so %s keeps running: %w",
 				next, c.Applied.RuntimeName, c.Applied.RuntimeName, err)
 		}
@@ -196,7 +197,9 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 		mine: func(a release.AppliedResource, o ports.Object) bool {
 			return o.Labels[ports.LabelKind] == string(resource.KindWorkload) && o.Labels[ports.LabelName] == a.Name
 		},
-		routed: func(a release.AppliedResource, o ports.Object) bool { return e.routedTo(ctx, rt, rel, a.Name, o.Name) },
+		routed: func(a release.AppliedResource, o ports.Object) bool {
+			return e.proxies.RoutedTo(ctx, rt, rel, a.Name, o.Name)
+		},
 		remove: func(name string) error { return proxyops.RemoveWorkload(ctx, rt, name) },
 	})
 	if err != nil {
@@ -208,8 +211,8 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 		mine: func(_ release.AppliedResource, o ports.Object) bool {
 			return o.Labels[ports.LabelKind] == planning.KindProxy
 		},
-		routed: func(_ release.AppliedResource, o ports.Object) bool { return e.gatewayRoutesTo(o) },
-		remove: func(name string) error { return removeProxyContainer(ctx, rt, e.files.Releases, rel, name) },
+		routed: func(_ release.AppliedResource, o ports.Object) bool { return e.proxies.GatewayRoutesTo(o) },
+		remove: func(name string) error { return e.proxies.RemoveContainer(ctx, rt, rel, name) },
 	})
 	if err != nil {
 		return nil, err
