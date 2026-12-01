@@ -26,6 +26,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -74,7 +75,7 @@ func TestMain(m *testing.M) {
 
 // removeGateway removes the gateway container, whichever home it serves.
 func removeGateway() {
-	out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label="+gateway.LabelComponent+"=gateway").Output()
+	out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label="+ports.LabelComponent+"=gateway").Output()
 	if ids := strings.Fields(string(out)); len(ids) > 0 {
 		_ = exec.Command("docker", append([]string{"rm", "-f"}, ids...)...).Run()
 	}
@@ -84,13 +85,13 @@ func removeGateway() {
 // what it is made from.
 func gatewayName(t *testing.T, rt ports.Runtime) string {
 	t.Helper()
-	objs, err := rt.ListLabeled(context.Background(), gateway.LabelComponent)
+	objs, err := rt.ListLabeled(context.Background(), ports.LabelComponent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var names []string
 	for _, o := range objs {
-		if o.Labels[gateway.LabelComponent] == "gateway" {
+		if o.Labels[ports.LabelComponent] == "gateway" {
 			names = append(names, o.Name)
 		}
 	}
@@ -228,7 +229,7 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 // host's administrator would, and returns its name and port. Listeners outlive the test.
 func listener(t *testing.T, protocol string) (string, int) {
 	t.Helper()
-	_, unlock, err := gateway.Lock(context.Background(), homefs.Gateway{Home: sharedHome})
+	_, unlock, err := journal.LockGateway(context.Background(), homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}

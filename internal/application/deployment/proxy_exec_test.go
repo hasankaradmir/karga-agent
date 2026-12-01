@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
@@ -126,7 +127,7 @@ func before(t *testing.T, calls []string, first, second string) {
 // container w: its edge address.
 func upstream(t *testing.T, w *fakeruntime.Workload, port int) string {
 	t.Helper()
-	ip := w.Request.Labels[gateway.LabelEdgeIP]
+	ip := w.Request.Labels[edge.LabelIP]
 	if ip == "" {
 		t.Fatalf("edge label: %v", w.Request.Labels)
 	}
@@ -151,10 +152,10 @@ func TestProxyAndGatewayInstall(t *testing.T) {
 		t.Fatalf("proxy request: %+v", pr)
 	}
 	// It publishes nothing: it is on the edge network at the release's first address.
-	if len(pr.Ports) != 0 || pr.Labels[gateway.LabelEdgeIP] != "10.213.0.2" || r.rt.IPs[proxy.Request.Name][gateway.EdgeNetwork] != "10.213.0.2" {
+	if len(pr.Ports) != 0 || pr.Labels[edge.LabelIP] != "10.213.0.2" || r.rt.IPs[proxy.Request.Name][edge.Network] != "10.213.0.2" {
 		t.Fatalf("the proxy's edge address: %+v %v %v", pr.Ports, pr.Labels, r.rt.IPs)
 	}
-	if n := r.rt.Networks[gateway.EdgeNetwork]; !n.Internal || n.Subnet != "10.213.0.0/16" {
+	if n := r.rt.Networks[edge.Network]; !n.Internal || n.Subnet != "10.213.0.0/16" {
 		t.Fatalf("edge network: %+v", n)
 	}
 	for _, req := range []ports.WorkloadRequest{pr, r.rt.Workload(gateway.ContainerName).Request} {
@@ -237,7 +238,7 @@ func TestProxyReplacedNextToOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := proxies()
-	if b := r.rt.Workloads[now[0]].Request.Labels[gateway.LabelEdgeIP]; b != "10.213.0.3" {
+	if b := r.rt.Workloads[now[0]].Request.Labels[edge.LabelIP]; b != "10.213.0.3" {
 		t.Fatalf("the replacing proxy's address: %q", b)
 	}
 	if len(old) != 1 || len(now) != 1 || now[0] == old[0] {

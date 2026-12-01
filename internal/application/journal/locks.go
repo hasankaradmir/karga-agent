@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // Locks serialize the operations of each release inside this process: a user's command waits
 // for a reconciliation in progress instead of failing; a reconciliation skips a busy release.
 //
-// Lock order: a release's lock first, then the gateway's (gateway.Lock, taken by its syncs and
+// Lock order: a release's lock first, then the gateway's (LockGateway, taken by its syncs and
 // exposes). Gateway settings changes take only the gateway's; nothing that holds the gateway's
 // lock may wait for a release's, or it deadlocks against a running deploy: lock refuses it.
 type Locks struct {
@@ -106,7 +108,7 @@ func (o *Locks) unref(rel string) {
 // gatewayLockKey marks a context whose caller holds the gateway lock of the gateway it names.
 type gatewayLockKey struct{}
 
-// WithGatewayLock is ctx of a caller that holds the gateway lock of gateway (gateway.Lock): a
+// WithGatewayLock is ctx of a caller that holds the gateway lock of gateway (LockGateway): a
 // release lock taken with it fails rather than wait (the lock order).
 func WithGatewayLock(ctx context.Context, gateway string) context.Context {
 	return context.WithValue(ctx, gatewayLockKey{}, gateway)
@@ -116,4 +118,19 @@ func WithGatewayLock(ctx context.Context, gateway string) context.Context {
 func GatewayLock(ctx context.Context) string {
 	held, _ := ctx.Value(gatewayLockKey{}).(string)
 	return held
+}
+
+// LockGateway serializes gateway updates of releases deployed at once (release locks are per release),
+// in this process and against another (ports.GatewayFiles.Lock). It waits until the gateway is free
+// or ctx ends. The returned context carries the lock: a call made with it under the lock (an
+// Expose's undo, a Sync) does not take it again, as it would wait for itself for ever.
+func LockGateway(ctx context.Context, files ports.GatewayFiles) (context.Context, func(), error) {
+	if GatewayLock(ctx) == files.Dir() {
+		return ctx, func() {}, nil
+	}
+	unlock, err := files.Lock(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return WithGatewayLock(ctx, files.Dir()), unlock, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
@@ -149,7 +150,7 @@ func (p *Proxies) containerRequest(request Request, name string, spec planning.P
 		wr.Networks, wr.Aliases = []string{release.RuntimeName(rel, nets[0])}, spec.Networks[nets[0]]
 	}
 	// It publishes nothing: the gateway reaches it at its edge address (D42).
-	wr.Labels[gateway.LabelEdgeIP] = edgeIP
+	wr.Labels[edge.LabelIP] = edgeIP
 	return wr, nil
 }
 
@@ -178,16 +179,16 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 			return err
 		}
 	}
-	if err := gateway.EnsureEdge(ctx, rt, p.platform.EdgePool()); err != nil {
+	if err := edge.Ensure(ctx, rt, p.platform.EdgePool()); err != nil {
 		return err
 	}
 	avoid := "" // a proxy this one replaces keeps its address until it goes
 	if c.Applied != nil {
 		if st, err := rt.GetWorkload(ctx, c.Applied.RuntimeName); err == nil {
-			avoid = st.Labels[gateway.LabelEdgeIP]
+			avoid = st.Labels[edge.LabelIP]
 		}
 	}
-	ip, err := gateway.EdgeIP(ctx, rt, p.files.Gateway, p.platform.EdgePool(), request.Release, avoid)
+	ip, err := edge.IP(ctx, rt, p.files.Gateway, p.platform.EdgePool(), request.Release, avoid)
 	if err != nil {
 		return err
 	}
@@ -204,7 +205,7 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 			return err
 		}
 	}
-	if err := rt.ConnectNetwork(ctx, wr.Name, gateway.EdgeNetwork, nil, ip); err != nil {
+	if err := rt.ConnectNetwork(ctx, wr.Name, edge.Network, nil, ip); err != nil {
 		return err
 	}
 	return rt.StartWorkload(ctx, wr.Name)
@@ -218,7 +219,7 @@ func (p *Proxies) Remove(ctx context.Context, rt ports.Runtime, rel string, c pl
 	if !dropConfig {
 		return nil
 	}
-	if err := gateway.ReleaseEdge(ctx, p.files.Gateway, rel); err != nil { // the release's last proxy went
+	if err := edge.Release(ctx, p.files.Gateway, rel); err != nil { // the release's last proxy went
 		return err
 	}
 	return p.files.Releases.RemoveProxyConfig(rel)
@@ -235,7 +236,7 @@ func (p *Proxies) RemoveContainer(ctx context.Context, rt ports.Runtime, rel, na
 // GatewayRoutesTo reports whether the gateway sends traffic to proxy container o (to its
 // edge address): then an interrupted proxy replace switched over to it.
 func (p *Proxies) GatewayRoutesTo(o ports.Object) bool {
-	ip := o.Labels[gateway.LabelEdgeIP]
+	ip := o.Labels[edge.LabelIP]
 	if ip == "" {
 		return false
 	}

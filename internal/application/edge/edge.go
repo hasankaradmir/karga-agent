@@ -1,4 +1,6 @@
-package gateway
+// Package edge runs the edge network (D42): the network the gateway reaches the release proxies
+// on, and the pair of addresses each release's proxies get on it.
+package edge
 
 import (
 	"context"
@@ -8,31 +10,32 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/domain/addressing"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // The gateway reaches the release proxies on the edge network (D42): one bridge every proxy joins
 // at a fixed address, with traffic between its containers off (releases stay apart) and no way
-// out (internal); the host, so the gateway in its network, reaches every address on it.
+// out (internal); the machine, so the gateway in its network namespace, reaches every address on it.
 const (
-	EdgeNetwork = "karga-edge"
-	// LabelEdgeIP on a release proxy container is its address on the edge network.
-	LabelEdgeIP = "io.karga.edge-ip"
+	Network = "karga-edge"
+	// LabelIP on a release proxy container is its address on the edge network.
+	LabelIP = "io.karga.edge-ip"
 )
 
-// EdgeRuntime is what the edge network needs of a container runtime.
-type EdgeRuntime interface {
+// Runtime is what the edge network needs of a container runtime.
+type Runtime interface {
 	CreateNetwork(ctx context.Context, req ports.NetworkRequest) error
 	ListLabeled(ctx context.Context, key string) ([]ports.Object, error)
 }
 
-// EnsureEdge creates the edge network with subnet unless it exists. A network made with another
+// Ensure creates the edge network with subnet unless it exists. A network made with another
 // subnet shows when a proxy is connected at an address outside it.
-func EnsureEdge(ctx context.Context, rt EdgeRuntime, subnet string) error {
+func Ensure(ctx context.Context, rt Runtime, subnet string) error {
 	err := rt.CreateNetwork(ctx, ports.NetworkRequest{
-		Name: EdgeNetwork, Driver: "bridge", Internal: true, Subnet: subnet,
-		Labels: map[string]string{ports.LabelManaged: "true", LabelComponent: "edge"}, Isolated: true,
+		Name: Network, Driver: "bridge", Internal: true, Subnet: subnet,
+		Labels: map[string]string{ports.LabelManaged: "true", ports.LabelComponent: "edge"}, Isolated: true,
 	})
 	if errors.Is(err, ports.ErrConflict) {
 		return nil
@@ -67,12 +70,12 @@ func writeEdge(files ports.GatewayFiles, s edgeState) error {
 	return files.WriteEdge(data)
 }
 
-// EdgeIP returns the edge address for a new proxy of release rel: of the release's pair, the one
+// IP returns the edge address for a new proxy of release rel: of the release's pair, the one
 // avoid (the address of the proxy it replaces, if any) does not hold. A release gets its pair the
 // first time: the next two free addresses after the last pair given, so an address left by a
 // release is not given again for long.
-func EdgeIP(ctx context.Context, rt EdgeRuntime, files ports.GatewayFiles, subnet, rel, avoid string) (string, error) {
-	ctx, unlock, err := Lock(ctx, files)
+func IP(ctx context.Context, rt Runtime, files ports.GatewayFiles, subnet, rel, avoid string) (string, error) {
+	ctx, unlock, err := journal.LockGateway(ctx, files)
 	if err != nil {
 		return "", err
 	}
@@ -100,9 +103,9 @@ func EdgeIP(ctx context.Context, rt EdgeRuntime, files ports.GatewayFiles, subne
 	return pair[0], nil
 }
 
-// ReleaseEdge forgets the pair of a release that has no proxy any more.
-func ReleaseEdge(ctx context.Context, files ports.GatewayFiles, rel string) error {
-	_, unlock, err := Lock(ctx, files)
+// Release forgets the pair of a release that has no proxy any more.
+func Release(ctx context.Context, files ports.GatewayFiles, rel string) error {
+	_, unlock, err := journal.LockGateway(ctx, files)
 	if err != nil {
 		return err
 	}
@@ -117,7 +120,7 @@ func ReleaseEdge(ctx context.Context, files ports.GatewayFiles, rel string) erro
 
 // allocatePair takes the next two free addresses of subnet from s.Next on (addressing.PickPair):
 // free of the pairs given and of the addresses proxies hold.
-func allocatePair(ctx context.Context, rt EdgeRuntime, s *edgeState, subnet string) ([]string, error) {
+func allocatePair(ctx context.Context, rt Runtime, s *edgeState, subnet string) ([]string, error) {
 	if _, err := netip.ParsePrefix(subnet); err != nil { // before listing the proxies, as ever
 		return nil, err
 	}
@@ -127,12 +130,12 @@ func allocatePair(ctx context.Context, rt EdgeRuntime, s *edgeState, subnet stri
 			used[ip] = true
 		}
 	}
-	objs, err := rt.ListLabeled(ctx, LabelEdgeIP)
+	objs, err := rt.ListLabeled(ctx, LabelIP)
 	if err != nil {
 		return nil, err
 	}
 	for _, o := range objs {
-		used[o.Labels[LabelEdgeIP]] = true
+		used[o.Labels[LabelIP]] = true
 	}
 	pair, next, err := addressing.PickPair(subnet, used, s.Next)
 	if err != nil {

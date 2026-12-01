@@ -166,6 +166,16 @@ linters:
               desc: readiness calls no use case
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/repairs
               desc: readiness calls no use case
+        # The edge network sits between the gateway and the release proxies; it knows neither.
+        edge:
+          files:
+            - "**/internal/application/edge/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/gateway
+              desc: the gateway and the release proxies use the edge network, not the other way
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releaseproxy
+              desc: the gateway and the release proxies use the edge network, not the other way
         # The volume service sits beside the release service, which builds it: it must not reach
         # back into it (an import cycle, and the core the split was for).
         volumes:

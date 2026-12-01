@@ -36,3 +36,4 @@ karga-agent before its first release: the per-host server of karga (D49).
   Progress events are one type in `application/progress`, shared by deployments and volumes.
   The health check rules are `domain/health`; waiting for and checking workloads is
   `application/readiness`, which status and repairs use without the deployment executor.
+  The edge network is `application/edge`; the gateway lock is `journal.LockGateway`.

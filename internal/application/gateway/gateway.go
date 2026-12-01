@@ -18,17 +18,16 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// The gateway is the host's single Envoy: it belongs to no release; karga creates it when a Service
-// is exposed and removes it when none is.
-const (
-	ContainerName  = "karga-gateway"
-	LabelComponent = "io.karga.component"
-)
+// ContainerName is the gateway's container: the machine's single Envoy, which belongs to no
+// release; karga creates it when a Service is exposed and removes it when none is.
+const ContainerName = "karga-gateway"
 
 // Port is a service port of a release proxy the gateway forwards to, at the proxy's edge address
 // (D42).
@@ -118,7 +117,7 @@ type Runtime interface {
 // findTargets lists every release proxy that publishes upstream ports, with its release's routes.
 func (g *Gateway) findTargets(ctx context.Context) ([]Target, error) {
 	rt := g.rt
-	objs, err := rt.ListLabeled(ctx, LabelEdgeIP)
+	objs, err := rt.ListLabeled(ctx, edge.LabelIP)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +131,7 @@ func (g *Gateway) findTargets(ctx context.Context) ([]Target, error) {
 			g.leftOut(rel, err)
 			continue
 		}
-		t := Target{Release: rel, Container: o.Name, IP: o.Labels[LabelEdgeIP], Routes: routes}
+		t := Target{Release: rel, Container: o.Name, IP: o.Labels[edge.LabelIP], Routes: routes}
 		for _, r := range routes {
 			if _, seen := t.upstream(r.Service, r.Port); !seen {
 				t.Ports = append(t.Ports, Port{Service: r.Service, Port: r.Port})
@@ -159,7 +158,7 @@ func (g *Gateway) Sync(ctx context.Context) ([]Target, error) {
 	if g.files.Gateway.Exposed() {
 		g.PullImage(ctx) // a gateway may be needed
 	}
-	ctx, unlock, err := Lock(ctx, g.files.Gateway)
+	ctx, unlock, err := journal.LockGateway(ctx, g.files.Gateway)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +189,7 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 	if len(routes) > 0 {
 		g.PullImage(ctx)
 	}
-	ctx, unlock, err := Lock(ctx, g.files.Gateway)
+	ctx, unlock, err := journal.LockGateway(ctx, g.files.Gateway)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -204,7 +203,7 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 		return nil, nil, err
 	}
 	undo = func(ctx context.Context) error {
-		ctx, unlock, err := Lock(ctx, g.files.Gateway)
+		ctx, unlock, err := journal.LockGateway(ctx, g.files.Gateway)
 		if err != nil {
 			return err
 		}
@@ -232,11 +231,11 @@ func (g *Gateway) Expose(ctx context.Context, rel, proxy string, rs []resource.R
 
 // gateways returns the gateway containers on the host (more than one while one replaces another).
 func gateways(ctx context.Context, rt Runtime) ([]ports.Object, error) {
-	objs, err := rt.ListLabeled(ctx, LabelComponent)
+	objs, err := rt.ListLabeled(ctx, ports.LabelComponent)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(objs, func(o ports.Object) bool { return o.Labels[LabelComponent] != "gateway" }), nil
+	return slices.DeleteFunc(objs, func(o ports.Object) bool { return o.Labels[ports.LabelComponent] != "gateway" }), nil
 }
 
 // Current returns the gateway container: the one made from this server's settings if it exists,

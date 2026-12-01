@@ -18,7 +18,7 @@ func TestReleaseLockUnderTheGatewayLockIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lctx, gunlock, err := Lock(context.Background(), homefs.Gateway{Home: home}) // release, then gateway: fine
+	lctx, gunlock, err := journal.LockGateway(context.Background(), homefs.Gateway{Home: home}) // release, then gateway: fine
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -107,6 +107,8 @@ internal/application/deployment executes a plan: what the runtime supports, mate
 internal/application/releaseproxy a release's Envoy: its configuration, container, edge address, what
                                 it routes to and its removal (ADR-0010); the executor calls it
 internal/application/gateway    the gateway: its settings' files and revisions, exposures, its Envoy
+internal/application/edge       the edge network the gateway reaches the release proxies on, and each
+                                release's pair of addresses on it (D42)
 internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
 internal/application/platform   what they share of the machine: the proxies' control, network probes,
                                 the address pools in use, whether the runtime can run the proxies

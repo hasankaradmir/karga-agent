@@ -10,7 +10,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
@@ -88,7 +88,7 @@ func containerClash(ctx context.Context, rt ports.Runtime, req ExecRequest) erro
 // bind a gateway port between this one listing the gateway's claims and test-binding the port.
 func (e *Env) preflightLocked(ctx context.Context, rt ports.Runtime, info ports.RuntimeInfo, req ExecRequest) error {
 	if e.platform.Supported() {
-		lctx, unlock, err := gateway.Lock(ctx, e.files.Gateway)
+		lctx, unlock, err := journal.LockGateway(ctx, e.files.Gateway)
 		if err != nil {
 			return err
 		}

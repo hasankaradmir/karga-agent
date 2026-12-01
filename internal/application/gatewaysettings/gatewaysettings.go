@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -56,7 +57,7 @@ func (s *Service) Health(ctx context.Context) (gateway.State, error) {
 // Diff compares a gateway document with the settings in force (D40); it changes nothing.
 func (s *Service) Diff(ctx context.Context, content []byte) (gateway.SettingsPlan, error) {
 	s.gw.PullImage(ctx)
-	ctx, unlock, err := gateway.Lock(ctx, s.files.Gateway)
+	ctx, unlock, err := journal.LockGateway(ctx, s.files.Gateway)
 	if err != nil {
 		return gateway.SettingsPlan{}, err
 	}
@@ -114,7 +115,7 @@ func (s *Service) History() ([]gatewaydomain.SettingsRevision, error) {
 // It returns the revision in force. All of it, next included, runs under the gateway lock.
 func (s *Service) applySettings(ctx context.Context, source string, confirmed bool, next func(prev int) (gatewaydomain.Settings, error)) (int, error) {
 	s.gw.PullImage(ctx) // validateEnvoy runs Envoy's image under the lock
-	ctx, unlock, err := gateway.Lock(ctx, s.files.Gateway)
+	ctx, unlock, err := journal.LockGateway(ctx, s.files.Gateway)
 	if err != nil {
 		return 0, err
 	}
@@ -158,7 +159,7 @@ func (s *Service) applySettings(ctx context.Context, source string, confirmed bo
 // Recover goes back to the gateway settings in force before an apply a stopped karga-agent left
 // unconfirmed (SA-09), and syncs a running gateway with them. It runs when karga-agent starts.
 func (s *Service) Recover(ctx context.Context) {
-	ctx, unlock, err := gateway.Lock(ctx, s.files.Gateway)
+	ctx, unlock, err := journal.LockGateway(ctx, s.files.Gateway)
 	if err != nil {
 		s.log.Error("gateway recovery", "error", err)
 		return

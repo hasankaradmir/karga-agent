@@ -6,7 +6,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -43,7 +43,7 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 		return err // containers that are left keep the files they mount: a new uninstall finishes
 	}
 	return errors.Join(e.files.Releases.RemoveRelease(release), e.files.Releases.RemoveProxyDir(release),
-		gateway.ReleaseEdge(ctx, e.files.Gateway, release))
+		edge.Release(ctx, e.files.Gateway, release))
 }
 
 // SyncGateway takes the routes of releases that are gone out of the gateway.

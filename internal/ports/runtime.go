@@ -58,6 +58,9 @@ const (
 	// LabelDigest on a workload container is the digest of the spec it was created from, so a
 	// container changed outside karga is told apart.
 	LabelDigest = "io.karga.digest"
+	// LabelComponent on what belongs to no release (the gateway, the edge network) says which part of
+	// karga it is.
+	LabelComponent = "io.karga.component"
 	// LabelHome is the KARGA_HOME of the karga-agent that created an object (SI-04): another
 	// karga-agent on the same Docker does not take its objects for its own.
 	LabelHome = "io.karga.home"

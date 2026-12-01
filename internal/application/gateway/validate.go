@@ -68,7 +68,7 @@ func (g *Gateway) validateEnvoy(ctx context.Context, settings gateway.Settings) 
 func validateRequest(name, dir string, c ports.ProxyContainer, h ports.ProxyControl) ports.WorkloadRequest {
 	return ports.WorkloadRequest{
 		Name:    name,
-		Labels:  map[string]string{ports.LabelManaged: "true", LabelComponent: "gateway-validate"},
+		Labels:  map[string]string{ports.LabelManaged: "true", ports.LabelComponent: "gateway-validate"},
 		Image:   c.Image,
 		Command: h.ValidateCommand(c.MountPath + "/envoy.yaml"),
 		// Root with DAC_OVERRIDE, like the gateway, reads the 0600 files of karga-agent's user.

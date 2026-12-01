@@ -19,6 +19,8 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -106,7 +108,7 @@ func proxyOf(t *testing.T, rt *fakeruntime.Runtime, home, rel string, ps []Port,
 	t.Helper()
 	_ = ps // the ports are the routes'; the proxy serves them at its edge address
 	if err := rt.CreateWorkload(context.Background(), ports.WorkloadRequest{Name: rel + "-karga-proxy-0a1b2c3d", Image: "img", Labels: map[string]string{
-		ports.LabelManaged: "true", ports.LabelRelease: rel, ports.LabelName: "proxy", LabelEdgeIP: "10.213.0." + strconv.Itoa(len(rel)+10)}}); err != nil {
+		ports.LabelManaged: "true", ports.LabelRelease: rel, ports.LabelName: "proxy", edge.LabelIP: "10.213.0." + strconv.Itoa(len(rel)+10)}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := New(nil, nil, filesOf(home)).writeExpose(rel, "", routes); err != nil {
@@ -239,14 +241,14 @@ func TestExposeChecksUnderTheLock(t *testing.T) {
 // Waiting for the gateway's lock ends with the context.
 func TestLockHonoursContext(t *testing.T) {
 	home := t.TempDir()
-	_, unlock, err := Lock(context.Background(), homefs.Gateway{Home: home})
+	_, unlock, err := journal.LockGateway(context.Background(), homefs.Gateway{Home: home})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, _, err := Lock(ctx, homefs.Gateway{Home: home}); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := journal.LockGateway(ctx, homefs.Gateway{Home: home}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want the wait to end with ctx, got %v", err)
 	}
 }
@@ -328,7 +330,7 @@ func TestTargetsPickOneProxyPerRelease(t *testing.T) {
 	rt := fakeruntime.New("img")
 	for i, name := range []string{"a-karga-proxy-1111aaaa", "a-karga-proxy-2222bbbb"} {
 		if err := rt.CreateWorkload(ctx, ports.WorkloadRequest{Name: name, Image: "img", Labels: map[string]string{ports.LabelManaged: "true",
-			ports.LabelRelease: "a", ports.LabelRevision: strconv.Itoa(9 + i), LabelEdgeIP: "10.213.0." + strconv.Itoa(20+i)}}); err != nil {
+			ports.LabelRelease: "a", ports.LabelRevision: strconv.Itoa(9 + i), edge.LabelIP: "10.213.0." + strconv.Itoa(20+i)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -354,7 +356,7 @@ func TestSyncHandsOverToANewGateway(t *testing.T) {
 	oldSource := source(ports.ProxyContainer{Source: "old"}, (homefs.Gateway{Home: home}).Dir())
 	old := containerName(oldSource)
 	if err := rt.CreateWorkload(ctx, ports.WorkloadRequest{Name: old, Image: "img", Labels: map[string]string{
-		ports.LabelManaged: "true", LabelComponent: "gateway", labelSource: oldSource}}); err != nil {
+		ports.LabelManaged: "true", ports.LabelComponent: "gateway", labelSource: oldSource}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.StartWorkload(ctx, old); err != nil {
@@ -415,55 +417,6 @@ func TestRedirectHTTPS(t *testing.T) {
 	bad := gateway.Settings{Listeners: []gateway.Listener{{Name: "s", Port: 443, Protocol: gateway.ProtocolHTTPS, ListenerOptions: gateway.ListenerOptions{RedirectHTTPS: true}}}}
 	if err := gateway.Validate(bad); err == nil || !strings.Contains(err.Error(), "redirectHTTPS cannot be set on a https listener") {
 		t.Fatalf("redirectHTTPS on https: %v", err)
-	}
-}
-
-func TestEdgeAddresses(t *testing.T) {
-	ctx := context.Background()
-	home := t.TempDir()
-	rt := fakeruntime.New("img")
-	const subnet = "10.213.0.0/29" // .2 to .6 usable
-	if err := EnsureEdge(ctx, rt, subnet); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnsureEdge(ctx, rt, subnet); err != nil {
-		t.Fatalf("again: %v", err)
-	}
-	if n := rt.Networks[EdgeNetwork]; !n.Internal || n.Subnet != subnet || !n.Isolated {
-		t.Fatalf("edge network: %+v", n)
-	}
-	ip := func(rel, avoid string) string {
-		t.Helper()
-		got, err := EdgeIP(ctx, rt, homefs.Gateway{Home: home}, subnet, rel, avoid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	// A release keeps its pair; a replace takes the other address of it.
-	if a, a2, b := ip("a", ""), ip("a", ""), ip("a", "10.213.0.2"); a != "10.213.0.2" || a2 != a || b != "10.213.0.3" {
-		t.Fatalf("pair of a: %s %s %s", a, a2, b)
-	}
-	if b := ip("a", "10.213.0.3"); b != "10.213.0.2" {
-		t.Fatalf("back to the first: %s", b)
-	}
-	// A proxy holding an address (made elsewhere) is skipped.
-	if err := rt.CreateWorkload(ctx, ports.WorkloadRequest{Name: "x", Image: "img", Labels: map[string]string{ports.LabelManaged: "true", LabelEdgeIP: "10.213.0.4"}}); err != nil {
-		t.Fatal(err)
-	}
-	if c := ip("c", ""); c != "10.213.0.5" {
-		t.Fatalf("c: %s", c)
-	}
-	// c took .5 and .6; a release that goes leaves its pair, given again only after the counter
-	// wraps (here at once: the subnet is tiny).
-	if err := ReleaseEdge(ctx, homefs.Gateway{Home: home}, "a"); err != nil {
-		t.Fatal(err)
-	}
-	if d := ip("d", ""); d != "10.213.0.2" {
-		t.Fatalf("d after the wrap: %s", d)
-	}
-	if _, err := EdgeIP(ctx, rt, homefs.Gateway{Home: home}, subnet, "e", ""); !errors.Is(err, ports.ErrConflict) {
-		t.Fatalf("a full subnet: %v", err)
 	}
 }
 
@@ -538,7 +491,7 @@ func TestPullHoldsNoGatewayLock(t *testing.T) {
 	<-rt.pulling
 	lctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	_, unlock, err := Lock(lctx, homefs.Gateway{Home: home})
+	_, unlock, err := journal.LockGateway(lctx, homefs.Gateway{Home: home})
 	if err != nil {
 		t.Fatalf("the gateway lock is held during the pull: %v", err)
 	}
@@ -583,19 +536,19 @@ func TestExposeUndoesWhenTheGatewayFails(t *testing.T) {
 // The context Lock returns holds the lock: taking it again with that context does not wait.
 func TestLockAgainWithItsContext(t *testing.T) {
 	home := t.TempDir()
-	lctx, unlock, err := Lock(context.Background(), homefs.Gateway{Home: home})
+	lctx, unlock, err := journal.LockGateway(context.Background(), homefs.Gateway{Home: home})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(lctx, time.Second)
 	defer cancel()
-	_, again, err := Lock(ctx, homefs.Gateway{Home: home})
+	_, again, err := journal.LockGateway(ctx, homefs.Gateway{Home: home})
 	if err != nil {
 		t.Fatalf("again with the lock's context: %v", err)
 	}
 	again()
 	unlock()
-	_, unlock, err = Lock(context.Background(), homefs.Gateway{Home: home}) // free again
+	_, unlock, err = journal.LockGateway(context.Background(), homefs.Gateway{Home: home}) // free again
 	if err != nil {
 		t.Fatal(err)
 	}

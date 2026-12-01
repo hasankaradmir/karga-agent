@@ -1,14 +1,12 @@
 package gateway
 
 import (
-	"context"
 	"fmt"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -88,21 +86,6 @@ func (g *Gateway) syncCerts(dir string, targets []Target, prune bool) error {
 func (g *Gateway) readableCerts(t Target) error {
 	_, err := g.certs([]Target{t})
 	return err
-}
-
-// Lock serializes gateway updates of releases deployed at once (release locks are per release),
-// in this process and against another (ports.GatewayFiles.Lock). It waits until the gateway is free
-// or ctx ends. The returned context carries the lock: a call made with it under the lock (an
-// Expose's undo, a Sync) does not take it again, as it would wait for itself for ever.
-func Lock(ctx context.Context, files ports.GatewayFiles) (context.Context, func(), error) {
-	if journal.GatewayLock(ctx) == files.Dir() {
-		return ctx, func() {}, nil
-	}
-	unlock, err := files.Lock(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	return journal.WithGatewayLock(ctx, files.Dir()), unlock, nil
 }
 
 // ReadSettings returns the settings the gateway runs on.
