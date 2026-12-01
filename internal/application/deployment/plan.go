@@ -6,6 +6,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
@@ -19,10 +20,10 @@ func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []re
 	if strategy != "" && strategy != resource.StrategyRecreate && strategy != resource.StrategyReplace {
 		return planning.Plan{}, fmt.Errorf("unknown strategy %q (want recreate or replace)", strategy)
 	}
-	svcs := servicesOf(desired)
+	svcs := releaseproxy.ServicesOf(desired)
 	in := planning.Input{Release: releaseName, Desired: desired, Applied: applied, Strategy: strategy, Anonymous: anon, Digest: e.Digest}
-	if len(svcs.svc) > 0 {
-		spec := e.proxySpecFor(svcs)
+	if !svcs.Empty() {
+		spec := e.proxies.Spec(svcs)
 		in.Proxy = &spec
 	}
 	plan, why, err := planning.Make(in)
@@ -38,10 +39,10 @@ func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []re
 
 // unsupported lists what this host cannot run of a release: Services without the gateway, and
 // workloads whose probes the host cannot reach.
-func (e *Env) unsupported(ordered []resource.Resource, svcs services) []string {
+func (e *Env) unsupported(ordered []resource.Resource, svcs releaseproxy.Services) []string {
 	var errs []string
-	if !e.host.Supported() && len(svcs.svc) > 0 {
-		errs = append(errs, fmt.Sprintf("services %s need karga's gateway and release proxy (Linux with a local, rootful Docker)", strings.Join(svcs.names(), ", ")))
+	if !e.host.Supported() && !svcs.Empty() {
+		errs = append(errs, fmt.Sprintf("services %s need karga's gateway and release proxy (Linux with a local, rootful Docker)", strings.Join(svcs.Names(), ", ")))
 	}
 	for _, r := range ordered {
 		w, ok := r.Spec.(*resource.WorkloadSpec)

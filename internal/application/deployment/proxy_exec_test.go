@@ -279,7 +279,7 @@ func TestReplaceRevertsWhenProxyNotReady(t *testing.T) {
 	if slices.Contains(r.rt.Raw, "StopWorkload:"+old) {
 		t.Fatalf("old container stopped although the proxy never got ready: %v", r.rt.Raw)
 	}
-	if eps, _ := testHost.Proxies.Endpoints(homefs.Releases{Home: r.home}.ProxyDir("cache")); eps[proxyCluster("redis", r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
+	if eps, _ := testHost.Proxies.Endpoints(homefs.Releases{Home: r.home}.ProxyDir("cache")); eps["redis-p"+strconv.Itoa(r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
 		t.Fatalf("old backend not restored: %v", eps)
 	}
 	for _, n := range r.rt.Containers("cache", "redis") {

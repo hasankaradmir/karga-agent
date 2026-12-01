@@ -34,7 +34,7 @@ func (e *Env) WaitReady(ctx context.Context, rt ports.Runtime, containers map[st
 
 // VolumeRequest is the Docker volume of Volume name, applied at revision.
 func VolumeRequest(rel string, revision int, name string, s *resource.VolumeSpec) ports.VolumeRequest {
-	lbl := labels(rel, revision, resource.KindVolume, name)
+	lbl := ports.ManagedLabels(rel, revision, resource.KindVolume, name)
 	lbl[ports.LabelRetention] = s.Retention
 	return ports.VolumeRequest{Name: release.RuntimeName(rel, name), Labels: lbl, Driver: s.Driver}
 }
@@ -57,7 +57,7 @@ type Mounter struct {
 func (e *Env) RecreateVolume(ctx context.Context, rt ports.Runtime, release string, vol ports.VolumeRequest, mounters []Mounter) error {
 	reqs := make([]ports.WorkloadRequest, len(mounters))
 	for i, m := range mounters {
-		lbl := labels(release, m.Revision, resource.KindWorkload, m.Name)
+		lbl := ports.ManagedLabels(release, m.Revision, resource.KindWorkload, m.Name)
 		lbl[ports.LabelDigest] = m.Digest
 		wr, err := e.workloadRequest(release, m.Name, m.Container, m.Spec, lbl, m.Paths)
 		if err != nil {

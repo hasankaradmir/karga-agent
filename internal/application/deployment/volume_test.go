@@ -21,12 +21,12 @@ func TestRecreateVolume(t *testing.T) {
 	rt := fakeruntime.New("redis:7.4")
 	rt.ImageVolumes = map[string][]string{"redis:7.4": {"/var/cache"}}
 	spec := &resource.WorkloadSpec{Image: "redis:7.4", Mounts: []resource.Mount{{Volume: "data", MountPath: "/data"}}}
-	vol := ports.VolumeRequest{Name: "shop-data", Driver: "local", Labels: labels("shop", 2, resource.KindVolume, "data")}
+	vol := ports.VolumeRequest{Name: "shop-data", Driver: "local", Labels: ports.ManagedLabels("shop", 2, resource.KindVolume, "data")}
 	if err := rt.CreateVolume(ctx, vol); err != nil {
 		t.Fatal(err)
 	}
 	m := Mounter{Name: "redis", Container: "shop-redis-1a2b3c4d", Digest: "d1", Revision: 2, Spec: spec}
-	lbl := labels("shop", 2, resource.KindWorkload, "redis")
+	lbl := ports.ManagedLabels("shop", 2, resource.KindWorkload, "redis")
 	lbl[ports.LabelDigest] = "d1"
 	wr, err := testEnv.workloadRequest("shop", "redis", m.Container, spec, lbl, nil)
 	if err != nil {

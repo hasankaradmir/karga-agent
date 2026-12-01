@@ -28,3 +28,6 @@ gateway restart and about 15 MB of memory per Envoy.
 users can reach the proxies directly: the loopback upstream ports, the edge addresses since D42. A remote Docker host is not supported (bind
 mounts, unix sockets and the host network must be local). Replace workloads of one release cannot
 share a container port behind the release proxy.
+
+The release proxy's code is `internal/application/releaseproxy`; the deployment executor decides when it
+changes (after the workloads it routes to are ready, before the gateway).

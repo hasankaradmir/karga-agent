@@ -13,16 +13,6 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-func labels(rel string, revision int, kind resource.Kind, name string) map[string]string {
-	return map[string]string{
-		ports.LabelManaged:  "true",
-		ports.LabelRelease:  rel,
-		ports.LabelKind:     string(kind),
-		ports.LabelName:     name,
-		ports.LabelRevision: strconv.Itoa(revision),
-	}
-}
-
 // workloadRequest builds the container of a workload. It publishes no port and gets no alias of its
 // name: it answers to its revision's backend alias, meant for the release proxy, whether a Service
 // targets it yet or not (a Service added later then needs no new container).
