@@ -15,6 +15,7 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
 	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
@@ -26,7 +27,7 @@ import (
 // the service's and the service's answers to the wire's views. Nothing else knows the API.
 type Backend struct {
 	lifecycle  *releases.Lifecycle
-	repairs    *releases.Repairs
+	repairs    *repairs.Repairs
 	reads      *releases.Reads
 	containers *releases.Containers
 	volumes    *volumes.Service

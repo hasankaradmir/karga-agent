@@ -3,6 +3,8 @@ package deploying
 import (
 	"time"
 
+	"github.com/hasankaradmir/karga-sdk/packages"
+
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
@@ -93,4 +95,9 @@ func New(deps Deps) Steps {
 	deployer := &Deployer{journal: deps.Journal, planner: planner, revisions: revisions, secrets: deps.Secrets,
 		repairs: deps.Repairs, runtime: deps.Runtime, env: deps.Env, volumeFiles: deps.VolumeFiles, notify: deps.Notify}
 	return Steps{Planner: planner, Revisions: revisions, Deployer: deployer}
+}
+
+// PackageOf is the package metadata a revision records.
+func PackageOf(revision release.Revision) packages.Metadata {
+	return packages.Metadata{Name: revision.PackageName, Version: revision.PackageVersion, Runtime: packages.Runtime{Supported: revision.RuntimeSupported}}
 }

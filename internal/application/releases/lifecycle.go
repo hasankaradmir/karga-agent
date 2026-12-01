@@ -160,7 +160,7 @@ func (lc *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress
 	if err != nil {
 		return nil, err
 	}
-	p := pkgOf(rev)
+	p := deploying.PackageOf(rev)
 	return lc.deployer.Deploy(ctx, deploying.Input{
 		CommonOptions: req.CommonOptions, Progress: progress, Name: req.Name, Type: release.OpRollback, Description: fmt.Sprintf("Rollback to %d", target),
 		Package: p, PackageDigest: rev.PackageDigest, Overrides: rev.Values, Values: rev.ValuesAll,

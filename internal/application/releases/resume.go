@@ -192,7 +192,7 @@ func (rc *Recovery) redeploy(ctx context.Context, current release.Release, opera
 		}
 		current.Status = release.StatusBefore(current, history, rev.Number)
 	}
-	p := pkgOf(rev)
+	p := deploying.PackageOf(rev)
 	_, err = rc.deployer.Deploy(ctx, deploying.Input{
 		// The request's own choices: a volume it was not allowed to delete is not deleted now either.
 		CommonOptions: CommonOptions{DeleteVolumes: operation.Options.DeleteVolumes, Timeout: operation.Options.Timeout, Force: true,

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
+	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
@@ -37,7 +38,7 @@ type Service struct {
 	// Lifecycle installs, upgrades, rolls back and uninstalls releases.
 	Lifecycle *Lifecycle
 	// Repairs brings releases back to their current revision (the reconciler) and pauses them.
-	Repairs *Repairs
+	Repairs *repairs.Repairs
 	// Recovery finishes or aborts, at start, the operations a stopped karga-agent left running.
 	Recovery *Recovery
 	// Reads answers questions about releases; it changes nothing.
@@ -61,18 +62,6 @@ type Lifecycle struct {
 	deployer  *deploying.Deployer
 	revisions *deploying.Revisions
 	secrets   *secrets.Keeper
-}
-
-// Repairs brings releases back to their current revision and pauses their repairs.
-type Repairs struct {
-	journal   *journal.Journal
-	planner   *deploying.Planner
-	revisions *deploying.Revisions
-	secrets   *secrets.Keeper
-	repairs   *release.RepairHistory
-	runtime   ports.Runtime
-	env       *deployment.Env
-	gateway   *gateway.Gateway
 }
 
 // Recovery resumes interrupted operations: deployments and uninstalls through the deployer, volume
@@ -122,6 +111,8 @@ type Deps struct {
 	// AllowedCaps are the Linux capabilities, besides resource.DefaultCaps, the host administrator
 	// lets packages add (karga-agent --allow-capabilities).
 	AllowedCaps []string
+	// RepairTimeout and RepairPullTimeout bound the repairs' waits (zero: repairs' defaults).
+	RepairTimeout, RepairPullTimeout time.Duration
 	// Notify, if set, is told the name of a release an install, upgrade or rollback changed (the
 	// reconciler's queue).
 	Notify func(name string)
@@ -152,21 +143,21 @@ func New(deps Deps) (*Service, error) {
 	}
 	j := &journal.Journal{Store: deps.Store, Log: deps.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname}
 	hostGateway := gateway.New(deps.Runtime, deps.Host, gateway.Files{Gateway: deps.Files.Gateway, Settings: deps.Files.GatewaySettings, Releases: deps.Files.Releases}).WithLog(deps.Log)
-	repairs := &release.RepairHistory{}
+	repairHistory := &release.RepairHistory{}
 	keeper := secrets.New(secrets.Config{Key: key, Store: deps.Store, ReleaseFiles: deps.Files.Releases, Redact: deps.Redact, Log: deps.Log})
 	env := deployment.NewEnv(deps.Host, deployment.EnvConfig{Files: deps.Files, Secrets: keeper, AllowedCaps: deps.AllowedCaps, Log: deps.Log})
-	steps := deploying.New(deploying.Deps{Journal: j, Env: env, Runtime: deps.Runtime, Secrets: keeper, Repairs: repairs,
+	steps := deploying.New(deploying.Deps{Journal: j, Env: env, Runtime: deps.Runtime, Secrets: keeper, Repairs: repairHistory,
 		ReleaseFiles: deps.Files.Releases, VolumeFiles: deps.Files.Volumes, Notify: deps.Notify})
 	plans, history, deploys := steps.Planner, steps.Revisions, steps.Deployer
 	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: keeper}
 	volumeList := volumes.New(volumes.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Files: deps.Files.Volumes, Redact: deps.Redact, Secrets: keeper})
 	return &Service{
 		Lifecycle: lifecycle,
-		Repairs: &Repairs{journal: j, planner: plans, revisions: history, secrets: keeper, repairs: repairs,
-			runtime: deps.Runtime, env: env, gateway: hostGateway},
+		Repairs: repairs.New(repairs.Deps{Journal: j, Planner: plans, Revisions: history, Secrets: keeper, History: repairHistory,
+			Runtime: deps.Runtime, Env: env, Gateway: hostGateway, Timeout: deps.RepairTimeout, PullTimeout: deps.RepairPullTimeout}),
 		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: keeper, runtime: deps.Runtime,
 			volumes: volumeList},
-		Reads: &Reads{journal: j, revisions: history, repairs: repairs, runtime: deps.Runtime, env: env,
+		Reads: &Reads{journal: j, revisions: history, repairs: repairHistory, runtime: deps.Runtime, env: env,
 			releaseFiles: deps.Files.Releases},
 		Containers: &Containers{store: deps.Store, runtime: deps.Runtime, gateway: hostGateway},
 		Volumes:    volumeList,

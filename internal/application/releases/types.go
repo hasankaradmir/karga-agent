@@ -7,6 +7,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
+	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
@@ -107,20 +108,6 @@ type RevisionDiff struct {
 	Resources       []planning.ResourceDiff
 }
 
-// SkippedBusy is ReconcileResult.Skipped while a command works on the release: it leaves the
-// release as it should be, and the reconciler looks again once it ended.
-const SkippedBusy = "an operation is running"
-
-// ReconcileResult is what one reconciliation of a release did.
-type ReconcileResult struct {
-	Release string
-	// Skipped says why nothing was looked at (SkippedBusy: try again soon).
-	Skipped string
-	Actions []release.Step
-	// GaveUp lists the resources karga stopped repairing, with their last error.
-	GaveUp map[string]string
-}
-
 // CommonOptions, UninstallRequest and Result are the deploy steps' (deploying), named here for the
 // service's callers.
 type (
@@ -128,3 +115,12 @@ type (
 	UninstallRequest = deploying.UninstallRequest
 	Result           = deploying.Result
 )
+
+// ReconcileResult and SkippedBusy are the repairs' (repairs), named here for the service's callers.
+type ReconcileResult = repairs.ReconcileResult
+
+// SkippedBusy is a repair skipped because a command works on the release: try again soon.
+const SkippedBusy = repairs.SkippedBusy
+
+// ReconcileOperation is the operation type of a repair (repairs).
+const ReconcileOperation = repairs.ReconcileOperation

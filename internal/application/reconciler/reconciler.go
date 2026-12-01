@@ -1,5 +1,5 @@
 // Package reconciler decides when karga-agent reconciles a release: on Docker events, on a timer
-// and when told to. What a reconciliation does is releases.Repairs.Repair.
+// and when told to. What a reconciliation does is repairs.Repairs.Repair.
 package reconciler
 
 import (
@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -24,7 +24,7 @@ type Lister interface {
 
 // Repairer repairs a release and says when a repair waiting out its backoff may run.
 type Repairer interface {
-	Repair(ctx context.Context, name string, force bool) (*releases.ReconcileResult, error)
+	Repair(ctx context.Context, name string, force bool) (*repairs.ReconcileResult, error)
 	NextRepair(name string) time.Time
 }
 
@@ -241,7 +241,7 @@ func (l *Loop) one(ctx context.Context, name string) {
 	// command was working on is looked at again soon, not at the next pass (there may be none).
 	if at := l.repair.NextRepair(name); !at.IsZero() {
 		l.retry(name, at)
-	} else if res.Skipped == releases.SkippedBusy {
+	} else if res.Skipped == repairs.SkippedBusy {
 		l.retry(name, time.Now().Add(busyRetry))
 	}
 }

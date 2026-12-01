@@ -4,18 +4,20 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 )
 
 // Each use case offers its own operations only: nothing of the journal, the deployment steps or
 // another use case reaches callers through it.
 func TestUseCasesExposeOnlyTheirOperations(t *testing.T) {
 	for useCase, want := range map[any][]string{
-		&Lifecycle{}:  {"Install", "Rollback", "Uninstall", "Upgrade"},
-		&Repairs{}:    {"NextRepair", "Pause", "Repair", "RepairEmptyVolumes"},
-		&Recovery{}:   {"Resume"},
-		&Reads{}:      {"Diff", "History", "List", "Manifest", "Notes", "Operations", "Resources", "Status", "Values"},
-		&Containers{}: {"Exec", "Logs"},
-		&Service{}:    {"RegisterSecrets", "Watch"},
+		&Lifecycle{}:       {"Install", "Rollback", "Uninstall", "Upgrade"},
+		&repairs.Repairs{}: {"NextRepair", "Pause", "Repair", "RepairEmptyVolumes"},
+		&Recovery{}:        {"Resume"},
+		&Reads{}:           {"Diff", "History", "List", "Manifest", "Notes", "Operations", "Resources", "Status", "Values"},
+		&Containers{}:      {"Exec", "Logs"},
+		&Service{}:         {"RegisterSecrets", "Watch"},
 	} {
 		typ := reflect.TypeOf(useCase)
 		var got []string

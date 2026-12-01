@@ -19,9 +19,10 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/releases"
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
-	"github.com/hasankaradmir/karga-agent/internal/application/releases"
+	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
@@ -149,17 +150,17 @@ func TestBrokenEventStreamIsLogged(t *testing.T) {
 // failing is a Repairer whose repairs fail with err until it is nil, then return res (if set).
 type failing struct {
 	err error
-	res *releases.ReconcileResult
+	res *repairs.ReconcileResult
 }
 
-func (f *failing) Repair(context.Context, string, bool) (*releases.ReconcileResult, error) {
+func (f *failing) Repair(context.Context, string, bool) (*repairs.ReconcileResult, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	if f.res != nil {
 		return f.res, nil
 	}
-	return &releases.ReconcileResult{}, nil
+	return &repairs.ReconcileResult{}, nil
 }
 
 func (f *failing) NextRepair(string) time.Time { return time.Time{} }
@@ -190,7 +191,7 @@ func TestFailedRepairActionIsNotWorkingAgain(t *testing.T) {
 	ctx := context.Background()
 	l.one(ctx, "cache")
 	f.err = nil
-	f.res = &releases.ReconcileResult{Actions: []release.Step{{Kind: "Workload", Name: "redis", Action: "start", Status: release.StepFailed, Error: "boom"}}}
+	f.res = &repairs.ReconcileResult{Actions: []release.Step{{Kind: "Workload", Name: "redis", Action: "start", Status: release.StepFailed, Error: "boom"}}}
 	l.one(ctx, "cache")
 	if out := buf.String(); strings.Contains(out, "works again") {
 		t.Fatalf("a failed repair logged as working again:\n%s", out)
@@ -208,7 +209,7 @@ func TestBusyReleaseIsRetried(t *testing.T) {
 	defer func(d time.Duration) { busyRetry = d }(busyRetry)
 	busyRetry = 10 * time.Millisecond
 	q := NewQueue(10 * time.Millisecond)
-	f := &failing{res: &releases.ReconcileResult{Skipped: releases.SkippedBusy}}
+	f := &failing{res: &repairs.ReconcileResult{Skipped: repairs.SkippedBusy}}
 	l := New(q, nil, f, brokenStream{}, Options{})
 	l.one(context.Background(), "cache")
 	select {
@@ -220,7 +221,7 @@ func TestBusyReleaseIsRetried(t *testing.T) {
 		t.Fatalf("queued %v", got)
 	}
 
-	f.res = &releases.ReconcileResult{Skipped: "paused"}
+	f.res = &repairs.ReconcileResult{Skipped: "paused"}
 	l.one(context.Background(), "cache")
 	select {
 	case <-q.wake:
