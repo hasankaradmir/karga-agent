@@ -589,7 +589,7 @@ func TestPlanSettingsOrder(t *testing.T) {
 	rt := fakeruntime.New("img")
 	proxyOf(t, rt, home, "a", nil, []Route{{Service: "db", Port: 5432, Listener: "pg"}, {Service: "q", Port: 6000, Listener: "q"},
 		{Service: "r", Port: 6001, Listener: "r"}})
-	edited := gatewaydomain.Settings{Listen: []string{"127.0.0.1", "0.0.0.0"},
+	edited := gatewaydomain.Settings{Listen: []string{"127.0.0.1", "10.0.0.5"}, // not this machine's: binding it fails, so it is not checked
 		Listeners: append(gatewaydomain.DefaultListeners(), gatewaydomain.Listener{Name: "q", Port: 6000, Protocol: gatewaydomain.ProtocolHTTP},
 			tcp("r", busy), tcp("dup", 9000), tcp("dup", 9001))}
 	plan, err := New(rt, testPlatform(false), filesOf(home)).PlanSettings(ctx, edited)
@@ -602,9 +602,9 @@ func TestPlanSettingsOrder(t *testing.T) {
 	if !slices.Equal(plan.Problems, want) {
 		t.Errorf("problems:\n got %q\nwant %q", plan.Problems, want)
 	}
-	wantRisk := "this removes listener old; every exposed service becomes reachable on 0.0.0.0, from other machines too; " +
-		"listener r opens 0.0.0.0:" + strconv.Itoa(busy) + " to other machines; listener dup opens 0.0.0.0:9000 to other machines; " +
-		"listener dup opens 0.0.0.0:9001 to other machines"
+	wantRisk := "this removes listener old; every exposed service becomes reachable on 10.0.0.5, from other machines too; " +
+		"listener r opens 10.0.0.5:" + strconv.Itoa(busy) + " to other machines; listener dup opens 10.0.0.5:9000 to other machines; " +
+		"listener dup opens 10.0.0.5:9001 to other machines"
 	if plan.Risk != wantRisk {
 		t.Errorf("risk:\n got %q\nwant %q", plan.Risk, wantRisk)
 	}
