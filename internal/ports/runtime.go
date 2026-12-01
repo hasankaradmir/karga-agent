@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -20,6 +21,8 @@ var (
 	ErrImageNotFound = errors.New("image not found")
 	ErrUnavailable   = errors.New("runtime unavailable")
 	ErrPermission    = errors.New("permission denied")
+	// ErrSubnetTaken is a network's subnet that another network of the runtime overlaps.
+	ErrSubnetTaken = errors.New("subnet overlaps another network")
 	// ErrInvalid marks a request that cannot be done as asked (a package that does not render,
 	// settings that do not validate): the caller must change it.
 	ErrInvalid = fault.ErrInvalid
@@ -96,6 +99,8 @@ type Runtime interface {
 
 	CreateNetwork(ctx context.Context, req NetworkRequest) error
 	DeleteNetwork(ctx context.Context, name string) error
+	// NetworkSubnets returns the address ranges of every network the runtime has, karga's or not.
+	NetworkSubnets(ctx context.Context) ([]netip.Prefix, error)
 	CreateVolume(ctx context.Context, req VolumeRequest) error
 	DeleteVolume(ctx context.Context, name string) error
 

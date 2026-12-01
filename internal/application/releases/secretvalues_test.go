@@ -3,6 +3,7 @@ package releases
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
+
+	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 func TestMaskDropHasValues(t *testing.T) {
@@ -66,7 +69,8 @@ func TestWriteOnlyUnderMapsAndListsNotStored(t *testing.T) {
 			t.Fatalf("a writeOnly value was stored: %s", b)
 		}
 	}
-	if err := install(true); err == nil || !strings.Contains(err.Error(), "writeOnly") {
+	// Every missing writeOnly value is named at once (Nextcloud F1).
+	if err := install(true); !errors.Is(err, ports.ErrInvalid) || !strings.Contains(err.Error(), "keys.0.token and users.alice.password are writeOnly and were not stored") {
 		t.Fatalf("--reuse-values without the writeOnly values: %v", err)
 	}
 	if err := install(true, "users.alice.password=alice-secret-2", "keys[0].token=token-secret-2"); err != nil {

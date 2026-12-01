@@ -24,7 +24,7 @@ type repair struct {
 	fixed    time.Time // the last repair that succeeded
 }
 
-// RepairKey names what a repair is for: a release and, in it, "Kind/name", "plan" or "gateway".
+// RepairKey names what a repair is for: a release and, in it, "Kind/name" or "gateway".
 type RepairKey struct{ Release, What string }
 
 // RepairHistory is the reconciler's memory of its repairs, per release, then per what; it lives as
@@ -108,7 +108,7 @@ func (r *RepairHistory) Relapsed(key RepairKey, now time.Time) {
 	switch {
 	case p.fixed.IsZero():
 	case now.Sub(p.fixed) < RepairWindow:
-		r.fail(p, now, "it failed again within "+RepairWindow.String()+" of its last repair")
+		r.fail(p, now, "it was gone or stopped again within "+RepairWindow.String()+" of its last repair")
 	default:
 		p.delay = 0
 	}

@@ -3,7 +3,11 @@
 package deployment
 
 import (
+	"context"
+	"errors"
 	"log/slog"
+	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
@@ -92,4 +96,31 @@ func (e *Env) Files() ports.Files { return e.files }
 // gatewayFiles are the files of the host gateway.
 func (e *Env) gatewayFiles() gateway.Files {
 	return gateway.Files{Gateway: e.files.Gateway, Settings: e.files.GatewaySettings, Releases: e.files.Releases}
+}
+
+// ReleaseSubnets is the pool release networks get their subnets from, as packages see it.
+func (e *Env) ReleaseSubnets() string { return e.host.Releases() }
+
+// netMu makes a release network's subnet picked and taken at once, by every Env of the process.
+var netMu sync.Mutex
+
+// createNetwork creates a release network on a /24 of the pool no network of the runtime uses
+// (D51). A subnet taken meanwhile by someone else (another process) is looked for again.
+func (e *Env) createNetwork(ctx context.Context, rt ports.Runtime, req ports.NetworkRequest) error {
+	netMu.Lock()
+	defer netMu.Unlock()
+	var err error
+	for range 5 {
+		var taken []netip.Prefix
+		if taken, err = rt.NetworkSubnets(ctx); err != nil {
+			return err
+		}
+		if req.Subnet, err = proxyops.FreeReleaseSubnet(e.host.Releases(), taken); err != nil {
+			return err
+		}
+		if err = rt.CreateNetwork(ctx, req); !errors.Is(err, ports.ErrSubnetTaken) {
+			return err
+		}
+	}
+	return err
 }

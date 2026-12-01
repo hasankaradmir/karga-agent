@@ -9,11 +9,16 @@ The history before it is in git.
 karga-agent before its first release: the per-host server of karga (D49).
 
 - **Releases:** install, upgrade, rollback and uninstall of packages rendered with karga-sdk; every
-  change is an immutable revision; plans with `recreate` and `replace` strategies; dry runs.
+  change is an immutable revision; plans with `recreate` and `replace` strategies; dry runs. A workload
+  that does not get ready is named in the error, not the workload that waited for it.
+  `--reuse-values` names every writeOnly value it needs again at once.
 - **Repairs:** a reconciler keeps every release as declared (removed, stopped, unhealthy or
-  hand-changed containers), with back-off, give-up and pause/resume.
+  hand-changed containers), with back-off, give-up and pause/resume. Each missing resource backs
+  off on its own: a workload removed right after another was recreated is recreated at once.
 - **Networking:** nothing a package runs publishes a port; a release proxy per release and a host
   gateway (Envoy) whose listeners are set by gateway documents with history and rollback.
+  Release networks get a `/24` of `--release-subnets` (default `10.214.0.0/16`), which packages
+  read as `.Host.ReleaseSubnets` to trust their release proxy (D51).
 - **Volumes:** backups and restores with restore points and undo.
 - **State and operations:** YAML files under `KARGA_HOME`, written crash-safe; an operation per
   file with its user (from the socket's peer credentials); operations a stop interrupted are

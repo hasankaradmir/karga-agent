@@ -73,6 +73,9 @@ type Host struct {
 	// EdgeSubnet is the address range of the network the gateway reaches the release proxies on
 	// (D42; empty: DefaultEdgeSubnet).
 	EdgeSubnet string
+	// ReleaseSubnets is the pool release networks get their /24 from (D51; empty:
+	// DefaultReleaseSubnets).
+	ReleaseSubnets string
 	// supported says whether the runtime can run karga's proxies: they rely on bind-mounted unix
 	// sockets, inotify and (the gateway) the host network namespace (a local, rootful Docker on Linux).
 	supported atomic.Bool

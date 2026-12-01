@@ -249,13 +249,18 @@ func (r *run) retireProxy(ctx context.Context) error {
 	return nil
 }
 
+// otherChange is the failure of a change a dependency waited for, not of the dependent workload.
+type otherChange struct{ error }
+
+func (o otherChange) Unwrap() error { return o.error }
+
 // dependencies waits until the Services workload c depends on are ready behind the proxy.
 func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.WorkloadSpec) error {
 	if len(w.DependsOn) == 0 {
 		return nil
 	}
 	if err := r.waitPending(ctx); err != nil {
-		return err
+		return otherChange{err}
 	}
 	if err := r.proxyUp(ctx); err != nil {
 		return err
@@ -293,6 +298,9 @@ func (r *run) apply(ctx context.Context) error {
 func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 	if w, ok := workloadOf(c); ok {
 		if err := r.dependencies(ctx, c, w); err != nil {
+			if o, ok := errors.AsType[otherChange](err); ok {
+				return o.error // a workload c waited for failed: the error names it, not c
+			}
 			return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 		}
 	}
@@ -302,7 +310,7 @@ func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 	switch s := c.Resource.Spec.(type) {
 	case *resource.NetworkSpec:
 		err = ownedOK(r.owned, ports.ObjectNetwork, name,
-			r.rt.CreateNetwork(ctx, ports.NetworkRequest{Name: name, Labels: lbl, Driver: s.Driver, Internal: s.Internal}))
+			r.e.createNetwork(ctx, r.rt, ports.NetworkRequest{Name: name, Labels: lbl, Driver: s.Driver, Internal: s.Internal}))
 	case *resource.VolumeSpec:
 		err = ownedOK(r.owned, ports.ObjectVolume, name, r.rt.CreateVolume(ctx, VolumeRequest(r.req.Release, r.req.Revision, c.Name, s)))
 	case *resource.WorkloadSpec:
