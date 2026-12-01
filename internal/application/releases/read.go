@@ -195,7 +195,7 @@ func (rd *Reads) resourceStatus(ctx context.Context, name string, applied releas
 // backends lists the aliases a release proxy routes to, e.g. "karga-api-r2, karga-web-r3", for the
 // clusters whose name starts with prefix.
 func (rd *Reads) backends(dir, prefix string) string {
-	eps, _ := rd.env.Host().Proxies.Endpoints(dir)
+	eps, _ := rd.env.Platform().Proxies.Endpoints(dir)
 	var out []string
 	for cluster, ep := range eps {
 		if !strings.HasPrefix(cluster, prefix) {

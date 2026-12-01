@@ -8,7 +8,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -35,7 +35,7 @@ func (g *Gateway) Check(ctx context.Context, rel string, rs []resource.Resource)
 		}
 		for _, e := range s.Expose {
 			where := fmt.Sprintf("%s %q: expose %s on listener %s", resource.KindService, r.Metadata.Name, e.Port, e.Listener)
-			l, ok := hostgateway.ListenerOf(settings, e.Listener)
+			l, ok := gateway.ListenerOf(settings, e.Listener)
 			if !ok {
 				errs = append(errs, fmt.Errorf("%s: no such gateway listener; the host's administrator adds it to the gateway document ('karga gateway edit': listeners: - {name: %s, port: <port>, protocol: tcp|http|https})", where, e.Listener))
 				continue
@@ -88,22 +88,22 @@ func claimsOf(targets []Target, rel string) claims {
 }
 
 // protocolError refuses an exposure listener l's protocol cannot serve.
-func protocolError(where string, l hostgateway.Listener, e resource.Exposure) error {
+func protocolError(where string, l gateway.Listener, e resource.Exposure) error {
 	switch {
-	case l.Protocol == hostgateway.ProtocolTCP && e.Host != "":
+	case l.Protocol == gateway.ProtocolTCP && e.Host != "":
 		return fmt.Errorf("%s: %s is a tcp listener and takes no host, path or tls", where, l.Name)
-	case l.Protocol != hostgateway.ProtocolTCP && e.Host == "":
+	case l.Protocol != gateway.ProtocolTCP && e.Host == "":
 		return fmt.Errorf("%s: %s is an %s listener and needs a host", where, l.Name, l.Protocol)
-	case l.Protocol == hostgateway.ProtocolHTTPS && e.TLS == nil:
+	case l.Protocol == gateway.ProtocolHTTPS && e.TLS == nil:
 		return fmt.Errorf("%s: %s is an https listener and needs tls.secret", where, l.Name)
-	case l.Protocol == hostgateway.ProtocolHTTP && e.TLS != nil:
+	case l.Protocol == gateway.ProtocolHTTP && e.TLS != nil:
 		return fmt.Errorf("%s: %s is a plain http listener; use an https listener for tls", where, l.Name)
 	}
 	return nil
 }
 
 // conflicts are the claims of other releases exposure e of release rel collides with.
-func (c claims) conflicts(where string, l hostgateway.Listener, e resource.Exposure, rel string) []error {
+func (c claims) conflicts(where string, l gateway.Listener, e resource.Exposure, rel string) []error {
 	var errs []error
 	if o, taken := c.tcp[l.Name]; taken {
 		errs = append(errs, fmt.Errorf("%s: the listener is used by %s/%s: %w", where, o.release, o.service, ports.ErrPortInUse))
@@ -118,9 +118,9 @@ func (c claims) conflicts(where string, l hostgateway.Listener, e resource.Expos
 }
 
 // portFree binds listener l's port once on each address, to see that no other process holds it.
-func (g *Gateway) portFree(where string, settings hostgateway.Settings, l hostgateway.Listener) (errs []error, warnings []string) {
+func (g *Gateway) portFree(where string, settings gateway.Settings, l gateway.Listener) (errs []error, warnings []string) {
 	for _, ip := range settings.Listen {
-		switch taken, err := g.host.Net.PortTaken("tcp", ip, l.Port); {
+		switch taken, err := g.platform.Probe.PortTaken("tcp", ip, l.Port); {
 		case taken:
 			errs = append(errs, fmt.Errorf("%s: %s:%d is taken by another process on this host: %w", where, ip, l.Port, ports.ErrPortInUse))
 		case err != nil:

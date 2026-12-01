@@ -14,11 +14,11 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 	"github.com/hasankaradmir/karga-agent/internal/ports/runtimetest"
 	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
@@ -49,10 +49,10 @@ func TestGatewayDocuments(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	runtime := fakeruntime.New().WithGateway()
 	px := &failingProxies{}
-	host := &proxyops.Host{Proxies: px, Net: hostnet.Net{}}
+	platform := &platform.Platform{Proxies: px, Probe: netprobe.Prober{}}
 	info, _ := runtime.Info(ctx)
-	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
+	platform.UseRuntime(info)
+	svc, err := New(Deps{Store: store, Runtime: runtime, Platform: platform, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestGatewayDocuments(t *testing.T) {
 		Values: Values{Sets: packages.Sets("route=site.local", "routeListener=http")}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	current := func() hostgateway.Settings {
+	current := func() gatewaydomain.Settings {
 		t.Helper()
 		s, err := gateway.ReadSettings(homefs.Gateway{Home: home})
 		if err != nil {
@@ -149,7 +149,7 @@ func TestGatewayDocuments(t *testing.T) {
 	// rollback).
 	edited := current()
 	edited.AccessLog = true
-	if _, err := svc.Gateway.Apply(ctx, hostgateway.Document(edited), "edit", true, 0); err != nil {
+	if _, err := svc.Gateway.Apply(ctx, gatewaydomain.Document(edited), "edit", true, 0); err != nil {
 		t.Fatal(err)
 	}
 	history, err := svc.Gateway.History()
@@ -187,10 +187,10 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	runtime := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
+	platform := &platform.Platform{Proxies: &envoy.Offline{}, Probe: netprobe.Prober{}}
 	info, _ := runtime.Info(ctx)
-	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
+	platform.UseRuntime(info)
+	svc, err := New(Deps{Store: store, Runtime: runtime, Platform: platform, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	if err := (homefs.Gateway{Home: home}).MarkPending(1); err != nil {
 		t.Fatal(err)
 	}
-	s, err := hostgateway.ParseDocument(doc(first + 1))
+	s, err := gatewaydomain.ParseDocument(doc(first + 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,10 +249,10 @@ func TestApplyAtTheDiffsRevision(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	runtime := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
+	platform := &platform.Platform{Proxies: &envoy.Offline{}, Probe: netprobe.Prober{}}
 	info, _ := runtime.Info(ctx)
-	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
+	platform.UseRuntime(info)
+	svc, err := New(Deps{Store: store, Runtime: runtime, Platform: platform, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}

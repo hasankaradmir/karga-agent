@@ -1,4 +1,4 @@
-// Package gateway runs the host gateway (ADR-0011): one Envoy in the host network namespace that
+// Package gateway runs the gateway (ADR-0011): one Envoy in the host network namespace that
 // serves the listeners the host's administrator defines and forwards to the release proxies
 // on the karga-edge network (D42). Packages only attach Services to listeners; they cannot open one.
 package gateway
@@ -18,8 +18,8 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -77,18 +77,18 @@ func (t Target) upstream(service string, port int) (string, bool) {
 	return net.JoinHostPort(t.IP, strconv.Itoa(port)), true
 }
 
-// Gateway is the host gateway as karga-agent runs it: a container on rt, configured through the
+// Gateway is the gateway as karga-agent runs it: a container on rt, configured through the
 // host's proxies, with its files.
 type Gateway struct {
-	rt    Runtime
-	host  *proxyops.Host
-	files Files
-	log   *slog.Logger
+	rt       Runtime
+	platform *platform.Platform
+	files    Files
+	log      *slog.Logger
 }
 
-// New returns the host gateway on rt, with its files.
-func New(rt Runtime, host *proxyops.Host, files Files) *Gateway {
-	return &Gateway{rt: rt, host: host, files: files}
+// New returns the gateway on rt, with its files.
+func New(rt Runtime, platform *platform.Platform, files Files) *Gateway {
+	return &Gateway{rt: rt, platform: platform, files: files}
 }
 
 // WithLog makes g log the releases it leaves out (their files cannot be read).
@@ -105,9 +105,9 @@ func (g *Gateway) leftOut(rel string, err error) {
 	}
 }
 
-// Runtime is what the host gateway needs of a container runtime.
+// Runtime is what the gateway needs of a container runtime.
 type Runtime interface {
-	proxyops.Remover
+	ports.Remover
 	EnsureImage(ctx context.Context, ref, policy string, progress func(current, total int64)) error
 	CreateWorkload(ctx context.Context, req ports.WorkloadRequest) error
 	StartWorkload(ctx context.Context, name string) error
@@ -171,10 +171,10 @@ func (g *Gateway) Sync(ctx context.Context) ([]Target, error) {
 // gateway lock: a slow registry then holds no other release's gateway update (SA-22). It is best
 // effort: the calls under the lock (create, validateEnvoy) pull again and report the error.
 func (g *Gateway) PullImage(ctx context.Context) {
-	if !g.host.Supported() {
+	if !g.platform.Supported() {
 		return
 	}
-	_ = g.rt.EnsureImage(ctx, g.host.Proxies.Container().Image, "if-not-present", nil)
+	_ = g.rt.EnsureImage(ctx, g.platform.Proxies.Container().Image, "if-not-present", nil)
 }
 
 // SyncLocked is Sync for a caller that holds the gateway lock (Lock).
@@ -249,7 +249,7 @@ func (g *Gateway) Current(ctx context.Context) (string, error) {
 	if len(gws) == 0 {
 		return "", fmt.Errorf("gateway %w", ports.ErrNotFound)
 	}
-	want := request(g.host.Proxies, g.files.Gateway.Dir()).Name
+	want := request(g.platform.Proxies, g.files.Gateway.Dir()).Name
 	if i := slices.IndexFunc(gws, func(o ports.Object) bool { return o.Name == want }); i >= 0 {
 		return gws[i].Name, nil
 	}
@@ -283,7 +283,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 	}
 	if !exposed {
 		for _, o := range gws {
-			if err := proxyops.RemoveWorkload(ctx, rt, o.Name); err != nil && !errors.Is(err, ports.ErrNotFound) {
+			if err := ports.RemoveWorkload(ctx, rt, o.Name); err != nil && !errors.Is(err, ports.ErrNotFound) {
 				return nil, err
 			}
 		}
@@ -296,7 +296,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 	if err := g.writeConfig(ctx, dir, settings, targets); err != nil {
 		return nil, err
 	}
-	want := request(g.host.Proxies, dir)
+	want := request(g.platform.Proxies, dir)
 	var old []string
 	have := false
 	for _, o := range gws {
@@ -343,17 +343,17 @@ func (g *Gateway) targetsOf(ctx context.Context, self string) ([]Target, error) 
 
 // writeConfig writes the gateway's configuration and certificates into dir. Certificates go first:
 // a listener referencing a missing file would be rejected.
-func (g *Gateway) writeConfig(ctx context.Context, dir string, settings hostgateway.Settings, targets []Target) error {
+func (g *Gateway) writeConfig(ctx context.Context, dir string, settings gateway.Settings, targets []Target) error {
 	if err := g.files.Gateway.MakeDir(dir); err != nil {
 		return err
 	}
 	if err := g.syncCerts(dir, targets, false); err != nil {
 		return err
 	}
-	cfg := buildConfig(settings, targets, g.host.Proxies.Container().MountPath)
+	cfg := buildConfig(settings, targets, g.platform.Proxies.Container().MountPath)
 	cfg.AccessLog = settings.AccessLog
 	// The socket is created by root in the 0700 directory, which keeps other users out.
-	if err := g.host.Proxies.Write(ctx, dir, cfg); err != nil {
+	if err := g.platform.Proxies.Write(ctx, dir, cfg); err != nil {
 		return err
 	}
 	return g.syncCerts(dir, targets, true)
@@ -361,10 +361,10 @@ func (g *Gateway) writeConfig(ctx context.Context, dir string, settings hostgate
 
 // create creates the gateway container want, with its own Envoy instance of the gateway's directory.
 func (g *Gateway) create(ctx context.Context, want ports.WorkloadRequest) error {
-	if err := g.rt.EnsureImage(ctx, g.host.Proxies.Container().Image, "if-not-present", nil); err != nil {
+	if err := g.rt.EnsureImage(ctx, g.platform.Proxies.Container().Image, "if-not-present", nil); err != nil {
 		return err
 	}
-	if err := g.host.Proxies.WriteInstance(g.files.Gateway.Dir(), instance(want.Name), "gateway", 0o666); err != nil {
+	if err := g.platform.Proxies.WriteInstance(g.files.Gateway.Dir(), instance(want.Name), "gateway", 0o666); err != nil {
 		return err
 	}
 	return g.rt.CreateWorkload(ctx, want)
@@ -374,17 +374,17 @@ func (g *Gateway) create(ctx context.Context, want ports.WorkloadRequest) error 
 // gateway binds the same ports (SO_REUSEPORT) and takes traffic once it routes; the old one stops
 // accepting, its connections finish, and it goes. A new gateway (not have) that does not get ready
 // is removed.
-func (g *Gateway) handOver(ctx context.Context, settings hostgateway.Settings, targets []Target, name string, have bool, old []string) error {
+func (g *Gateway) handOver(ctx context.Context, settings gateway.Settings, targets []Target, name string, have bool, old []string) error {
 	rt := g.rt
 	all := Want(settings, targets, func(t Target) bool { return len(t.Routes) > 0 })
-	if err := g.host.Proxies.WaitReady(ctx, g.adminDir(name), all, proxyops.ProxyReadyTimeout); err != nil {
+	if err := g.platform.Proxies.WaitReady(ctx, g.adminDir(name), all, platform.ProxyReadyTimeout); err != nil {
 		if !have {
 			err = errors.Join(err, g.removeGateway(ctx, rt, name))
 		}
 		return err
 	}
 	for _, o := range old {
-		_, _ = g.host.Proxies.Drain(ctx, g.adminDir(o), false, proxyops.ProxyDrainTimeout) // a gone one is drained
+		_, _ = g.platform.Proxies.Drain(ctx, g.adminDir(o), false, platform.ProxyDrainTimeout) // a gone one is drained
 		if err := g.removeGateway(ctx, rt, o); err != nil {
 			return err
 		}
@@ -394,7 +394,7 @@ func (g *Gateway) handOver(ctx context.Context, settings hostgateway.Settings, t
 
 // removeGateway deletes a gateway container and its instance directory.
 func (g *Gateway) removeGateway(ctx context.Context, rt Runtime, name string) error {
-	if err := proxyops.RemoveWorkload(ctx, rt, name); err != nil && !errors.Is(err, ports.ErrNotFound) {
+	if err := ports.RemoveWorkload(ctx, rt, name); err != nil && !errors.Is(err, ports.ErrNotFound) {
 		return err
 	}
 	return g.files.Gateway.RemoveDir(filepath.Join(g.files.Gateway.Dir(), instance(name)))
@@ -402,7 +402,7 @@ func (g *Gateway) removeGateway(ctx context.Context, rt Runtime, name string) er
 
 // Wait waits until the gateway routes to every exposed port of release rel ("": of every release).
 func (g *Gateway) Wait(ctx context.Context, rel string, targets []Target) error {
-	h := g.host
+	h := g.platform
 	settings, err := ReadSettings(g.files.Settings)
 	if err != nil {
 		return err
@@ -415,10 +415,10 @@ func (g *Gateway) Wait(ctx context.Context, rel string, targets []Target) error 
 	if err != nil {
 		return err
 	}
-	return h.Proxies.WaitReady(ctx, g.adminDir(name), want, proxyops.ProxyReadyTimeout)
+	return h.Proxies.WaitReady(ctx, g.adminDir(name), want, platform.ProxyReadyTimeout)
 }
 
-// State is the health of the host gateway.
+// State is the health of the gateway.
 type State struct {
 	// Container is the gateway container's state, or "missing" when no release needs it.
 	Container string
@@ -435,7 +435,7 @@ type State struct {
 
 // Health reads the gateway container and Envoy's admin API.
 func (g *Gateway) Health(ctx context.Context) (State, error) {
-	rt, h := g.rt, g.host
+	rt, h := g.rt, g.platform
 	settings, rev, err := g.files.Settings.Settings(0)
 	if err != nil {
 		return State{}, err
@@ -488,7 +488,7 @@ func (g *Gateway) Routes(ctx context.Context) ([]Exposed, error) {
 	for _, t := range targets {
 		for _, r := range t.Routes {
 			up, ok := t.upstream(r.Service, r.Port)
-			l, defined := hostgateway.ListenerOf(settings, r.Listener)
+			l, defined := gateway.ListenerOf(settings, r.Listener)
 			if !ok || !defined {
 				continue
 			}

@@ -1,4 +1,4 @@
-package hostgateway
+package gateway
 
 import (
 	"fmt"

@@ -15,7 +15,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -27,7 +27,7 @@ func TestEdgeNetwork(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-edge")
 	s, rt := service(t, name)
-	l, _ := listener(t, hostgateway.ProtocolHTTP)
+	l, _ := listener(t, gatewaydomain.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"route=edge.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)

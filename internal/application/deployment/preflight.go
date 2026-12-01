@@ -55,7 +55,7 @@ func (e *Env) Preflight(ctx context.Context, rt ports.Runtime, info ports.Runtim
 		}
 	}
 
-	if e.host.Supported() {
+	if e.platform.Supported() {
 		var gwErr error
 		warnings, gwErr = e.gateway(rt).Check(ctx, release, rs)
 		errs = append(errs, gwErr)

@@ -168,7 +168,7 @@ func (r *Runtime) Info(ctx context.Context) (ports.RuntimeInfo, error) {
 	// containers by address: a local, rootful daemon on Linux. A rootless daemon has its own network
 	// namespace, where neither works.
 	if goruntime.GOOS == "linux" && strings.HasPrefix(r.c.DaemonHost(), "unix://") && !rootless(res.Info.SecurityOptions) {
-		info.Capabilities = append(info.Capabilities, ports.CapHostGateway)
+		info.Capabilities = append(info.Capabilities, ports.CapGateway)
 	}
 	return info, nil
 }

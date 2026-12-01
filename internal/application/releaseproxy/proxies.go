@@ -10,7 +10,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -98,7 +98,7 @@ func config(ctx context.Context, rt ports.Runtime, plan planning.Plan, svcs Serv
 // Write writes the configuration of the release proxy of releaseName for what plan runs (override
 // names another backend alias per workload, for a replace).
 func (p *Proxies) Write(ctx context.Context, rt ports.Runtime, releaseName string, plan planning.Plan, svcs Services, override map[string]string) error {
-	return p.host.Proxies.Write(ctx, p.files.Releases.ProxyDir(releaseName), config(ctx, rt, plan, svcs, override))
+	return p.platform.Proxies.Write(ctx, p.files.Releases.ProxyDir(releaseName), config(ctx, rt, plan, svcs, override))
 }
 
 // Routes are what the release exposes on the gateway, written next to the proxy's
@@ -131,17 +131,17 @@ func (p *Proxies) containerRequest(request Request, name string, spec planning.P
 		Name:    name,
 		Labels:  ports.ManagedLabels(rel, request.Revision, planning.KindProxy, planning.ProxyResource),
 		Image:   spec.Image,
-		Command: p.host.Proxies.Command(instance(rel, name)),
+		Command: p.platform.Proxies.Command(instance(rel, name)),
 		User:    request.User,
 		Sysctls: map[string]string{"net.ipv4.ip_unprivileged_port_start": "0"},
 		// It binds its ports through the sysctl above and needs no capability (SI-13).
 		CapDrop:         []string{"ALL"},
 		NoNewPrivileges: true,
 		RestartPolicy:   "always",
-		Mounts:          []ports.Mount{{Type: ports.MountBind, Source: dir, Target: p.host.Proxies.Container().MountPath}},
-		MemoryBytes:     p.host.Proxies.Container().MemoryBytes,
-		MilliCPU:        p.host.Proxies.Container().MilliCPU,
-		PidsLimit:       p.host.Proxies.Container().Pids,
+		Mounts:          []ports.Mount{{Type: ports.MountBind, Source: dir, Target: p.platform.Proxies.Container().MountPath}},
+		MemoryBytes:     p.platform.Proxies.Container().MemoryBytes,
+		MilliCPU:        p.platform.Proxies.Container().MilliCPU,
+		PidsLimit:       p.platform.Proxies.Container().Pids,
 		LogMaxSize:      resource.DefaultLogMaxSize,
 		LogMaxFiles:     resource.DefaultLogMaxFiles,
 	}
@@ -170,15 +170,15 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 		return err
 	}
 	dir := p.files.Releases.ProxyDir(request.Release)
-	if err := p.host.Proxies.WriteInstance(dir, instance(request.Release, c.RuntimeName), request.Release, 0o600); err != nil {
+	if err := p.platform.Proxies.WriteInstance(dir, instance(request.Release, c.RuntimeName), request.Release, 0o600); err != nil {
 		return err
 	}
 	if owned[ports.ObjectWorkload+"/"+c.RuntimeName] && (c.Applied == nil || c.Applied.RuntimeName != c.RuntimeName) {
-		if err := proxyops.RemoveWorkload(ctx, rt, c.RuntimeName); err != nil {
+		if err := ports.RemoveWorkload(ctx, rt, c.RuntimeName); err != nil {
 			return err
 		}
 	}
-	if err := gateway.EnsureEdge(ctx, rt, p.host.Edge()); err != nil {
+	if err := gateway.EnsureEdge(ctx, rt, p.platform.EdgePool()); err != nil {
 		return err
 	}
 	avoid := "" // a proxy this one replaces keeps its address until it goes
@@ -187,7 +187,7 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 			avoid = st.Labels[gateway.LabelEdgeIP]
 		}
 	}
-	ip, err := gateway.EdgeIP(ctx, rt, p.files.Gateway, p.host.Edge(), request.Release, avoid)
+	ip, err := gateway.EdgeIP(ctx, rt, p.files.Gateway, p.platform.EdgePool(), request.Release, avoid)
 	if err != nil {
 		return err
 	}
@@ -226,20 +226,20 @@ func (p *Proxies) Remove(ctx context.Context, rt ports.Runtime, rel string, c pl
 
 // RemoveContainer deletes a release proxy container and its instance directory.
 func (p *Proxies) RemoveContainer(ctx context.Context, rt ports.Runtime, rel, name string) error {
-	if err := proxyops.RemoveWorkload(ctx, rt, name); err != nil {
+	if err := ports.RemoveWorkload(ctx, rt, name); err != nil {
 		return err
 	}
 	return p.files.Releases.RemoveProxyInstance(rel, instance(rel, name))
 }
 
-// GatewayRoutesTo reports whether the host gateway sends traffic to proxy container o (to its
+// GatewayRoutesTo reports whether the gateway sends traffic to proxy container o (to its
 // edge address): then an interrupted proxy replace switched over to it.
 func (p *Proxies) GatewayRoutesTo(o ports.Object) bool {
 	ip := o.Labels[gateway.LabelEdgeIP]
 	if ip == "" {
 		return false
 	}
-	eps, _ := p.host.Proxies.Endpoints(p.files.Gateway.Dir())
+	eps, _ := p.platform.Proxies.Endpoints(p.files.Gateway.Dir())
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, ip+":") {
 			return true
@@ -259,7 +259,7 @@ func (p *Proxies) RoutedTo(ctx context.Context, rt ports.Runtime, rel, name, nex
 	if err != nil {
 		return false
 	}
-	eps, _ := p.host.Proxies.Endpoints(p.files.Releases.ProxyDir(rel))
+	eps, _ := p.platform.Proxies.Endpoints(p.files.Releases.ProxyDir(rel))
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, planning.BackendAlias(name, rev)+":") {
 			return true
@@ -281,9 +281,11 @@ type Request struct {
 // Proxies runs the release proxies of a state home (ADR-0010): their configuration, containers,
 // edge addresses and what they route to. karga-agent makes one per home; nothing in it changes.
 type Proxies struct {
-	host  *proxyops.Host
-	files ports.Files
+	platform *platform.Platform
+	files    ports.Files
 }
 
-// New returns the release proxies of host, keeping their files in files.
-func New(host *proxyops.Host, files ports.Files) *Proxies { return &Proxies{host: host, files: files} }
+// New returns the release proxies of platform, keeping their files in files.
+func New(platform *platform.Platform, files ports.Files) *Proxies {
+	return &Proxies{platform: platform, files: files}
+}

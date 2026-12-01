@@ -12,8 +12,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -24,8 +23,8 @@ const validateTimeout = 30 * time.Second
 // of its own that serves nothing (D40): what Envoy refuses is found before the gateway is touched.
 // It returns Envoy's reason, empty when it accepts the configuration. Addresses and ports are not
 // bound by the check: those failures still show on apply.
-func (g *Gateway) validateEnvoy(ctx context.Context, settings hostgateway.Settings) (string, error) {
-	rt, h := g.rt, g.host.Proxies
+func (g *Gateway) validateEnvoy(ctx context.Context, settings gateway.Settings) (string, error) {
+	rt, h := g.rt, g.platform.Proxies
 	c := h.Container()
 	targets, err := g.findTargets(ctx)
 	if err != nil {
@@ -58,7 +57,7 @@ func (g *Gateway) validateEnvoy(ctx context.Context, settings hostgateway.Settin
 	if err := rt.CreateWorkload(ctx, wr); err != nil {
 		return "", err
 	}
-	defer func() { _ = proxyops.RemoveWorkload(context.WithoutCancel(ctx), rt, name) }()
+	defer func() { _ = ports.RemoveWorkload(context.WithoutCancel(ctx), rt, name) }()
 	if err := rt.StartWorkload(ctx, name); err != nil {
 		return "", err
 	}

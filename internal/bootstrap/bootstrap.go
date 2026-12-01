@@ -16,10 +16,10 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
 	"github.com/hasankaradmir/karga-agent/internal/fsutil"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 
 	"github.com/hasankaradmir/karga-agent/internal/infrastructure/logging"
 
@@ -50,10 +50,10 @@ type Config struct {
 	// NoReconcile turns reconciliation off (tests).
 	NoReconcile bool
 	// EdgeSubnet is the address range of the network the gateway reaches release proxies on
-	// (empty: proxyops.DefaultEdgeSubnet).
+	// (empty: platform.DefaultEdgeSubnet).
 	EdgeSubnet string
 	// ReleaseSubnets is the address range release networks get their /24 from (D51; empty:
-	// proxyops.DefaultReleaseSubnets).
+	// platform.DefaultReleaseSubnets).
 	ReleaseSubnets string
 }
 
@@ -104,8 +104,8 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	if cfg.Redactor != nil {
 		redact, mask = cfg.Redactor.Add, cfg.Redactor.Redact
 	}
-	// The composition root: Envoy runs the proxies, the host's network runs probes and port tests.
-	host := &proxyops.Host{Proxies: envoy.Proxies{}, Net: hostnet.Net{}, EdgeSubnet: cfg.EdgeSubnet, ReleaseSubnets: cfg.ReleaseSubnets}
+	// The composition root: Envoy runs the proxies, the platform's network runs probes and port tests.
+	platform := &platform.Platform{Proxies: envoy.Proxies{}, Probe: netprobe.Prober{}, EdgeSubnet: cfg.EdgeSubnet, ReleaseSubnets: cfg.ReleaseSubnets}
 	// The queue comes first: the service tells it what changed, the loop takes from it.
 	q := reconciler.NewQueue(0)
 	notify := q.Notify
@@ -113,7 +113,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		notify = nil
 	}
 	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt,
-		Host: host, Files: homefs.Files(cfg.Home), Redact: redact, Mask: mask, Log: cfg.Log, AllowedCaps: cfg.AllowedCaps, Notify: notify})
+		Platform: platform, Files: homefs.Files(cfg.Home), Redact: redact, Mask: mask, Log: cfg.Log, AllowedCaps: cfg.AllowedCaps, Notify: notify})
 	if err != nil {
 		_ = store.Close()
 		unlock()
@@ -125,7 +125,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		unlock()
 		return nil, err
 	}
-	host.UseRuntime(info)
+	platform.UseRuntime(info)
 	s := &Server{cfg: cfg, svc: svc, store: store, unlock: unlock}
 	if !cfg.NoReconcile {
 		s.loop = reconciler.New(q, svc.Reads, svc.Repairs, rt, reconciler.Options{Interval: cfg.ReconcileInterval, Log: cfg.Log})

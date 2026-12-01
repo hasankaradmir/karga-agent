@@ -230,7 +230,7 @@ func TestDigestSchemeUpgrade(t *testing.T) {
 	rs := append(manifest(0), secretRes("creds", map[string]string{"password": "pw"}))
 	rs[0].Spec.(*resource.WorkloadSpec).Mounts = append(rs[0].Spec.(*resource.WorkloadSpec).Mounts, resource.Mount{Secret: "creds", MountPath: "/run/creds"})
 	old := appliedFrom(t, rs) // written by a karga without keyed digests
-	keyed := NewEnv(testHost, EnvConfig{Secrets: secrets.New(secrets.Config{Key: []byte("0123456789abcdef0123456789abcdef")})})
+	keyed := NewEnv(testPlatform, EnvConfig{Secrets: secrets.New(secrets.Config{Key: []byte("0123456789abcdef0123456789abcdef")})})
 	p, err := keyed.Diff("cache", rs, old, "", nil)
 	if err != nil {
 		t.Fatal(err)

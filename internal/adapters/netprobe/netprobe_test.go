@@ -1,4 +1,4 @@
-package hostnet
+package netprobe
 
 import (
 	"context"
@@ -20,11 +20,11 @@ func TestProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := l.Addr().String()
-	if err := (Net{}).Probe(ctx, ports.Probe{Type: "tcp", Addr: addr, Timeout: time.Second}); err != nil {
+	if err := (Prober{}).Probe(ctx, ports.Probe{Type: "tcp", Addr: addr, Timeout: time.Second}); err != nil {
 		t.Fatalf("tcp to a listener: %v", err)
 	}
 	_ = l.Close()
-	if err := (Net{}).Probe(ctx, ports.Probe{Type: "tcp", Addr: addr, Timeout: time.Second}); err == nil {
+	if err := (Prober{}).Probe(ctx, ports.Probe{Type: "tcp", Addr: addr, Timeout: time.Second}); err == nil {
 		t.Fatal("tcp to a closed port succeeded")
 	}
 
@@ -40,7 +40,7 @@ func TestProbe(t *testing.T) {
 	defer srv.Close()
 	host := strings.TrimPrefix(srv.URL, "http://")
 	for path, ok := range map[string]bool{"/ok": true, "/moved": true, "/broken": false} {
-		err := (Net{}).Probe(ctx, ports.Probe{Type: "http", Addr: host, Path: path, Timeout: time.Second})
+		err := (Prober{}).Probe(ctx, ports.Probe{Type: "http", Addr: host, Path: path, Timeout: time.Second})
 		if (err == nil) != ok {
 			t.Errorf("GET %s: %v", path, err)
 		}
@@ -53,11 +53,11 @@ func TestPortTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := l.Addr().(*net.TCPAddr).Port
-	if taken, err := (Net{}).PortTaken("tcp", "127.0.0.1", port); err != nil || !taken {
+	if taken, err := (Prober{}).PortTaken("tcp", "127.0.0.1", port); err != nil || !taken {
 		t.Fatalf("bound port %d: taken %v, %v", port, taken, err)
 	}
 	_ = l.Close()
-	if taken, err := (Net{}).PortTaken("tcp", "127.0.0.1", port); err != nil || taken {
+	if taken, err := (Prober{}).PortTaken("tcp", "127.0.0.1", port); err != nil || taken {
 		t.Fatalf("free port %d: taken %v, %v", port, taken, err)
 	}
 	c, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -66,7 +66,7 @@ func TestPortTaken(t *testing.T) {
 	}
 	defer func() { _ = c.Close() }()
 	udp, _ := strconv.Atoi(strings.TrimPrefix(c.LocalAddr().String(), "127.0.0.1:"))
-	if taken, err := (Net{}).PortTaken("udp", "127.0.0.1", udp); err != nil || !taken {
+	if taken, err := (Prober{}).PortTaken("udp", "127.0.0.1", udp); err != nil || !taken {
 		t.Fatalf("bound udp port %d: taken %v, %v", udp, taken, err)
 	}
 }

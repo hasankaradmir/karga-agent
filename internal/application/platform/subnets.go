@@ -1,4 +1,4 @@
-package proxyops
+package platform
 
 import (
 	"fmt"
@@ -11,12 +11,12 @@ import (
 // told another one (D51); packages see it as .Host.ReleaseSubnets.
 const DefaultReleaseSubnets = packages.DefaultReleaseSubnets
 
-// Releases returns the pool of release network subnets.
-func (h *Host) Releases() string {
-	if h.ReleaseSubnets == "" {
+// ReleasePool returns the pool of release network subnets.
+func (p *Platform) ReleasePool() string {
+	if p.ReleaseSubnets == "" {
 		return DefaultReleaseSubnets
 	}
-	return h.ReleaseSubnets
+	return p.ReleaseSubnets
 }
 
 // ValidateReleaseSubnets checks a pool of release network subnets: IPv4, from /8 to /24, apart from

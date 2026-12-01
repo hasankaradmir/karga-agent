@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// HostNet is what karga does on the host's network itself, outside the container runtime.
-type HostNet interface {
+// NetProbe checks the network from the machine karga runs on, outside the container runtime: probes
+// a workload and test-binds ports.
+type NetProbe interface {
 	// Probe runs one tcp or http check: a connection to Addr, or a GET of Path on it that answers
 	// 2xx or 3xx, within Timeout.
 	Probe(ctx context.Context, p Probe) error

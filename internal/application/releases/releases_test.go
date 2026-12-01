@@ -24,10 +24,10 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -621,7 +621,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Reads.env.Host(), Files: homefs.Files(e.home),
+	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Platform: e.svc.Reads.env.Platform(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -659,7 +659,7 @@ func TestRegisterSecretsOfAFailedRevision(t *testing.T) {
 		t.Fatal("upgrade did not fail")
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Reads.env.Host(), Files: homefs.Files(e.home),
+	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Platform: e.svc.Reads.env.Platform(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -944,8 +944,8 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	runtime := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
-	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home),
+	platform := &platform.Platform{Proxies: envoy.Offline{}, Probe: netprobe.Prober{}}
+	svc, err := New(Deps{Store: store, Runtime: runtime, Platform: platform, Files: homefs.Files(home),
 		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
 	if err != nil {
 		t.Fatal(err)

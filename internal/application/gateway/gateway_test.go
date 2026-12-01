@@ -18,16 +18,16 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
-func testSettings() hostgateway.Settings {
-	return hostgateway.Settings{Listen: []string{"127.0.0.1", "10.0.0.5"}, Listeners: append(hostgateway.DefaultListeners(),
-		hostgateway.Listener{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP}, hostgateway.Listener{Name: "unused", Port: 8080, Protocol: hostgateway.ProtocolHTTP})}
+func testSettings() gateway.Settings {
+	return gateway.Settings{Listen: []string{"127.0.0.1", "10.0.0.5"}, Listeners: append(gateway.DefaultListeners(),
+		gateway.Listener{Name: "pg", Port: 5432, Protocol: gateway.ProtocolTCP}, gateway.Listener{Name: "unused", Port: 8080, Protocol: gateway.ProtocolHTTP})}
 }
 
 func TestGatewayConfigListenersAndRedirects(t *testing.T) {
@@ -115,10 +115,10 @@ func proxyOf(t *testing.T, rt *fakeruntime.Runtime, home, rel string, ps []Port,
 }
 
 func TestCheckExposures(t *testing.T) {
-	h := testHost(true)
+	h := testPlatform(true)
 	ctx := context.Background()
 	home := t.TempDir()
-	if err := writeSettings(home, hostgateway.Settings{Listeners: append(hostgateway.DefaultListeners(), hostgateway.Listener{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP})}); err != nil {
+	if err := writeSettings(home, gateway.Settings{Listeners: append(gateway.DefaultListeners(), gateway.Listener{Name: "pg", Port: 5432, Protocol: gateway.ProtocolTCP})}); err != nil {
 		t.Fatal(err)
 	}
 	rt := fakeruntime.New("img")
@@ -159,18 +159,18 @@ func TestCheckExposures(t *testing.T) {
 func TestSettings(t *testing.T) {
 	home := t.TempDir()
 	s, err := ReadSettings(homefs.Gateway{Home: home})
-	if err != nil || !slices.Equal(s.Listen, []string{"127.0.0.1"}) || !slices.Equal(s.Listeners, hostgateway.DefaultListeners()) {
+	if err != nil || !slices.Equal(s.Listen, []string{"127.0.0.1"}) || !slices.Equal(s.Listeners, gateway.DefaultListeners()) {
 		t.Fatalf("defaults: %+v %v", s, err)
 	}
-	s.Listeners = append(s.Listeners, hostgateway.Listener{Name: "alt", Port: 80, Protocol: hostgateway.ProtocolHTTP})
+	s.Listeners = append(s.Listeners, gateway.Listener{Name: "alt", Port: 80, Protocol: gateway.ProtocolHTTP})
 	if err := writeSettings(home, s); err == nil || !strings.Contains(err.Error(), "port 80 is used by listener \"http\"") {
 		t.Fatalf("duplicate port: %v", err)
 	}
-	if err := writeSettings(home, hostgateway.Settings{Listen: []string{"localhost"}}); err == nil || !strings.Contains(err.Error(), "not an IP address") {
+	if err := writeSettings(home, gateway.Settings{Listen: []string{"localhost"}}); err == nil || !strings.Contains(err.Error(), "not an IP address") {
 		t.Fatalf("bad address: %v", err)
 	}
 	// Removing every listener is the administrator's choice, not a reason to bring the defaults back.
-	if err := writeSettings(home, hostgateway.Settings{Listen: []string{"0.0.0.0"}}); err != nil {
+	if err := writeSettings(home, gateway.Settings{Listen: []string{"0.0.0.0"}}); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := ReadSettings(homefs.Gateway{Home: home}); err != nil || len(s.Listeners) != 0 || s.Listen[0] != "0.0.0.0" {
@@ -179,7 +179,7 @@ func TestSettings(t *testing.T) {
 }
 
 func TestSyncFollowsExposures(t *testing.T) {
-	h := testHost(true)
+	h := testPlatform(true)
 	ctx := context.Background()
 	home := t.TempDir()
 	rt := fakeruntime.New("img", envoy.Image())
@@ -204,11 +204,11 @@ func TestSyncFollowsExposures(t *testing.T) {
 	}
 }
 
-// testHost is a host whose runtime can run karga's proxies (or not), with fake proxies.
-func testHost(supported bool) *proxyops.Host {
-	h := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
+// testPlatform is a host whose runtime can run karga's proxies (or not), with fake proxies.
+func testPlatform(supported bool) *platform.Platform {
+	h := &platform.Platform{Proxies: envoy.Offline{}, Probe: netprobe.Prober{}}
 	if supported {
-		h.UseRuntime(ports.RuntimeInfo{Capabilities: []string{ports.CapHostGateway}})
+		h.UseRuntime(ports.RuntimeInfo{Capabilities: []string{ports.CapGateway}})
 	}
 	return h
 }
@@ -216,7 +216,7 @@ func testHost(supported bool) *proxyops.Host {
 // Expose checks again under the gateway lock: what another release took meanwhile is refused and
 // nothing is written.
 func TestExposeChecksUnderTheLock(t *testing.T) {
-	h := testHost(true)
+	h := testPlatform(true)
 	ctx := context.Background()
 	home := t.TempDir()
 	rt := fakeruntime.New("img")
@@ -254,7 +254,7 @@ func TestLockHonoursContext(t *testing.T) {
 // A gateway another KARGA_HOME's karga-agent runs is left alone: replacing it would make the two
 // servers replace each other's for ever.
 func TestSyncRefusesAnotherHomesGateway(t *testing.T) {
-	h := testHost(true)
+	h := testPlatform(true)
 	ctx := context.Background()
 	rt := fakeruntime.New("img", envoy.Image())
 	route := []Route{{Service: "web", Port: 80, Listener: "http", Host: "b.example", Path: "/"}}
@@ -274,11 +274,11 @@ func TestSyncRefusesAnotherHomesGateway(t *testing.T) {
 }
 
 func TestListenerOptions(t *testing.T) {
-	web := hostgateway.Listener{Name: "http", Port: 80, Protocol: hostgateway.ProtocolHTTP, ListenerOptions: hostgateway.ListenerOptions{
+	web := gateway.Listener{Name: "http", Port: 80, Protocol: gateway.ProtocolHTTP, ListenerOptions: gateway.ListenerOptions{
 		Timeout: "30s", IdleTimeout: "10m", MaxBody: "1Mi", RateLimit: "60/m"}}
-	pg := hostgateway.Listener{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP, ListenerOptions: hostgateway.ListenerOptions{IdleTimeout: "1h", ProxyProtocol: "v2"}}
-	settings := hostgateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: []hostgateway.Listener{web, pg}}
-	if err := hostgateway.Validate(settings); err != nil {
+	pg := gateway.Listener{Name: "pg", Port: 5432, Protocol: gateway.ProtocolTCP, ListenerOptions: gateway.ListenerOptions{IdleTimeout: "1h", ProxyProtocol: "v2"}}
+	settings := gateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: []gateway.Listener{web, pg}}
+	if err := gateway.Validate(settings); err != nil {
 		t.Fatal(err)
 	}
 	targets := []Target{{Release: "a", IP: "10.213.0.2", Ports: []Port{{Service: "shop", Port: 80}, {Service: "db", Port: 5432}},
@@ -301,7 +301,7 @@ func TestListenerOptions(t *testing.T) {
 		t.Fatalf("want: %v", want)
 	}
 
-	for opts, msg := range map[hostgateway.ListenerOptions]string{
+	for opts, msg := range map[gateway.ListenerOptions]string{
 		{Timeout: "soon"}:     `timeout: "soon" is not a duration`,
 		{MaxBody: "17Mi"}:     "between 1 and 16Mi",
 		{RateLimit: "100/h"}:  "requests per second or minute",
@@ -310,12 +310,12 @@ func TestListenerOptions(t *testing.T) {
 	} {
 		l := web
 		l.ListenerOptions = opts
-		if err := hostgateway.Validate(hostgateway.Settings{Listeners: []hostgateway.Listener{l}}); err == nil || !strings.Contains(err.Error(), msg) || !errors.Is(err, ports.ErrInvalid) {
+		if err := gateway.Validate(gateway.Settings{Listeners: []gateway.Listener{l}}); err == nil || !strings.Contains(err.Error(), msg) || !errors.Is(err, ports.ErrInvalid) {
 			t.Errorf("%+v: %v", opts, err)
 		}
 	}
 	pg.Timeout, pg.RateLimit = "1s", "1/s"
-	if err := hostgateway.Validate(hostgateway.Settings{Listeners: []hostgateway.Listener{pg}}); err == nil || !strings.Contains(err.Error(), "rateLimit, timeout cannot be set on a tcp listener") {
+	if err := gateway.Validate(gateway.Settings{Listeners: []gateway.Listener{pg}}); err == nil || !strings.Contains(err.Error(), "rateLimit, timeout cannot be set on a tcp listener") {
 		t.Errorf("tcp: %v", err)
 	}
 }
@@ -347,7 +347,7 @@ func TestTargetsPickOneProxyPerRelease(t *testing.T) {
 // A gateway made from another image or limits is handed over: the new one starts and routes
 // before the old one is removed.
 func TestSyncHandsOverToANewGateway(t *testing.T) {
-	h := testHost(true)
+	h := testPlatform(true)
 	ctx := context.Background()
 	home := t.TempDir()
 	rt := fakeruntime.New("img", envoy.Image())
@@ -392,12 +392,12 @@ func TestRedirectHTTPS(t *testing.T) {
 	}
 	targets := []Target{{Release: "a", IP: "10.213.0.2", Ports: []Port{{Service: "web", Port: 80}},
 		Routes: []Route{tls("https", "a.example"), tls("alt", "b.example"), {Service: "web", Port: 80, Listener: "plain", Host: "p.example", Path: "/"}}}}
-	settings := hostgateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: []hostgateway.Listener{
-		{Name: "plain", Port: 8080, Protocol: hostgateway.ProtocolHTTP},
-		{Name: "https", Port: 443, Protocol: hostgateway.ProtocolHTTPS},
-		{Name: "alt", Port: 8443, Protocol: hostgateway.ProtocolHTTPS},
+	settings := gateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: []gateway.Listener{
+		{Name: "plain", Port: 8080, Protocol: gateway.ProtocolHTTP},
+		{Name: "https", Port: 443, Protocol: gateway.ProtocolHTTPS},
+		{Name: "alt", Port: 8443, Protocol: gateway.ProtocolHTTPS},
 	}}
-	redirects := func(s hostgateway.Settings) map[string]int {
+	redirects := func(s gateway.Settings) map[string]int {
 		for _, l := range buildConfig(s, targets, "/etc/karga-proxy").HTTP {
 			if l.Port == 8080 {
 				return l.Redirects
@@ -412,8 +412,8 @@ func TestRedirectHTTPS(t *testing.T) {
 	if r := redirects(settings); !maps.Equal(r, map[string]int{"a.example": 443, "b.example": 8443}) {
 		t.Fatalf("redirects: %v", r)
 	}
-	bad := hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "s", Port: 443, Protocol: hostgateway.ProtocolHTTPS, ListenerOptions: hostgateway.ListenerOptions{RedirectHTTPS: true}}}}
-	if err := hostgateway.Validate(bad); err == nil || !strings.Contains(err.Error(), "redirectHTTPS cannot be set on a https listener") {
+	bad := gateway.Settings{Listeners: []gateway.Listener{{Name: "s", Port: 443, Protocol: gateway.ProtocolHTTPS, ListenerOptions: gateway.ListenerOptions{RedirectHTTPS: true}}}}
+	if err := gateway.Validate(bad); err == nil || !strings.Contains(err.Error(), "redirectHTTPS cannot be set on a https listener") {
 		t.Fatalf("redirectHTTPS on https: %v", err)
 	}
 }
@@ -477,7 +477,7 @@ func TestRoutePathAndTo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := buildConfig(hostgateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: hostgateway.DefaultListeners()}, targets, "/etc/karga-proxy")
+	cfg := buildConfig(gateway.Settings{Listen: []string{"127.0.0.1"}, Listeners: gateway.DefaultListeners()}, targets, "/etc/karga-proxy")
 	if len(cfg.HTTP) != 1 || len(cfg.HTTP[0].Routes) != 1 || cfg.HTTP[0].Routes[0].Path != "/api" || cfg.HTTP[0].Routes[0].To != "/" {
 		t.Fatalf("routes: %+v", cfg.HTTP)
 	}
@@ -532,7 +532,7 @@ func TestPullHoldsNoGatewayLock(t *testing.T) {
 	proxyOf(t, rt.Runtime, home, "b", []Port{{Service: "web", Port: 80}}, []Route{{Service: "web", Port: 80, Listener: "http", Host: "b.example", Path: "/"}})
 	done := make(chan error, 1)
 	go func() {
-		_, err := New(rt, testHost(true), filesOf(home)).Sync(ctx)
+		_, err := New(rt, testPlatform(true), filesOf(home)).Sync(ctx)
 		done <- err
 	}()
 	<-rt.pulling
@@ -552,7 +552,7 @@ func TestPullHoldsNoGatewayLock(t *testing.T) {
 // An exposure the gateway does not route with is undone under the lock Expose holds: the undo must
 // not wait for that lock (it would never get it).
 func TestExposeUndoesWhenTheGatewayFails(t *testing.T) {
-	h := testHost(true)
+	h := testPlatform(true)
 	ctx := context.Background()
 	home := t.TempDir()
 	rt := fakeruntime.New("img")
@@ -608,7 +608,7 @@ func filesOf(home string) Files {
 }
 
 // writeSettings stores s as the gateway settings of home.
-func writeSettings(home string, s hostgateway.Settings) error {
+func writeSettings(home string, s gateway.Settings) error {
 	_, err := homefs.Gateway{Home: home}.WriteRevision(s, "", "settings")
 	return err
 }

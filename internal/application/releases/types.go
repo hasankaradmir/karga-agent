@@ -55,7 +55,7 @@ type RollbackRequest struct {
 }
 
 // LogsRequest selects containers to show logs of: the workloads of a release (all, or the named
-// ones), its proxy, or the host gateway.
+// ones), its proxy, or the gateway.
 type LogsRequest struct {
 	Release        string
 	Workloads      []string

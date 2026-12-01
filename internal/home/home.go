@@ -44,7 +44,7 @@ func (h Layout) Revision(rel string, n int) string {
 // Proxies holds the proxy configurations of rel.
 func (h Layout) Proxies(rel string) string { return filepath.Join(string(h), "proxies", rel) }
 
-// Gateway holds the host gateway's configuration.
+// Gateway holds the gateway's configuration.
 func (h Layout) Gateway() string { return filepath.Join(string(h), "gateway") }
 
 // GatewayLock is the file the gateway's changes lock.

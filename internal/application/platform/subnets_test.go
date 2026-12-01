@@ -1,4 +1,4 @@
-package proxyops
+package platform
 
 import (
 	"net/netip"

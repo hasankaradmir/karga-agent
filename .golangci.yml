@@ -136,6 +136,14 @@ linters:
           deny:
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/
               desc: the secret keeper depends on no other application package
+        # The platform (proxies' control, network probes, address pools) is below every use case.
+        platform:
+          files:
+            - "**/internal/application/platform/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/
+              desc: the platform depends on no other application package
         # The volume service sits beside the release service, which builds it: it must not reach
         # back into it (an import cycle, and the core the split was for).
         volumes:

@@ -7,7 +7,6 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -30,7 +29,7 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 				if err := rt.StopWorkload(ctx, o.Name, 0); err != nil && !errors.Is(err, ports.ErrNotFound) {
 					errs = append(errs, err)
 				}
-				errs = append(errs, proxyops.DeleteWorkload(ctx, rt, o.Name))
+				errs = append(errs, ports.DeleteWorkload(ctx, rt, o.Name))
 			case ports.ObjectNetwork:
 				errs = append(errs, rt.DeleteNetwork(ctx, o.Name))
 			case ports.ObjectVolume:
@@ -49,7 +48,7 @@ func (e *Env) Delete(ctx context.Context, rt ports.Runtime, release string, dele
 
 // SyncGateway takes the routes of releases that are gone out of the gateway.
 func (e *Env) SyncGateway(ctx context.Context, rt ports.Runtime) error {
-	if e.files.Gateway == nil || !e.host.Supported() {
+	if e.files.Gateway == nil || !e.platform.Supported() {
 		return nil
 	}
 	_, err := e.gateway(rt).Sync(ctx)

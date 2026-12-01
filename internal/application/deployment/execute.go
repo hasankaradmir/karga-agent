@@ -32,7 +32,7 @@ func (e *Env) Execute(ctx context.Context, rt ports.Runtime, req ExecRequest) er
 	if err == nil {
 		return nil
 	}
-	if disrupted && e.host.Supported() {
+	if disrupted && e.platform.Supported() {
 		// Point the gateway at what runs now; the error that got us here is the one to report.
 		_, _ = e.gateway(rt).Sync(ctx)
 	}
@@ -85,7 +85,7 @@ func containerClash(ctx context.Context, rt ports.Runtime, req ExecRequest) erro
 // preflightLocked runs Preflight under the gateway lock: another release could otherwise
 // bind a gateway port between this one listing the gateway's claims and test-binding the port.
 func (e *Env) preflightLocked(ctx context.Context, rt ports.Runtime, info ports.RuntimeInfo, req ExecRequest) error {
-	if e.host.Supported() {
+	if e.platform.Supported() {
 		lctx, unlock, err := gateway.Lock(ctx, e.files.Gateway)
 		if err != nil {
 			return err

@@ -8,7 +8,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -131,7 +131,7 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 	next := c.RuntimeName
 	behind := svcs.Behind(c.Name)
 	if owned[ports.ObjectWorkload+"/"+next] {
-		if err := proxyops.RemoveWorkload(ctx, rt, next); err != nil {
+		if err := ports.RemoveWorkload(ctx, rt, next); err != nil {
 			return false, err
 		}
 	}
@@ -163,14 +163,14 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 		if err := e.proxies.Write(ctx, rt, req.Release, req.Plan, svcs, map[string]string{c.Name: alias}); err != nil {
 			return false, stopNext(err)
 		}
-		if err := proxyops.EnvoyErr(ctx, rt, proxy, e.host.Proxies.WaitReady(ctx, e.ProxyAdminDir(req.Release, proxy), releaseproxy.Want(svcs, c.Name, alias), proxyops.ProxyReadyTimeout)); err != nil {
+		if err := platform.EnvoyErr(ctx, rt, proxy, e.platform.Proxies.WaitReady(ctx, e.ProxyAdminDir(req.Release, proxy), releaseproxy.Want(svcs, c.Name, alias), platform.ProxyReadyTimeout)); err != nil {
 			// The proxy may have routed to the new backend for a moment: count it as touched. The new
 			// container stops first, so the proxy goes back to the old one, which still runs.
 			err = stopNext(err)
 			return true, errors.Join(err, e.proxies.Write(ctx, rt, req.Release, req.Plan, svcs, nil))
 		}
 		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", drain, c.Applied.RuntimeName)
-		if _, err := e.host.Proxies.WaitDrained(ctx, e.ProxyAdminDir(req.Release, proxy), releaseproxy.Clusters(svcs, c.Name), drain); err != nil {
+		if _, err := e.platform.Proxies.WaitDrained(ctx, e.ProxyAdminDir(req.Release, proxy), releaseproxy.Clusters(svcs, c.Name), drain); err != nil {
 			return true, fmt.Errorf("traffic already goes to %s, but whether connections to %s ended could not be checked, so %s keeps running: %w",
 				next, c.Applied.RuntimeName, c.Applied.RuntimeName, err)
 		}
@@ -180,7 +180,7 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 	if err := rt.StopWorkload(ctx, old, 0); err != nil && !errors.Is(err, ports.ErrNotFound) {
 		return true, err
 	}
-	return true, proxyops.DeleteWorkload(ctx, rt, old)
+	return true, ports.DeleteWorkload(ctx, rt, old)
 }
 
 // RepairReplace repairs what an interrupted replace leaves behind, before the next plan is made:
@@ -200,7 +200,7 @@ func (e *Env) RepairReplace(ctx context.Context, rt ports.Runtime, rel string, a
 		routed: func(a release.AppliedResource, o ports.Object) bool {
 			return e.proxies.RoutedTo(ctx, rt, rel, a.Name, o.Name)
 		},
-		remove: func(name string) error { return proxyops.RemoveWorkload(ctx, rt, name) },
+		remove: func(name string) error { return ports.RemoveWorkload(ctx, rt, name) },
 	})
 	if err != nil {
 		return nil, err

@@ -15,10 +15,10 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
@@ -39,13 +39,13 @@ func TestEventTriggersRepair(t *testing.T) {
 	rt := fakeruntime.New().WithGateway()
 	rt.EventsC = make(chan ports.RuntimeEvent)
 	q := NewQueue(50 * time.Millisecond)
-	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
+	platform := &platform.Platform{Proxies: envoy.Offline{}, Probe: netprobe.Prober{}}
 	info, err := rt.Info(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.UseRuntime(info)
-	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home), Notify: q.Notify})
+	platform.UseRuntime(info)
+	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Platform: platform, Files: homefs.Files(home), Notify: q.Notify})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -280,10 +280,10 @@ func (rp *Repairs) workloadRepair(ctx context.Context, name string, applied rele
 // gatewayRepair is the gateway's sync when a release exposes something and the gateway is
 // missing or not running.
 func (rp *Repairs) gatewayRepair(ctx context.Context, name string) (planned, bool) {
-	hostGateway, err := rp.gateway.Current(ctx)
+	gatewayName, err := rp.gateway.Current(ctx)
 	if err == nil {
 		var status ports.WorkloadStatus
-		if status, err = rp.runtime.GetWorkload(ctx, hostGateway); err == nil && status.State != ports.StateRunning {
+		if status, err = rp.runtime.GetWorkload(ctx, gatewayName); err == nil && status.State != ports.StateRunning {
 			err = errors.New("not running")
 		}
 	}

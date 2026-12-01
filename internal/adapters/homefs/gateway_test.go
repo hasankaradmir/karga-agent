@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 func TestDocumentsAndRevisions(t *testing.T) {
-	s, err := hostgateway.ParseDocument([]byte("apiVersion: karga.io/v1alpha1\nkind: Gateway\n"))
-	if err != nil || !slices.Equal(s.Listen, []string{hostgateway.DefaultListen}) || !slices.Equal(s.Listeners, hostgateway.DefaultListeners()) {
+	s, err := gateway.ParseDocument([]byte("apiVersion: karga.io/v1alpha1\nkind: Gateway\n"))
+	if err != nil || !slices.Equal(s.Listen, []string{gateway.DefaultListen}) || !slices.Equal(s.Listeners, gateway.DefaultListeners()) {
 		t.Fatalf("defaults: %+v %v", s, err)
 	}
 	for doc, want := range map[string]string{
@@ -22,16 +22,16 @@ func TestDocumentsAndRevisions(t *testing.T) {
 		"apiVersion: karga.io/v1alpha1\nkind: Gateway\nspec:\n  listenrs: []\n": "field listenrs not found",
 		"apiVersion: karga.io/v1alpha1\nkind: Gateway\nextra: 1\n":              "field extra not found",
 	} {
-		if _, err := hostgateway.ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := gateway.ParseDocument([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", doc, err)
 		}
 	}
-	in := hostgateway.Settings{Listen: []string{"0.0.0.0"}, AccessLog: true, Listeners: []hostgateway.Listener{{Name: "pg", Port: 5432, Protocol: hostgateway.ProtocolTCP,
-		ListenerOptions: hostgateway.ListenerOptions{ProxyProtocol: "v2"}}}}
-	if out, err := hostgateway.ParseDocument(hostgateway.Document(in)); err != nil || !reflect.DeepEqual(out, in) {
-		t.Fatalf("round trip: %+v %v\n%s", out, err, hostgateway.Document(in))
+	in := gateway.Settings{Listen: []string{"0.0.0.0"}, AccessLog: true, Listeners: []gateway.Listener{{Name: "pg", Port: 5432, Protocol: gateway.ProtocolTCP,
+		ListenerOptions: gateway.ListenerOptions{ProxyProtocol: "v2"}}}}
+	if out, err := gateway.ParseDocument(gateway.Document(in)); err != nil || !reflect.DeepEqual(out, in) {
+		t.Fatalf("round trip: %+v %v\n%s", out, err, gateway.Document(in))
 	}
-	if out, _ := hostgateway.ParseDocument(hostgateway.Document(hostgateway.Settings{Listen: []string{"127.0.0.1"}})); out.Listeners == nil || len(out.Listeners) != 0 {
+	if out, _ := gateway.ParseDocument(gateway.Document(gateway.Settings{Listen: []string{"127.0.0.1"}})); out.Listeners == nil || len(out.Listeners) != 0 {
 		t.Fatalf("no listeners is a choice, not the defaults: %+v", out)
 	}
 
@@ -43,7 +43,7 @@ func TestDocumentsAndRevisions(t *testing.T) {
 		}
 	}
 	revs, _ := (Gateway{Home: home}).Revisions()
-	if len(revs) != hostgateway.KeepRevisions || revs[0].Revision != 3 || revs[9].Revision != 12 {
+	if len(revs) != gateway.KeepRevisions || revs[0].Revision != 3 || revs[9].Revision != 12 {
 		t.Fatalf("kept: %+v", revs)
 	}
 	if _, err := os.Stat((Gateway{Home: home}).revisionPath(2)); !os.IsNotExist(err) {

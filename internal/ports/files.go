@@ -7,7 +7,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 )
 
@@ -48,7 +48,7 @@ type ReleaseFiles interface {
 	RemoveProxyDir(rel string) error
 }
 
-// GatewayFiles are the host gateway's files: its directory (configuration, certificates, admin
+// GatewayFiles are the gateway's files: its directory (configuration, certificates, admin
 // sockets, mounted into its container), what each release exposes, the edge addresses given to
 // release proxies, and the host-wide gateway lock.
 type GatewayFiles interface {
@@ -77,16 +77,16 @@ type GatewayFiles interface {
 }
 
 // GatewaySettings keeps the revisions of the gateway settings (D40): each a document, with who
-// applied it and how; the highest is in force, the last hostgateway.KeepRevisions are kept.
+// applied it and how; the highest is in force, the last gateway.KeepRevisions are kept.
 type GatewaySettings interface {
 	// Revisions lists the revisions kept, oldest first.
-	Revisions() ([]hostgateway.SettingsRevision, error)
+	Revisions() ([]gateway.SettingsRevision, error)
 	// Settings returns revision n (0: the one in force, or the defaults when none was applied)
 	// and its number; a revision not kept is ErrNotFound.
-	Settings(n int) (hostgateway.Settings, int, error)
+	Settings(n int) (gateway.Settings, int, error)
 	// WriteRevision validates s and stores it as the next revision, pruning the oldest; the caller
 	// holds the gateway lock.
-	WriteRevision(s hostgateway.Settings, actor, source string) (int, error)
+	WriteRevision(s gateway.Settings, actor, source string) (int, error)
 	// DropRevision removes revision n, which did not serve: the one before is in force again.
 	DropRevision(n int) error
 	// MarkPending records that revisions after prev are not confirmed yet; ClearPending removes the

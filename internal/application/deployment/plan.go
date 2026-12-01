@@ -41,7 +41,7 @@ func (e *Env) Diff(releaseName string, desired []resource.Resource, applied []re
 // workloads whose probes the host cannot reach.
 func (e *Env) unsupported(ordered []resource.Resource, svcs releaseproxy.Services) []string {
 	var errs []string
-	if !e.host.Supported() && !svcs.Empty() {
+	if !e.platform.Supported() && !svcs.Empty() {
 		errs = append(errs, fmt.Sprintf("services %s need karga's gateway and release proxy (Linux with a local, rootful Docker)", strings.Join(svcs.Names(), ", ")))
 	}
 	for _, r := range ordered {

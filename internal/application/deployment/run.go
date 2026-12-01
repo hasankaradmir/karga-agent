@@ -14,7 +14,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -98,7 +98,7 @@ func (r *run) prepare(ctx context.Context) error {
 		}
 	}
 	if len(r.svcs.Published()) > 0 {
-		if err := r.pull(ctx, "Gateway", gateway.ContainerName, r.e.host.Proxies.Container().Image, "if-not-present"); err != nil {
+		if err := r.pull(ctx, "Gateway", gateway.ContainerName, r.e.platform.Proxies.Container().Image, "if-not-present"); err != nil {
 			return fmt.Errorf("gateway: %w", err)
 		}
 	}
@@ -111,7 +111,7 @@ func (r *run) removeWorkloads(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
 		if c.Action == planning.ActionDelete && c.Kind == resource.KindWorkload {
 			r.disrupted = true
-			if err := r.report(ctx, c, planning.ActionDelete, proxyops.RemoveWorkload(ctx, r.rt, c.Applied.RuntimeName)); err != nil {
+			if err := r.report(ctx, c, planning.ActionDelete, ports.RemoveWorkload(ctx, r.rt, c.Applied.RuntimeName)); err != nil {
 				return err
 			}
 		}
@@ -238,8 +238,8 @@ func (r *run) retireProxy(ctx context.Context) error {
 			continue
 		}
 		old := c.Applied.RuntimeName
-		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", proxyops.ProxyDrainTimeout, old)
-		if done, err := r.e.host.Proxies.Drain(ctx, r.e.ProxyAdminDir(r.req.Release, old), true, proxyops.ProxyDrainTimeout); err != nil || !done {
+		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", platform.ProxyDrainTimeout, old)
+		if done, err := r.e.platform.Proxies.Drain(ctx, r.e.ProxyAdminDir(r.req.Release, old), true, platform.ProxyDrainTimeout); err != nil || !done {
 			progress(ctx, c.Kind, c.Name, PhaseDrain, "%s still had connections (%v); they are closed", old, err)
 		}
 		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
@@ -280,7 +280,7 @@ func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.W
 			maps.Copy(want, releaseproxy.Want(r.svcs, dep.Workload, planning.BackendAlias(dep.Workload, rev)))
 		}
 	}
-	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, r.req.Timeout))
+	return platform.EnvoyErr(ctx, r.rt, r.proxy(), r.e.platform.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, r.req.Timeout))
 }
 
 // apply creates and updates what the plan creates and updates, in order.
@@ -380,12 +380,12 @@ func (r *run) routeProxy(ctx context.Context) error {
 	if len(want) == 0 {
 		return nil
 	}
-	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, proxyops.ProxyReadyTimeout))
+	return platform.EnvoyErr(ctx, r.rt, r.proxy(), r.e.platform.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, platform.ProxyReadyTimeout))
 }
 
-// expose updates what the host gateway routes to the release and waits until it routes so.
+// expose updates what the gateway routes to the release and waits until it routes so.
 func (r *run) expose(ctx context.Context) error {
-	if !r.e.host.Supported() {
+	if !r.e.platform.Supported() {
 		return nil
 	}
 	progress(ctx, "Gateway", gateway.ContainerName, PhaseSwitch, "updating the host gateway")
@@ -394,7 +394,7 @@ func (r *run) expose(ctx context.Context) error {
 	if err == nil {
 		err = gw.Wait(ctx, r.req.Release, targets)
 		if name, nerr := gw.Current(ctx); nerr == nil {
-			err = proxyops.EnvoyErr(ctx, r.rt, name, err)
+			err = platform.EnvoyErr(ctx, r.rt, name, err)
 		}
 		if err != nil {
 			// What the gateway refused does not stay to be applied again by every later sync.

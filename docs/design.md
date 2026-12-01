@@ -96,30 +96,31 @@ internal/application/journal    operations as recorded (begin, finish), per-rele
 internal/application/volumes    volume backup, restore, restore points, their resume
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
 internal/application/reconciler when to repair a release: Docker events, a timer, a queue
-internal/application/deployment executes a plan: what the host supports, materialized files, pulls,
+internal/application/deployment executes a plan: what the runtime supports, materialized files, pulls,
                                 probes, and when the release proxy and the gateway change
                                 (deployment.Env, made once by NewEnv with the state home and the
-                                secret keeper; Env.Diff = planning.Make + host checks)
+                                secret keeper; Env.Diff = planning.Make + platform checks)
 internal/application/releaseproxy a release's Envoy: its configuration, container, edge address, what
                                 it routes to and its removal (ADR-0010); the executor calls it
-internal/application/gateway    the host gateway: its settings' files and revisions, exposures, its Envoy
+internal/application/gateway    the gateway: its settings' files and revisions, exposures, its Envoy
 internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
-internal/application/proxyops   what both share: runtime names and removal, the proxy Host
+internal/application/platform   what they share of the machine: the proxies' control, network probes,
+                                the address pools, whether the runtime can run the proxies
 internal/domain/release         releases, revisions, operations, their lifecycle rules, runtime names and
                                 the repair policy (RepairHistory: backoff, giving up)
-internal/domain/hostgateway     the gateway settings: document, validation, listener limits, what a
+internal/domain/gateway         the gateway settings: document, validation, listener limits, what a
                                 change is and which addresses it opens to other machines
 internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid)
 internal/domain/mounts          what a volume operation acts on: the workloads mounting a volume, what
                                 a backup or restore stops and starts again (dependsOn order)
 internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,
                                 the release proxy's spec (planning.Make; no runtime, no files)
-internal/ports                  Runtime, StateStore, ProxyControl and HostNet; the file ports (KeyStore,
+internal/ports                  Runtime (with RemoveWorkload), StateStore, ProxyControl and NetProbe; the file ports (KeyStore,
                                 ReleaseFiles, GatewayFiles, GatewaySettings, VolumeFiles; the
                                 application touches no file itself); contract suites
 internal/adapters/socketapi     the API on the unix socket: maps karga-sdk/api to the release service,
                                 the errors' kinds, each request's actor and agent
-internal/adapters/{docker,filestore,envoy,hostnet,homefs}  the ports' implementations (homefs: the
+internal/adapters/{docker,filestore,envoy,netprobe,homefs}  the ports' implementations (homefs: the
                                 files under KARGA_HOME) (envoy.Offline: no Envoy, for tests)
 internal/testing/fakeruntime    the in-memory Runtime the unit tests use
 internal/infrastructure/{logging,config}
@@ -141,7 +142,7 @@ karga-agent is layered (ADR-0020), each layer importing only those below it, whi
   volume operation stops. No ports, no use cases, no files.
 - **Application** (`internal/application`): the use cases. They orchestrate the domain and reach
   the container runtime, the state, the proxies, the host's network and every file only through
-  `ports` (`Runtime`, `StateStore`, `ProxyControl`, `HostNet` and the file ports); the application
+  `ports` (`Runtime`, `StateStore`, `ProxyControl`, `NetProbe` and the file ports); the application
   has no `KARGA_HOME` path and calls no file function.
 - **Adapters** (`internal/adapters`): the ports' implementations (Docker, the file store, Envoy, the
   host network, `homefs`) and the driving one, `socketapi`, the only package that knows the API.

@@ -9,7 +9,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -106,7 +106,7 @@ func Lock(ctx context.Context, files ports.GatewayFiles) (context.Context, func(
 }
 
 // ReadSettings returns the settings the gateway runs on.
-func ReadSettings(s ports.GatewaySettings) (hostgateway.Settings, error) {
+func ReadSettings(s ports.GatewaySettings) (gateway.Settings, error) {
 	settings, _, err := s.Settings(0)
 	return settings, err
 }

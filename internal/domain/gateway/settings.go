@@ -1,7 +1,7 @@
-// Package hostgateway is the host gateway's model (ADR-0011): the administrator's settings (where it
+// Package gateway is the gateway's model (ADR-0011): the administrator's settings (where it
 // listens, its listeners and their limits) as a document, how they are validated, what a change to
 // them is and which addresses a change opens to other machines.
-package hostgateway
+package gateway
 
 import (
 	"errors"

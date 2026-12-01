@@ -24,7 +24,7 @@ func (r slowPull) EnsureImage(ctx context.Context, ref, policy string, progress 
 func TestPullReportsProgress(t *testing.T) {
 	var events []Event
 	ctx := withProgress(context.Background(), func(e Event) { events = append(events, e) })
-	env := NewEnv(testHost, EnvConfig{WaitEvery: 25 * time.Millisecond})
+	env := NewEnv(testPlatform, EnvConfig{WaitEvery: 25 * time.Millisecond})
 	r := &run{e: env, rt: slowPull{fakeruntime.New()}}
 	if err := r.pull(ctx, "Workload", "web", "gitea/gitea:1.27.2", "if-not-present"); err != nil {
 		t.Fatal(err)

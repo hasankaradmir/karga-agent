@@ -30,4 +30,5 @@ karga-agent before its first release: the per-host server of karga (D49).
 - **Code layout:** domain, application, ports and adapters (ADR-0020); the release service's use
   cases hold only what they use; secret material is kept in one package
   (`application/secrets`); repairs, recovery and the deploy steps they share have their own packages, and so does the
-  release proxy.
+  release proxy. What the proxies and probes need of the machine is `application/platform`; there is
+  no "host" in the code's names any more (`domain/gateway`, `adapters/netprobe`, `ports.NetProbe`).

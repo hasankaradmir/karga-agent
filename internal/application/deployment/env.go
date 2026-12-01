@@ -16,7 +16,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -25,7 +25,7 @@ import (
 // support, the state home, and the keeper of secret material. karga-agent makes one per state
 // home; nothing in it changes after NewEnv.
 type Env struct {
-	host        *proxyops.Host
+	platform    *platform.Platform
 	secrets     Secrets
 	proxies     *releaseproxy.Proxies
 	files       ports.Files
@@ -60,21 +60,21 @@ type Secrets interface {
 }
 
 // NewEnv returns the deployment environment of host.
-func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
+func NewEnv(platform *platform.Platform, c EnvConfig) *Env {
 	if c.Secrets == nil {
 		c.Secrets = secrets.New(secrets.Config{})
 	}
-	return &Env{host: host, secrets: c.Secrets, proxies: releaseproxy.New(host, c.Files), files: c.Files, allowedCaps: c.AllowedCaps,
+	return &Env{platform: platform, secrets: c.Secrets, proxies: releaseproxy.New(platform, c.Files), files: c.Files, allowedCaps: c.AllowedCaps,
 		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
 }
 
-// gateway is the host gateway, logging to the environment's log.
+// gateway is the gateway, logging to the environment's log.
 func (e *Env) gateway(rt ports.Runtime) *gateway.Gateway {
-	return gateway.New(rt, e.host, e.gatewayFiles()).WithLog(e.log)
+	return gateway.New(rt, e.platform, e.gatewayFiles()).WithLog(e.log)
 }
 
 // Host is the host the deployments run on.
-func (e *Env) Host() *proxyops.Host { return e.host }
+func (e *Env) Platform() *platform.Platform { return e.platform }
 
 func (e *Env) pollInterval() time.Duration { return e.poll }
 func (e *Env) waitEvery() time.Duration    { return e.every }
@@ -96,13 +96,13 @@ func (e *Env) Materialize(rel string, revision int, rs []resource.Resource) (map
 // Files are the files deployments keep.
 func (e *Env) Files() ports.Files { return e.files }
 
-// gatewayFiles are the files of the host gateway.
+// gatewayFiles are the files of the gateway.
 func (e *Env) gatewayFiles() gateway.Files {
 	return gateway.Files{Gateway: e.files.Gateway, Settings: e.files.GatewaySettings, Releases: e.files.Releases}
 }
 
 // ReleaseSubnets is the pool release networks get their subnets from, as packages see it.
-func (e *Env) ReleaseSubnets() string { return e.host.Releases() }
+func (e *Env) ReleaseSubnets() string { return e.platform.ReleasePool() }
 
 // netMu makes a release network's subnet picked and taken at once, by every Env of the process.
 var netMu sync.Mutex
@@ -118,7 +118,7 @@ func (e *Env) createNetwork(ctx context.Context, rt ports.Runtime, req ports.Net
 		if taken, err = rt.NetworkSubnets(ctx); err != nil {
 			return err
 		}
-		if req.Subnet, err = proxyops.FreeReleaseSubnet(e.host.Releases(), taken); err != nil {
+		if req.Subnet, err = platform.FreeReleaseSubnet(e.platform.ReleasePool(), taken); err != nil {
 			return err
 		}
 		if err = rt.CreateNetwork(ctx, req); !errors.Is(err, ports.ErrSubnetTaken) {

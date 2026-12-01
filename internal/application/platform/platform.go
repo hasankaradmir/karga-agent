@@ -1,10 +1,10 @@
-// Package proxyops holds what the deployment executor, the release proxy and the host gateway
-// share: runtime object names and removal, address overlap checks, and control of karga's Envoys.
-package proxyops
+// Package platform holds what karga's proxies and probes need of the machine karga runs on: the
+// proxies' control, network probes, the address pools and whether the runtime can run the proxies.
+// The deployment executor, the release proxies and the gateway share one Platform.
+package platform
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,43 +15,6 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
-
-// Remover is what removing karga's workloads needs of a container runtime.
-type Remover interface {
-	GetWorkload(ctx context.Context, name string) (ports.WorkloadStatus, error)
-	StopWorkload(ctx context.Context, name string, timeout time.Duration) error
-	DeleteWorkload(ctx context.Context, name string) error
-	DeleteVolume(ctx context.Context, name string) error
-}
-
-// RemoveWorkload stops a container gracefully and deletes it with its anonymous volumes; a missing
-// one is fine.
-func RemoveWorkload(ctx context.Context, rt Remover, name string) error {
-	if err := rt.StopWorkload(ctx, name, 0); err != nil && !errors.Is(err, ports.ErrNotFound) {
-		return err
-	}
-	return DeleteWorkload(ctx, rt, name)
-}
-
-// DeleteWorkload deletes a container for good, with the anonymous volumes the runtime made for its
-// image's VOLUME paths (nothing else can use them); a missing one is fine.
-func DeleteWorkload(ctx context.Context, rt Remover, name string) error {
-	st, err := rt.GetWorkload(ctx, name)
-	if errors.Is(err, ports.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := rt.DeleteWorkload(ctx, name); err != nil {
-		return err
-	}
-	var errs []error
-	for _, m := range st.AnonymousVolumes {
-		errs = append(errs, rt.DeleteVolume(ctx, m.Source))
-	}
-	return errors.Join(errs...)
-}
 
 // IPOverlap reports whether two bind addresses can conflict: equal, or either binds every address.
 func IPOverlap(a, b string) bool {
@@ -65,11 +28,12 @@ func IPOverlap(a, b string) bool {
 	return unspecified(a) || unspecified(b)
 }
 
-// Host is what karga's proxies and probes need from the host: the proxies' control, the host's
-// network, and whether the runtime can run the proxies. karga-agent makes one and passes it down.
-type Host struct {
+// Platform is what karga's proxies and probes need of the machine: the proxies' control, network
+// probes, the address pools, and whether the runtime can run the proxies. karga-agent makes one
+// and passes it down.
+type Platform struct {
 	Proxies ports.ProxyControl
-	Net     ports.HostNet
+	Probe   ports.NetProbe
 	// EdgeSubnet is the address range of the network the gateway reaches the release proxies on
 	// (D42; empty: DefaultEdgeSubnet).
 	EdgeSubnet string
@@ -84,12 +48,12 @@ type Host struct {
 // DefaultEdgeSubnet is the edge network's range unless karga-agent is told another one.
 const DefaultEdgeSubnet = "10.213.0.0/16"
 
-// Edge returns the edge network's range.
-func (h *Host) Edge() string {
-	if h.EdgeSubnet == "" {
+// EdgePool returns the edge network's range.
+func (p *Platform) EdgePool() string {
+	if p.EdgeSubnet == "" {
 		return DefaultEdgeSubnet
 	}
-	return h.EdgeSubnet
+	return p.EdgeSubnet
 }
 
 // ValidateEdgeSubnet checks an edge network range: IPv4, from /16 to /28.
@@ -107,10 +71,12 @@ func ValidateEdgeSubnet(s string) error {
 }
 
 // UseRuntime records whether the runtime described by info can run karga's proxies.
-func (h *Host) UseRuntime(info ports.RuntimeInfo) { h.supported.Store(info.Has(ports.CapHostGateway)) }
+func (p *Platform) UseRuntime(info ports.RuntimeInfo) {
+	p.supported.Store(info.Has(ports.CapGateway))
+}
 
 // Supported reports whether the runtime can run karga's proxies.
-func (h *Host) Supported() bool { return h.supported.Load() }
+func (p *Platform) Supported() bool { return p.supported.Load() }
 
 // ProxyReadyTimeout bounds how long a proxy may take to route to a new backend.
 const ProxyReadyTimeout = 30 * time.Second
