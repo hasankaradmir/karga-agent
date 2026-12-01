@@ -62,15 +62,33 @@ func (r *Runtime) StartWorkload(ctx context.Context, name string) error {
 		return err
 	}
 	if r.hangStarts {
-		r.mu.Unlock()
-		<-ctx.Done()
-		r.mu.Lock()
-		return fmt.Errorf("start %s: %w", name, ctx.Err())
+		return r.hang(ctx, name)
 	}
 	w, ok := r.Workloads[name]
 	if !ok {
 		return fmt.Errorf("workload %s: %w", name, ports.ErrNotFound)
 	}
+	if err := r.portInUse(name, w); err != nil {
+		return err
+	}
+	if isValidate(w.Request.Command) {
+		r.finishValidate(name, w)
+		return nil
+	}
+	w.State = ports.StateRunning
+	return nil
+}
+
+// hang waits, with r.mu let go, until ctx ends (SetHangStarts); r.mu is held again when it returns.
+func (r *Runtime) hang(ctx context.Context, name string) error {
+	r.mu.Unlock()
+	<-ctx.Done()
+	r.mu.Lock()
+	return fmt.Errorf("start %s: %w", name, ctx.Err())
+}
+
+// portInUse refuses starting w when another running workload publishes one of its host ports.
+func (r *Runtime) portInUse(name string, w *Workload) error {
 	for _, p := range w.Request.Ports {
 		if p.HostPort == 0 {
 			continue
@@ -79,24 +97,27 @@ func (r *Runtime) StartWorkload(ctx context.Context, name string) error {
 			if otherName == name || o.State != ports.StateRunning {
 				continue
 			}
-			for _, op := range o.Request.Ports {
-				if op.HostPort == p.HostPort && op.Protocol == p.Protocol {
-					return fmt.Errorf("port %d/%s: %w", p.HostPort, p.Protocol, ports.ErrPortInUse)
-				}
+			if slices.ContainsFunc(o.Request.Ports, func(op ports.PortBinding) bool { return op.HostPort == p.HostPort && op.Protocol == p.Protocol }) {
+				return fmt.Errorf("port %d/%s: %w", p.HostPort, p.Protocol, ports.ErrPortInUse)
 			}
 		}
 	}
-	if slices.Contains(w.Request.Command, "--mode") && slices.Contains(w.Request.Command, "validate") {
-		// Envoy's configuration check runs to its end at once, with ValidateExit and ValidateOutput.
-		w.State, w.ExitCode = ports.StateExited, r.ValidateExit
-		if r.Output == nil {
-			r.Output = map[string]string{}
-		}
-		r.Output[name] = r.ValidateOutput
-		return nil
-	}
-	w.State = ports.StateRunning
 	return nil
+}
+
+// isValidate reports whether cmd is Envoy's configuration check.
+func isValidate(cmd []string) bool {
+	return slices.Contains(cmd, "--mode") && slices.Contains(cmd, "validate")
+}
+
+// finishValidate runs Envoy's configuration check to its end at once, with ValidateExit and
+// ValidateOutput.
+func (r *Runtime) finishValidate(name string, w *Workload) {
+	w.State, w.ExitCode = ports.StateExited, r.ValidateExit
+	if r.Output == nil {
+		r.Output = map[string]string{}
+	}
+	r.Output[name] = r.ValidateOutput
 }
 
 // StopWorkload implements ports.Runtime.
