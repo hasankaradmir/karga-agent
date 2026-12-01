@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
+	"github.com/hasankaradmir/karga-agent/internal/application/recovery"
 	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
@@ -40,7 +41,7 @@ type Service struct {
 	// Repairs brings releases back to their current revision (the reconciler) and pauses them.
 	Repairs *repairs.Repairs
 	// Recovery finishes or aborts, at start, the operations a stopped karga-agent left running.
-	Recovery *Recovery
+	Recovery *recovery.Recovery
 	// Reads answers questions about releases; it changes nothing.
 	Reads *Reads
 	// Containers reach into a release's containers: logs and exec.
@@ -62,17 +63,6 @@ type Lifecycle struct {
 	deployer  *deploying.Deployer
 	revisions *deploying.Revisions
 	secrets   *secrets.Keeper
-}
-
-// Recovery resumes interrupted operations: deployments and uninstalls through the deployer, volume
-// restores and backups through volumes.
-type Recovery struct {
-	journal   *journal.Journal
-	deployer  *deploying.Deployer
-	revisions *deploying.Revisions
-	secrets   *secrets.Keeper
-	runtime   ports.Runtime
-	volumes   *volumes.Service
 }
 
 // Reads reads releases; it changes nothing.
@@ -111,6 +101,9 @@ type Deps struct {
 	// AllowedCaps are the Linux capabilities, besides resource.DefaultCaps, the host administrator
 	// lets packages add (karga-agent --allow-capabilities).
 	AllowedCaps []string
+	// ResumeRetry is the first pause before a resume the runtime was unavailable for runs again
+	// (zero: recovery's default).
+	ResumeRetry time.Duration
 	// RepairTimeout and RepairPullTimeout bound the repairs' waits (zero: repairs' defaults).
 	RepairTimeout, RepairPullTimeout time.Duration
 	// Notify, if set, is told the name of a release an install, upgrade or rollback changed (the
@@ -155,8 +148,8 @@ func New(deps Deps) (*Service, error) {
 		Lifecycle: lifecycle,
 		Repairs: repairs.New(repairs.Deps{Journal: j, Planner: plans, Revisions: history, Secrets: keeper, History: repairHistory,
 			Runtime: deps.Runtime, Env: env, Gateway: hostGateway, Timeout: deps.RepairTimeout, PullTimeout: deps.RepairPullTimeout}),
-		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: keeper, runtime: deps.Runtime,
-			volumes: volumeList},
+		Recovery: recovery.New(recovery.Deps{Journal: j, Deployer: deploys, Revisions: history, Secrets: keeper, Runtime: deps.Runtime,
+			Volumes: volumeList, Retry: deps.ResumeRetry}),
 		Reads: &Reads{journal: j, revisions: history, repairs: repairHistory, runtime: deps.Runtime, env: env,
 			releaseFiles: deps.Files.Releases},
 		Containers: &Containers{store: deps.Store, runtime: deps.Runtime, gateway: hostGateway},

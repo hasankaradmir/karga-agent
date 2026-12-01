@@ -124,3 +124,7 @@ const SkippedBusy = repairs.SkippedBusy
 
 // ReconcileOperation is the operation type of a repair (repairs).
 const ReconcileOperation = repairs.ReconcileOperation
+
+// ResumeOperation is the type of the operation that finishes one karga-agent left running when it
+// stopped (deploying).
+const ResumeOperation = deploying.ResumeOperation
