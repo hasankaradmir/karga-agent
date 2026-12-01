@@ -11,7 +11,8 @@ karga-agent before its first release: the per-host server of karga (D49).
 - **Releases:** install, upgrade, rollback and uninstall of packages rendered with karga-sdk; every
   change is an immutable revision; plans with `recreate` and `replace` strategies; dry runs.
 - **Repairs:** a reconciler keeps every release as declared (removed, stopped, unhealthy or
-  hand-changed containers), with back-off, give-up and pause/resume.
+  hand-changed containers), with back-off, give-up and pause/resume. Each missing resource backs
+  off on its own: a workload removed right after another was recreated is recreated at once.
 - **Networking:** nothing a package runs publishes a port; a release proxy per release and a host
   gateway (Envoy) whose listeners are set by gateway documents with history and rollback.
 - **Volumes:** backups and restores with restore points and undo.

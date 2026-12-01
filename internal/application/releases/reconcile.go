@@ -223,7 +223,9 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 			if a.Kind == resource.KindVolume && !emptyVolumes {
 				lost = append(lost, planned{key: release.RepairKey{Release: name, What: string(a.Kind) + "/" + a.Name}, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
 			}
-			create = []planned{{key: release.RepairKey{Release: name, What: "plan"}, action: "create", recreate: true}}
+			// Each missing resource backs off on its own; one plan recreates them all (act).
+			create = append(create, planned{key: release.RepairKey{Release: name, What: string(a.Kind) + "/" + a.Name},
+				kind: a.Kind, name: a.Name, action: "create", recreate: true})
 		}
 	}
 	if len(lost) > 0 {
@@ -304,17 +306,22 @@ func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Re
 			s.healed(ctx, rt, rel.Name, *p.failed)
 		}
 	}
+	recreated, rerr := false, error(nil)
 	for _, p := range todo {
 		if !p.recreate {
 			step(p, p.run(ctx))
 			continue
 		}
-		steps, err := s.recreate(ctx, rt, op, rel, present)
-		res.Actions = append(res.Actions, steps...)
-		if err != nil {
-			errs = append(errs, err)
+		if !recreated { // one plan recreates everything missing; each resource records the result
+			recreated = true
+			var steps []release.Step
+			steps, rerr = s.recreate(ctx, rt, op, rel, present)
+			res.Actions = append(res.Actions, steps...)
+			if rerr != nil {
+				errs = append(errs, rerr)
+			}
 		}
-		s.repairs.Done(p.key, s.Now(), err)
+		s.repairs.Done(p.key, s.Now(), rerr)
 	}
 	return errors.Join(errs...)
 }
