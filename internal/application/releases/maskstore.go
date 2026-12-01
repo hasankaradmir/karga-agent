@@ -37,8 +37,8 @@ func (ms maskingStore) FinishOperation(ctx context.Context, operation release.Op
 	return ms.StateStore.FinishOperation(ctx, ms.masked(operation))
 }
 
-func (ms maskingStore) SaveOperationSteps(ctx context.Context, current string, id int64, steps []release.Step) error {
-	return ms.StateStore.SaveOperationSteps(ctx, current, id, ms.steps(steps))
+func (ms maskingStore) SaveOperationSteps(ctx context.Context, releaseName string, id int64, steps []release.Step) error {
+	return ms.StateStore.SaveOperationSteps(ctx, releaseName, id, ms.steps(steps))
 }
 
 func (ms maskingStore) InTx(ctx context.Context, fn func(ports.StateStore) error) error {

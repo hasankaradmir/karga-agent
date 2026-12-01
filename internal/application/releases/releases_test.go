@@ -918,8 +918,8 @@ func tgzOf(t *testing.T, dir string) []byte {
 		if err != nil {
 			return err
 		}
-		current, _ := filepath.Rel(dir, path)
-		hdr := &tar.Header{Name: "pkg/" + filepath.ToSlash(current), Mode: 0o644, Size: int64(len(data))}
+		relativePath, _ := filepath.Rel(dir, path)
+		hdr := &tar.Header{Name: "pkg/" + filepath.ToSlash(relativePath), Mode: 0o644, Size: int64(len(data))}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
