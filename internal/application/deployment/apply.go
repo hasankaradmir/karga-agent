@@ -5,6 +5,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -41,7 +42,7 @@ type ExecRequest struct {
 	// OnStep is called after every runtime step so the caller can record applied state and progress.
 	OnStep func(planning.Change, release.Step) error
 	// OnProgress, if set, receives what is going on as it happens (for display only).
-	OnProgress func(Event)
+	OnProgress progress.Emit
 	ProxyUser  string
 	// OnWarning, if set, receives problems that do not stop the deployment.
 	OnWarning func(string)

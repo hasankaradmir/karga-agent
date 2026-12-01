@@ -9,6 +9,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -32,7 +33,7 @@ func (r *run) recreateWorkload(ctx context.Context, c planning.Change, s *resour
 	if old == name {
 		// A repair of the same spec, or (rarely: 8 hex) a new digest with the old one's name: the
 		// old container must go first.
-		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping and removing %s", old)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseStop, "stopping and removing %s", old)
 		if wr.Mounts, err = takeOver(ctx, rt, old, wr.Mounts); err != nil {
 			return err
 		}
@@ -45,7 +46,7 @@ func (r *run) recreateWorkload(ctx context.Context, c planning.Change, s *resour
 			return err
 		}
 	}
-	progress(ctx, c.Kind, c.Name, PhaseCreate, "creating %s", name)
+	progress.Report(ctx, c.Kind, c.Name, progress.PhaseCreate, "creating %s", name)
 	err = rt.CreateWorkload(ctx, wr)
 	if errors.Is(err, ports.ErrConflict) && owned[ports.ObjectWorkload+"/"+name] {
 		// Left over from an interrupted operation of this release; it may hold the moved volumes.
@@ -57,7 +58,7 @@ func (r *run) recreateWorkload(ctx context.Context, c planning.Change, s *resour
 		return err
 	}
 	if old != "" {
-		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseStop, "stopping %s", old)
 		if err := rt.StopWorkload(ctx, old, 0); err != nil && !errors.Is(err, ports.ErrNotFound) {
 			return err
 		}
@@ -139,7 +140,7 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 	if err != nil {
 		return false, err
 	}
-	progress(ctx, c.Kind, c.Name, PhaseCreate, "starting %s next to %s", next, c.Applied.RuntimeName)
+	progress.Report(ctx, c.Kind, c.Name, progress.PhaseCreate, "starting %s next to %s", next, c.Applied.RuntimeName)
 	if err := rt.CreateWorkload(ctx, wr); err != nil {
 		return false, err
 	}
@@ -158,7 +159,7 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 
 	_, drain := s.Strategy()
 	if behind {
-		progress(ctx, c.Kind, c.Name, PhaseSwitch, "switching traffic to %s", next)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseSwitch, "switching traffic to %s", next)
 		alias := planning.BackendAlias(c.Name, req.Revision)
 		if err := e.proxies.Write(ctx, rt, req.Release, req.Plan, svcs, map[string]string{c.Name: alias}); err != nil {
 			return false, stopNext(err)
@@ -169,14 +170,14 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 			err = stopNext(err)
 			return true, errors.Join(err, e.proxies.Write(ctx, rt, req.Release, req.Plan, svcs, nil))
 		}
-		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", drain, c.Applied.RuntimeName)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseDrain, "waiting up to %s for connections to %s to finish", drain, c.Applied.RuntimeName)
 		if _, err := e.platform.Proxies.WaitDrained(ctx, e.ProxyAdminDir(req.Release, proxy), releaseproxy.Clusters(svcs, c.Name), drain); err != nil {
 			return true, fmt.Errorf("traffic already goes to %s, but whether connections to %s ended could not be checked, so %s keeps running: %w",
 				next, c.Applied.RuntimeName, c.Applied.RuntimeName, err)
 		}
 	}
 	old := c.Applied.RuntimeName
-	progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
+	progress.Report(ctx, c.Kind, c.Name, progress.PhaseStop, "stopping %s", old)
 	if err := rt.StopWorkload(ctx, old, 0); err != nil && !errors.Is(err, ports.ErrNotFound) {
 		return true, err
 	}

@@ -19,7 +19,7 @@ func (s *Service) ResumeRestore(ctx context.Context, rel release.Release, op rel
 		if s.files.Exists(o.From) {
 			taken := slices.ContainsFunc(op.Steps, func(st release.Step) bool { return st.Action == RestorePointStep })
 			_, err := s.restore(ctx, restoreInput{Release: rel.Name, Volume: o.Volume, Name: o.Name, From: o.From, Force: true,
-				Merge: o.Merge, NoRestorePoint: o.NoRestorePoint, Undo: o.Undo, pointTaken: taken}, emitter(nil), true)
+				Merge: o.Merge, NoRestorePoint: o.NoRestorePoint, Undo: o.Undo, pointTaken: taken}, nil, true)
 			return err
 		}
 	}
@@ -54,7 +54,7 @@ func (s *Service) ResumeBackup(ctx context.Context, rel release.Release, op rele
 			return err // stays running: the next try starts them
 		}
 		if err == nil {
-			err = vs.start(ctx, s.rt, sc, stopped, emitter(nil))
+			err = vs.start(ctx, s.rt, sc, stopped, nil)
 		}
 		if err != nil {
 			op.Error += "; starting the workloads it stopped: " + err.Error()

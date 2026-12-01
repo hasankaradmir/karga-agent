@@ -33,3 +33,4 @@ karga-agent before its first release: the per-host server of karga (D49).
   release proxy. What the proxies and probes need of the machine is `application/platform`; there is
   no "host" in the code's names any more (`domain/gateway`, `adapters/netprobe`, `ports.NetProbe`).
   The address pools' rules are pure functions in `domain/addressing`.
+  Progress events are one type in `application/progress`, shared by deployments and volumes.

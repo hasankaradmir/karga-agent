@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
@@ -55,7 +56,7 @@ type Input struct {
 	// Notes is the rendered NOTES.txt (writeOnly values redacted).
 	Notes string
 	// Progress, if set, receives what the deployment is doing as it happens.
-	Progress func(deployment.Event)
+	Progress progress.Emit
 	// warn receives problems that do not stop the deployment (they become the result's warnings).
 	warn func(string)
 	// Resumed deploys a revision that is already recorded, for an operation a stopped karga-agent left.

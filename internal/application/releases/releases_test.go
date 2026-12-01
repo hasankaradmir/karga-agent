@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
@@ -25,7 +26,6 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
-	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
@@ -842,8 +842,8 @@ func TestRecreateProgressOrder(t *testing.T) {
 	must[*Result](t)(e.install())
 	var got []string
 	_, err := e.svc.Lifecycle.Upgrade(context.Background(), UpgradeRequest{CommonOptions: common(), Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.2")},
-		func(ev deployment.Event) {
-			if ev.Kind == resource.KindWorkload && ev.Name == "redis" && (ev.Phase == deployment.PhaseStart || ev.Phase == deployment.PhaseDone) {
+		func(ev progress.Event) {
+			if ev.Kind == resource.KindWorkload && ev.Name == "redis" && (ev.Phase == progress.PhaseStart || ev.Phase == progress.PhaseDone) {
 				got = append(got, string(ev.Phase)+" "+ev.Detail)
 			}
 		})

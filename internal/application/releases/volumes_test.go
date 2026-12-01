@@ -16,7 +16,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -87,7 +87,7 @@ func TestVolumeRestoreStopsReaders(t *testing.T) {
 	}
 	var events []string
 	result, err := e.svc.Volumes.Restore(context.Background(), volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Name: "b.tgz"}, &backup,
-		func(ev deployment.Event) { events = append(events, ev.Name+" "+ev.Detail) })
+		func(ev progress.Event) { events = append(events, ev.Name+" "+ev.Detail) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestVolumeBackupStoppedByTheClientStartsTheWorkloads(t *testing.T) {
 	e := installVolApp(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	_, err := e.svc.Volumes.Backup(ctx, volumes.VolumeBackupRequest{Release: "vol", Volume: "data"}, &bytes.Buffer{}, func(ev deployment.Event) {
+	_, err := e.svc.Volumes.Backup(ctx, volumes.VolumeBackupRequest{Release: "vol", Volume: "data"}, &bytes.Buffer{}, func(ev progress.Event) {
 		if ev.Detail == "copying" {
 			cancel()
 		}

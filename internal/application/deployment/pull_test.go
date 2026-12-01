@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
 
@@ -22,8 +23,8 @@ func (r slowPull) EnsureImage(ctx context.Context, ref, policy string, progress 
 }
 
 func TestPullReportsProgress(t *testing.T) {
-	var events []Event
-	ctx := withProgress(context.Background(), func(e Event) { events = append(events, e) })
+	var events []progress.Event
+	ctx := progress.With(context.Background(), func(e progress.Event) { events = append(events, e) })
 	env := NewEnv(testPlatform, EnvConfig{WaitEvery: 25 * time.Millisecond})
 	r := &run{e: env, rt: slowPull{fakeruntime.New()}}
 	if err := r.pull(ctx, "Workload", "web", "gitea/gitea:1.27.2", "if-not-present"); err != nil {
@@ -34,7 +35,7 @@ func TestPullReportsProgress(t *testing.T) {
 		t.Fatalf("want a line every 25ms of an 80ms pull, got %v", events)
 	}
 	for _, e := range events {
-		if e.Kind != "Workload" || e.Name != "web" || e.Phase != PhasePull || !strings.HasPrefix(e.Detail, "pulling gitea/gitea:1.27.2: 12MB/31MB (") {
+		if e.Kind != "Workload" || e.Name != "web" || e.Phase != progress.PhasePull || !strings.HasPrefix(e.Detail, "pulling gitea/gitea:1.27.2: 12MB/31MB (") {
 			t.Fatalf("event %+v", e)
 		}
 	}

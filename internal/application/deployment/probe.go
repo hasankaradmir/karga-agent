@@ -12,6 +12,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -167,7 +168,7 @@ func reportWaiting(ctx context.Context, pending []readyTarget, probes map[string
 		} else if t.name == last.Name && last.Health != "" && last.Health != ports.HealthNone {
 			why = "health " + last.Health
 		}
-		progress(ctx, "Workload", t.name, PhaseWait, "waiting for %s to be ready (%s, %s)", t.name, why, time.Since(start).Round(time.Second))
+		progress.Report(ctx, "Workload", t.name, progress.PhaseWait, "waiting for %s to be ready (%s, %s)", t.name, why, time.Since(start).Round(time.Second))
 	}
 }
 

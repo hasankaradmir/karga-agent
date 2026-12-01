@@ -15,6 +15,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -46,12 +47,12 @@ func (r *run) report(ctx context.Context, c planning.Change, action string, err 
 	switch {
 	case err != nil:
 		st.Status, st.Error = release.StepFailed, err.Error()
-		progress(ctx, c.Kind, c.Name, PhaseFailed, "%s: %v", action, err)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseFailed, "%s: %v", action, err)
 	case r.pending(c):
 		// A recreated workload is done once it is ready: waitChanged says so.
-		progress(ctx, c.Kind, c.Name, PhaseStart, "%s started", action)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseStart, "%s started", action)
 	default:
-		progress(ctx, c.Kind, c.Name, PhaseDone, "%s", action)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseDone, "%s", action)
 	}
 	if serr := r.req.OnStep(c, st); serr != nil {
 		return errors.Join(err, serr)
@@ -86,7 +87,7 @@ func (r *run) prepare(ctx context.Context) error {
 			continue
 		}
 		if w, ok := workloadOf(c); ok {
-			progress(ctx, c.Kind, c.Name, PhasePull, "image %s (%s)", w.Image, w.PullPolicy)
+			progress.Report(ctx, c.Kind, c.Name, progress.PhasePull, "image %s (%s)", w.Image, w.PullPolicy)
 			if err := r.pull(ctx, c.Kind, c.Name, w.Image, w.PullPolicy); err != nil {
 				return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 			}
@@ -149,9 +150,9 @@ func (r *run) pull(ctx context.Context, kind resource.Kind, name, image, policy 
 			case <-tick.C:
 				took := time.Since(start).Round(time.Second)
 				if t := total.Load(); t > 0 {
-					progress(ctx, kind, name, PhasePull, "pulling %s: %s/%s (%s)", image, bytesOf(current.Load()), bytesOf(t), took)
+					progress.Report(ctx, kind, name, progress.PhasePull, "pulling %s: %s/%s (%s)", image, bytesOf(current.Load()), bytesOf(t), took)
 				} else {
-					progress(ctx, kind, name, PhasePull, "pulling %s (%s)", image, took)
+					progress.Report(ctx, kind, name, progress.PhasePull, "pulling %s (%s)", image, took)
 				}
 			}
 		}
@@ -208,7 +209,7 @@ func (r *run) proxyUp(ctx context.Context) error {
 		}
 		r.disrupted, r.waitAll = true, true
 		if c.Strategy == planning.ProxyReplace {
-			progress(ctx, c.Kind, c.Name, PhaseCreate, "starting %s next to %s", c.RuntimeName, c.Applied.RuntimeName)
+			progress.Report(ctx, c.Kind, c.Name, progress.PhaseCreate, "starting %s next to %s", c.RuntimeName, c.Applied.RuntimeName)
 		}
 		if err := r.report(ctx, c, c.Action, r.e.proxies.Create(ctx, r.rt, r.req.proxyRequest(), c, r.svcs, r.owned)); err != nil {
 			return err
@@ -238,11 +239,11 @@ func (r *run) retireProxy(ctx context.Context) error {
 			continue
 		}
 		old := c.Applied.RuntimeName
-		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", platform.ProxyDrainTimeout, old)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseDrain, "waiting up to %s for connections to %s to finish", platform.ProxyDrainTimeout, old)
 		if done, err := r.e.platform.Proxies.Drain(ctx, r.e.ProxyAdminDir(r.req.Release, old), true, platform.ProxyDrainTimeout); err != nil || !done {
-			progress(ctx, c.Kind, c.Name, PhaseDrain, "%s still had connections (%v); they are closed", old, err)
+			progress.Report(ctx, c.Kind, c.Name, progress.PhaseDrain, "%s still had connections (%v); they are closed", old, err)
 		}
-		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseStop, "stopping %s", old)
 		if err := r.e.proxies.Remove(ctx, r.rt, r.req.Release, c, false); err != nil {
 			return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 		}
@@ -269,7 +270,7 @@ func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.W
 	if err := r.e.proxies.Write(ctx, r.rt, r.req.Release, r.req.Plan, r.svcs, nil); err != nil {
 		return err
 	}
-	progress(ctx, c.Kind, c.Name, PhaseWait, "waiting for %s", strings.Join(w.DependsOn, ", "))
+	progress.Report(ctx, c.Kind, c.Name, progress.PhaseWait, "waiting for %s", strings.Join(w.DependsOn, ", "))
 	want := map[string]string{}
 	for _, d := range w.DependsOn {
 		if dep := r.svcs.Service(d); dep != nil {
@@ -388,7 +389,7 @@ func (r *run) expose(ctx context.Context) error {
 	if !r.e.platform.Supported() {
 		return nil
 	}
-	progress(ctx, "Gateway", gateway.ContainerName, PhaseSwitch, "updating the host gateway")
+	progress.Report(ctx, "Gateway", gateway.ContainerName, progress.PhaseSwitch, "updating the host gateway")
 	gw := r.e.gateway(r.rt)
 	targets, undo, err := gw.Expose(ctx, r.req.Release, r.proxy(), r.req.Resources, releaseproxy.Routes(r.svcs, r.paths))
 	if err == nil {

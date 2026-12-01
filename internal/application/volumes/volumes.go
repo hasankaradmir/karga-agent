@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -130,7 +131,7 @@ func (s *Service) scopeOf(ctx context.Context, rel string, ms []mounts.Mounter, 
 
 // stop stops the running workloads of sc, dependents first, and returns those it stopped in start
 // order.
-func stop(ctx context.Context, rt ports.Runtime, sc mounts.Scope, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) ([]string, error) {
+func stop(ctx context.Context, rt ports.Runtime, sc mounts.Scope, emit progress.Emit) ([]string, error) {
 	var stopped []string
 	for _, n := range slices.Backward(sc.Order) {
 		st, err := rt.GetWorkload(ctx, sc.Container[n])
@@ -143,7 +144,7 @@ func stop(ctx context.Context, rt ports.Runtime, sc mounts.Scope, emit func(kind
 		if st.State != ports.StateRunning {
 			continue
 		}
-		emit(resource.KindWorkload, n, deployment.PhaseStop, "stopping "+sc.Container[n])
+		emit.Send(resource.KindWorkload, n, progress.PhaseStop, "stopping "+sc.Container[n])
 		if err := rt.StopWorkload(ctx, sc.Container[n], 0); err != nil {
 			return stopped, err
 		}
@@ -172,31 +173,22 @@ func notRunning(ctx context.Context, rt ports.Runtime, sc mounts.Scope) ([]strin
 
 // start starts the workloads stopped, in order, each once it is ready: those after it may need it.
 // One that does not get ready fails it with ErrNotReady; the others are started all the same.
-func (s *Service) start(ctx context.Context, rt ports.Runtime, sc mounts.Scope, stopped []string, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) error {
+func (s *Service) start(ctx context.Context, rt ports.Runtime, sc mounts.Scope, stopped []string, emit progress.Emit) error {
 	var errs []error
 	for _, n := range stopped {
-		emit(resource.KindWorkload, n, deployment.PhaseStart, "starting "+sc.Container[n])
+		emit.Send(resource.KindWorkload, n, progress.PhaseStart, "starting "+sc.Container[n])
 		err := rt.StartWorkload(context.WithoutCancel(ctx), sc.Container[n])
 		if err == nil {
 			// The wait reports what it waits for, as a deployment's does.
-			err = s.env.WaitReady(deployment.WithProgress(ctx, toEvent(emit)), rt, map[string]*resource.WorkloadSpec{sc.Container[n]: sc.Spec[n]}, 0)
+			err = s.env.WaitReady(progress.With(ctx, emit), rt, map[string]*resource.WorkloadSpec{sc.Container[n]: sc.Spec[n]}, 0)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("workload %s did not get ready: %w: %w", n, ErrNotReady, err))
 			continue
 		}
-		emit(resource.KindWorkload, n, deployment.PhaseDone, "start") // the CLI prints "start done"
+		emit.Send(resource.KindWorkload, n, progress.PhaseDone, "start") // the CLI prints "start done"
 	}
 	return errors.Join(errs...)
-}
-
-// emitter sends progress events to fn (nil: none).
-func emitter(fn func(deployment.Event)) func(kind resource.Kind, name string, phase deployment.Phase, detail string) {
-	return func(kind resource.Kind, name string, phase deployment.Phase, detail string) {
-		if fn != nil {
-			fn(deployment.Event{Kind: kind, Name: name, Phase: phase, Detail: detail})
-		}
-	}
 }
 
 // Backup writes req.Volume to w. A live copy only reads: it holds nothing, so a slow client never
@@ -204,7 +196,7 @@ func emitter(fn func(deployment.Event)) func(kind resource.Kind, name string, ph
 // them, are stopped, and the release held as an operation, only while the copy is made: it goes
 // to a temporary file under $KARGA_HOME/tmp, the workloads run again, ready, and the file is sent
 // after. The file is sent when they do not get ready too (ErrNotReady): the copy is complete.
-func (s *Service) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writer, progress func(deployment.Event)) (*VolumeResult, error) {
+func (s *Service) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writer, progress progress.Emit) (*VolumeResult, error) {
 	res := &VolumeResult{}
 	if req.Live {
 		ms, err := s.mounters(ctx, req.Release, req.Volume, "copied")
@@ -219,7 +211,7 @@ func (s *Service) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writ
 		return nil, err
 	}
 	defer func() { _ = f.Close(); _ = s.files.Remove(f.Name()) }()
-	err = s.stopped(ctx, req, f, res, emitter(progress))
+	err = s.stopped(ctx, req, f, res, progress)
 	if err != nil && !errors.Is(err, ErrNotReady) {
 		return nil, err
 	}
@@ -237,7 +229,7 @@ func (s *Service) Backup(ctx context.Context, req VolumeBackupRequest, w io.Writ
 
 // stopped copies req.Volume to w with the workloads writing to it, and those that depend on them,
 // stopped, as an operation holding the release; they run again before it returns.
-func (s *Service) stopped(ctx context.Context, req VolumeBackupRequest, w io.Writer, res *VolumeResult, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) (err error) {
+func (s *Service) stopped(ctx context.Context, req VolumeBackupRequest, w io.Writer, res *VolumeResult, emit progress.Emit) (err error) {
 	unlock, err := s.Locks.Lock(ctx, req.Release)
 	if err != nil {
 		return err
@@ -264,7 +256,7 @@ func (s *Service) stopped(ctx context.Context, req VolumeBackupRequest, w io.Wri
 	began := s.Now()
 	res.Stopped, err = stop(ctx, rt, sc, emit)
 	if err == nil {
-		emit(resource.KindVolume, req.Volume, deployment.PhaseCreate, "copying")
+		emit.Send(resource.KindVolume, req.Volume, progress.PhaseCreate, "copying")
 		err = s.write(ctx, req, ms[0], w)
 	}
 	// The workloads run again also when the client went away mid-copy (Ctrl-C): that stops the copy only.
@@ -293,7 +285,7 @@ type restoreInput struct {
 // order and ready, before it returns. The volume's files are kept as its restore point first
 // (UndoRestore puts them back) unless NoRestorePoint. The backup stays under KARGA_HOME until the
 // restore ends: an interrupted one is finished when karga-agent starts again.
-func (s *Service) Restore(ctx context.Context, req VolumeRestoreRequest, r io.Reader, progress func(deployment.Event)) (*VolumeResult, error) {
+func (s *Service) Restore(ctx context.Context, req VolumeRestoreRequest, r io.Reader, progress progress.Emit) (*VolumeResult, error) {
 	from, err := s.Keep(r)
 	if err != nil {
 		return nil, err
@@ -305,12 +297,12 @@ func (s *Service) Restore(ctx context.Context, req VolumeRestoreRequest, r io.Re
 	}
 	defer unlock()
 	return s.restore(ctx, restoreInput{Release: req.Release, Volume: req.Volume, Name: cmp.Or(req.Name, "the backup"), From: from,
-		Force: req.Force, Merge: req.Merge, NoRestorePoint: req.NoRestorePoint}, emitter(progress), false)
+		Force: req.Force, Merge: req.Merge, NoRestorePoint: req.NoRestorePoint}, progress, false)
 }
 
 // UndoRestore puts back the files req.Volume had before its last restore, the way a restore does.
 // It keeps no restore point of its own, and the restore point stays.
-func (s *Service) UndoRestore(ctx context.Context, release, volume string, progress func(deployment.Event)) (*VolumeResult, error) {
+func (s *Service) UndoRestore(ctx context.Context, release, volume string, progress progress.Emit) (*VolumeResult, error) {
 	unlock, err := s.Locks.Lock(ctx, release)
 	if err != nil {
 		return nil, err
@@ -321,7 +313,7 @@ func (s *Service) UndoRestore(ctx context.Context, release, volume string, progr
 		return nil, fmt.Errorf("volume %s of %s has no restore point (a restore keeps one): %w", volume, release, ports.ErrNotFound)
 	}
 	res, err := s.restore(ctx, restoreInput{Release: release, Volume: volume, Name: "its restore point", From: from, Force: true,
-		NoRestorePoint: true, Undo: true}, emitter(progress), false)
+		NoRestorePoint: true, Undo: true}, progress, false)
 	if res != nil {
 		res.RestorePoint = from
 	}
@@ -333,7 +325,7 @@ func (s *Service) Keep(r io.Reader) (string, error) { return s.files.Keep(r) }
 
 // restore runs one restore of a release the caller holds; resumed finishes one an earlier process
 // left running.
-func (s *Service) restore(ctx context.Context, in restoreInput, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string), resumed bool) (res *VolumeResult, err error) {
+func (s *Service) restore(ctx context.Context, in restoreInput, emit progress.Emit, resumed bool) (res *VolumeResult, err error) {
 	res = &VolumeResult{}
 	begun := false
 	if !in.Undo {
@@ -430,10 +422,10 @@ func (s *Service) planRestore(ctx context.Context, in restoreInput, point bool) 
 // restorePoint keeps the volume's files as its restore point (point), recorded as a step of op
 // so a resume does not take it again; it returns the point's path. A restore without one removes
 // the older point: it would undo to the files of before an earlier restore.
-func (s *Service) restorePoint(ctx context.Context, in restoreInput, op *release.Operation, m mounts.Mounter, point bool, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) (string, error) {
+func (s *Service) restorePoint(ctx context.Context, in restoreInput, op *release.Operation, m mounts.Mounter, point bool, emit progress.Emit) (string, error) {
 	switch {
 	case point:
-		emit(resource.KindVolume, in.Volume, deployment.PhaseCreate, "keeping its files as a restore point")
+		emit.Send(resource.KindVolume, in.Volume, progress.PhaseCreate, "keeping its files as a restore point")
 		path, err := s.saveRestorePoint(ctx, in, m)
 		if err != nil {
 			return path, err
@@ -452,22 +444,17 @@ func (s *Service) restorePoint(ctx context.Context, in restoreInput, op *release
 
 // writeRestore empties the volume (recreated, without Merge) and writes the backup into it. Its
 // errors are errWrite: the volume may be half written.
-func (s *Service) writeRestore(ctx context.Context, in restoreInput, p restorePlan, emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) error {
+func (s *Service) writeRestore(ctx context.Context, in restoreInput, p restorePlan, emit progress.Emit) error {
 	if !in.Merge {
-		if err := s.env.RecreateVolume(deployment.WithProgress(ctx, toEvent(emit)), s.rt, in.Release, p.vol, p.recreate); err != nil {
+		if err := s.env.RecreateVolume(progress.With(ctx, emit), s.rt, in.Release, p.vol, p.recreate); err != nil {
 			return fmt.Errorf("recreate volume %s: %w: %w", in.Volume, errWrite, err)
 		}
 	}
-	emit(resource.KindVolume, in.Volume, deployment.PhaseCreate, "writing "+in.Name)
+	emit.Send(resource.KindVolume, in.Volume, progress.PhaseCreate, "writing "+in.Name)
 	if err := s.importBackup(ctx, in, p.ms[p.dst]); err != nil {
 		return fmt.Errorf("restore volume %s: %w: %w", in.Volume, errWrite, err)
 	}
 	return nil
-}
-
-// toEvent turns an emitter back into an event callback, for code that reports through a context.
-func toEvent(emit func(kind resource.Kind, name string, phase deployment.Phase, detail string)) func(deployment.Event) {
-	return func(e deployment.Event) { emit(e.Kind, e.Name, e.Phase, e.Detail) }
 }
 
 // recreatePlan is what emptying the volume recreates: its Docker volume as applied, and the

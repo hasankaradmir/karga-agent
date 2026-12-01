@@ -95,6 +95,8 @@ internal/application/journal    operations as recorded (begin, finish), per-rele
                                 gateway lock order, the actor and agent of a request
 internal/application/volumes    volume backup, restore, restore points, their resume
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
+internal/application/progress   the live progress events of a deployment or a volume operation
+                                (progress.With on the context, progress.Report; the API streams them)
 internal/application/reconciler when to repair a release: Docker events, a timer, a queue
 internal/application/deployment executes a plan: what the runtime supports, materialized files, pulls,
                                 probes, and when the release proxy and the gateway change

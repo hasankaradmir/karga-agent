@@ -11,6 +11,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -26,7 +27,7 @@ import (
 //
 // Errors after the pre-flight phase are *ExecError.
 func (e *Env) Execute(ctx context.Context, rt ports.Runtime, req ExecRequest) error {
-	ctx = withProgress(ctx, req.OnProgress)
+	ctx = progress.With(ctx, req.OnProgress)
 	disrupted, down := false, []string(nil)
 	err := e.execute(ctx, rt, req, &disrupted, &down)
 	if err == nil {
@@ -146,7 +147,7 @@ func (e *Env) waitChanged(ctx context.Context, rt ports.Runtime, rel string, cha
 		targets[i] = readyTarget{c.RuntimeName, w}
 	}
 	notReady, werr := e.waitReady(ctx, rt, targets, timeout)
-	done := func(c planning.Change) { progress(ctx, c.Kind, c.Name, PhaseDone, "%s", c.Action) }
+	done := func(c planning.Change) { progress.Report(ctx, c.Kind, c.Name, progress.PhaseDone, "%s", c.Action) }
 	if werr == nil {
 		for _, c := range changed {
 			done(c)

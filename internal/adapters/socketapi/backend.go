@@ -10,10 +10,10 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
 	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
@@ -72,12 +72,12 @@ func values(v api.ValuesInput) releases.Values {
 	return out
 }
 
-func events(progress func(api.Event)) func(deployment.Event) {
-	if progress == nil {
+func events(send func(api.Event)) progress.Emit {
+	if send == nil {
 		return nil
 	}
-	return func(e deployment.Event) {
-		progress(api.Event{Kind: e.Kind, Name: e.Name, Phase: api.Phase(e.Phase), Detail: e.Detail})
+	return func(e progress.Event) {
+		send(api.Event{Kind: e.Kind, Name: e.Name, Phase: api.Phase(e.Phase), Detail: e.Detail})
 	}
 }
 
