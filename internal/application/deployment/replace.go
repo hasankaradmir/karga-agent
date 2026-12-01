@@ -240,32 +240,48 @@ func keepRouted(applied []release.AppliedResource, objs []ports.Object, r replac
 		if a.Kind != r.kind {
 			continue
 		}
-		recorded := false
-		var others []ports.Object
-		for _, o := range objs {
-			switch {
-			case o.Kind != ports.ObjectWorkload || !r.mine(a, o):
-			case o.Name == a.RuntimeName:
-				recorded = true
-			default:
-				others = append(others, o)
+		recorded, others := classify(a, objs, r)
+		settled, err := settle(a, recorded, others, r)
+		if err != nil {
+			return nil, err
+		}
+		repaired = append(repaired, settled...)
+	}
+	return repaired, nil
+}
+
+// classify tells whether the container recorded for a exists among objs, and lists a's others.
+func classify(a release.AppliedResource, objs []ports.Object, r replacement) (recorded bool, others []ports.Object) {
+	for _, o := range objs {
+		switch {
+		case o.Kind != ports.ObjectWorkload || !r.mine(a, o):
+		case o.Name == a.RuntimeName:
+			recorded = true
+		default:
+			others = append(others, o)
+		}
+	}
+	return recorded, others
+}
+
+// settle removes each other container of a that traffic does not go to while a recorded one does;
+// one traffic goes to (or any, with none recorded) is recorded instead, and the recorded one goes.
+func settle(a release.AppliedResource, recorded bool, others []ports.Object, r replacement) ([]release.AppliedResource, error) {
+	var repaired []release.AppliedResource
+	for _, o := range others {
+		if recorded && !r.routed(a, o) {
+			if err := r.remove(o.Name); err != nil { // the old one still serves
+				return nil, err
+			}
+			continue
+		}
+		if recorded {
+			if err := r.remove(a.RuntimeName); err != nil { // traffic had switched
+				return nil, err
 			}
 		}
-		for _, o := range others {
-			if recorded && !r.routed(a, o) {
-				if err := r.remove(o.Name); err != nil { // the old one still serves
-					return nil, err
-				}
-				continue
-			}
-			if recorded {
-				if err := r.remove(a.RuntimeName); err != nil { // traffic had switched
-					return nil, err
-				}
-			}
-			a.RuntimeName, a.Digest, recorded = o.Name, o.Labels[ports.LabelDigest], true
-			repaired = append(repaired, a)
-		}
+		a.RuntimeName, a.Digest, recorded = o.Name, o.Labels[ports.LabelDigest], true
+		repaired = append(repaired, a)
 	}
 	return repaired, nil
 }

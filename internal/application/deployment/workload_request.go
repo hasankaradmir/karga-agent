@@ -28,74 +28,113 @@ func (e *Env) workloadRequest(rel, name, container string, s *resource.WorkloadS
 		StopTimeout:   s.StopGrace(),
 	}
 	if len(s.EnvironmentFrom) > 0 {
-		wr.Env = maps.Clone(s.Environment)
-		if wr.Env == nil {
-			wr.Env = map[string]string{}
-		}
-		// The values come from the Secret's materialized files: the stored manifest holds only the
-		// reference, and Materialize has registered them with the log redactor.
-		for _, ef := range s.EnvironmentFrom {
-			dir, ok := paths[planning.Key{Kind: resource.KindSecret, Name: ef.Secret}]
-			if !ok {
-				return wr, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", ef.Name, ef.Secret)
-			}
-			v, err := e.files.Releases.ReadMounted(dir, ef.Key)
-			if err != nil {
-				return wr, fmt.Errorf("environmentFrom %s: %w", ef.Name, err)
-			}
-			wr.Env[ef.Name] = string(v)
+		var err error
+		if wr.Env, err = e.secretEnv(s, paths); err != nil {
+			return wr, err
 		}
 	}
 	for _, n := range s.Networks {
 		wr.Networks = append(wr.Networks, release.RuntimeName(rel, n))
 	}
+	var err error
+	if wr.Mounts, err = mountsOf(rel, s, paths); err != nil {
+		return wr, err
+	}
+	rev, _ := strconv.Atoi(lbl[ports.LabelRevision])
+	wr.Aliases = []string{planning.BackendAlias(name, rev)}
+	wr.HealthCheck = execHealthCheck(s.HealthCheck)
+	applySecurity(&wr, s.Security)
+	applyLimits(&wr, s)
+	return wr, nil
+}
+
+// secretEnv is s's environment with the values environmentFrom takes from Secrets. The values come
+// from the Secret's materialized files: the stored manifest holds only the reference, and
+// Materialize has registered them with the log redactor. On an error it returns what it has.
+func (e *Env) secretEnv(s *resource.WorkloadSpec, paths map[planning.Key]string) (map[string]string, error) {
+	env := maps.Clone(s.Environment)
+	if env == nil {
+		env = map[string]string{}
+	}
+	for _, ef := range s.EnvironmentFrom {
+		dir, ok := paths[planning.Key{Kind: resource.KindSecret, Name: ef.Secret}]
+		if !ok {
+			return env, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", ef.Name, ef.Secret)
+		}
+		v, err := e.files.Releases.ReadMounted(dir, ef.Key)
+		if err != nil {
+			return env, fmt.Errorf("environmentFrom %s: %w", ef.Name, err)
+		}
+		env[ef.Name] = string(v)
+	}
+	return env, nil
+}
+
+// mountsOf are s's mounts: volumes by their runtime name, Configs and Secrets from their
+// materialized directories, read-only. On an error it returns what it has.
+func mountsOf(rel string, s *resource.WorkloadSpec, paths map[planning.Key]string) ([]ports.Mount, error) {
+	var out []ports.Mount
 	for _, m := range s.Mounts {
 		kind, target := m.Target()
 		if kind == resource.KindVolume {
-			wr.Mounts = append(wr.Mounts, ports.Mount{Type: ports.MountVolume, Source: release.RuntimeName(rel, target), Target: m.MountPath, ReadOnly: m.ReadOnly})
+			out = append(out, ports.Mount{Type: ports.MountVolume, Source: release.RuntimeName(rel, target), Target: m.MountPath, ReadOnly: m.ReadOnly})
 			continue
 		}
 		dir, ok := paths[planning.Key{Kind: kind, Name: target}]
 		if !ok {
-			return wr, fmt.Errorf("mount %s: %s %q was not materialized", m.MountPath, kind, target)
+			return out, fmt.Errorf("mount %s: %s %q was not materialized", m.MountPath, kind, target)
 		}
-		wr.Mounts = append(wr.Mounts, ports.Mount{Type: ports.MountBind, Source: dir, Target: m.MountPath, ReadOnly: true})
+		out = append(out, ports.Mount{Type: ports.MountBind, Source: dir, Target: m.MountPath, ReadOnly: true})
 	}
-	rev, _ := strconv.Atoi(lbl[ports.LabelRevision])
-	wr.Aliases = []string{planning.BackendAlias(name, rev)}
-	if hc := s.HealthCheck; hc != nil && hc.Type == resource.HealthExec {
-		// Durations were validated when the resource was decoded.
-		interval, _ := time.ParseDuration(hc.Interval)
-		timeout, _ := time.ParseDuration(hc.Timeout)
-		start, _ := time.ParseDuration(hc.StartPeriod)
-		wr.HealthCheck = &ports.HealthCheck{Command: hc.Command, Interval: interval, Timeout: timeout, Retries: hc.Retries, StartPeriod: start}
+	return out, nil
+}
+
+// execHealthCheck is the runtime's health check of an exec check; karga runs tcp and http itself.
+func execHealthCheck(hc *resource.HealthCheck) *ports.HealthCheck {
+	if hc == nil || hc.Type != resource.HealthExec {
+		return nil
 	}
+	// Durations were validated when the resource was decoded.
+	interval, _ := time.ParseDuration(hc.Interval)
+	timeout, _ := time.ParseDuration(hc.Timeout)
+	start, _ := time.ParseDuration(hc.StartPeriod)
+	return &ports.HealthCheck{Command: hc.Command, Interval: interval, Timeout: timeout, Retries: hc.Retries, StartPeriod: start}
+}
+
+// applySecurity sets wr's privileges: no new privileges unless sec turns them back on, its
+// capabilities and user, and a read-only root filesystem with a /tmp.
+func applySecurity(wr *ports.WorkloadRequest, sec *resource.Security) {
 	wr.NoNewPrivileges = true
-	if sec := s.Security; sec != nil {
-		wr.NoNewPrivileges = sec.NoNewPrivileges == nil || *sec.NoNewPrivileges
-		wr.CapDrop, wr.CapAdd, wr.User = sec.CapDrop, sec.CapAdd, sec.User
-		if sec.ReadOnlyRootFilesystem {
-			wr.ReadOnlyRootfs = true
-			wr.Tmpfs = map[string]string{"/tmp": "rw,nosuid,nodev,size=64m"}
-		}
+	if sec == nil {
+		return
 	}
+	wr.NoNewPrivileges = sec.NoNewPrivileges == nil || *sec.NoNewPrivileges
+	wr.CapDrop, wr.CapAdd, wr.User = sec.CapDrop, sec.CapAdd, sec.User
+	if sec.ReadOnlyRootFilesystem {
+		wr.ReadOnlyRootfs = true
+		wr.Tmpfs = map[string]string{"/tmp": "rw,nosuid,nodev,size=64m"}
+	}
+}
+
+// applyLimits sets wr's process, log, memory and CPU limits: s's, or karga's defaults.
+func applyLimits(wr *ports.WorkloadRequest, s *resource.WorkloadSpec) {
 	wr.PidsLimit = resource.DefaultPids
 	wr.LogMaxSize, wr.LogMaxFiles = resource.DefaultLogMaxSize, resource.DefaultLogMaxFiles
 	if l := s.Logging; l != nil && l.MaxSize != "" {
 		wr.LogMaxSize, wr.LogMaxFiles = l.MaxSize, l.MaxFiles
 	}
-	if r := s.Resources; r != nil && r.Pids != nil {
+	r := s.Resources
+	if r == nil {
+		return
+	}
+	if r.Pids != nil {
 		wr.PidsLimit = *r.Pids
 	}
-	if r := s.Resources; r != nil {
-		// Decode validated both quantities; they parse.
-		if r.Memory != "" {
-			wr.MemoryBytes, _ = resource.ParseMemory(string(r.Memory))
-		}
-		if r.CPU != "" {
-			wr.MilliCPU, _ = resource.ParseCPU(string(r.CPU))
-		}
-
+	// Decode validated both quantities; they parse.
+	if r.Memory != "" {
+		wr.MemoryBytes, _ = resource.ParseMemory(string(r.Memory))
 	}
-	return wr, nil
+	if r.CPU != "" {
+		wr.MilliCPU, _ = resource.ParseCPU(string(r.CPU))
+	}
 }
