@@ -24,9 +24,11 @@ func TestRun(t *testing.T) {
 	}
 	home := t.TempDir()
 	for args, want := range map[string]string{
-		"--edge-subnet 10.0.0.0/8": "edge",
-		"--log-level loud":         "--log-level",
-		"--log-format xml":         "xml",
+		"--edge-subnet 10.0.0.0/8":        "edge",
+		"--release-subnets 10.213.0.0/16": "overlaps the edge subnet",
+		"--release-subnets 10.214.0.0/25": "release subnets",
+		"--log-level loud":                "--log-level",
+		"--log-format xml":                "xml",
 	} {
 		err := run(append([]string{"--home", home}, strings.Fields(args)...), &out, &errOut)
 		if err == nil || errors.As(err, new(usageError)) || !strings.Contains(err.Error(), want) {

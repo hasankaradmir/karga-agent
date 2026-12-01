@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
@@ -140,6 +141,29 @@ func (s *suite) network(t *testing.T) {
 	must(t, rt.DeleteNetwork(ctx, req.Name))
 	must(t, rt.DeleteNetwork(ctx, req.Name))
 	assertListed(t, rt, release, ports.ObjectNetwork, req.Name, false)
+
+	// A network made on a subnet is listed with it; another one on the same subnet is refused.
+	taken, err := rt.NetworkSubnets(ctx)
+	must(t, err)
+	var subnet netip.Prefix
+	for i := range 256 {
+		p := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 251, byte(i), 0}), 24)
+		if !slices.ContainsFunc(taken, p.Overlaps) {
+			subnet = p
+			break
+		}
+	}
+	sub := ports.NetworkRequest{Name: name("subnet"), Labels: labels("Network", "subnet"), Driver: "bridge", Subnet: subnet.String()}
+	must(t, rt.CreateNetwork(ctx, sub))
+	t.Cleanup(func() { _ = rt.DeleteNetwork(ctx, sub.Name) })
+	if taken, err := rt.NetworkSubnets(ctx); err != nil || !slices.Contains(taken, subnet) {
+		t.Fatalf("subnets: %v %v, want %s among them", taken, err, subnet)
+	}
+	other := ports.NetworkRequest{Name: name("other"), Labels: labels("Network", "other"), Driver: "bridge", Subnet: subnet.String()}
+	if err := rt.CreateNetwork(ctx, other); !errors.Is(err, ports.ErrSubnetTaken) {
+		_ = rt.DeleteNetwork(ctx, other.Name)
+		t.Fatalf("same subnet: want ErrSubnetTaken, got %v", err)
+	}
 }
 
 func (s *suite) volume(t *testing.T) {

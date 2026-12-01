@@ -53,6 +53,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	allowCaps := fs.String("allow-capabilities", "", "comma-separated Linux capabilities packages may add beyond Docker's default set, e.g. NET_ADMIN (ALL: any; each one gives containers power over the host)")
 	grace := fs.Duration("shutdown-grace", 5*time.Minute, "how long running operations may take to finish when the server stops (keep the systemd unit's TimeoutStopSec above it)")
 	edge := fs.String("edge-subnet", envOr("KARGA_EDGE_SUBNET", proxyops.DefaultEdgeSubnet), "address range of the network the gateway reaches release proxies on (IPv4, /16 to /28; it cannot change once proxies use it)")
+	pool := fs.String("release-subnets", envOr("KARGA_RELEASE_SUBNETS", proxyops.DefaultReleaseSubnets), "address range release networks get a /24 of (IPv4, /8 to /24; packages see it as .Host.ReleaseSubnets; networks made before keep theirs)")
 	logFormat := fs.String("log-format", "text", "log format: text or json")
 	logLevel := fs.String("log-level", "info", "lowest level logged: debug, info, warn or error")
 	if err := fs.Parse(args); err != nil {
@@ -72,6 +73,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if err := proxyops.ValidateEdgeSubnet(*edge); err != nil {
+		return err
+	}
+	if err := proxyops.ValidateReleaseSubnets(*pool, *edge); err != nil {
 		return err
 	}
 	redactor := logging.NewRedactor()
@@ -105,7 +109,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if slices.ContainsFunc(caps, func(c string) bool { return strings.EqualFold(c, "ALL") }) {
 		log.Warn("--allow-capabilities ALL: packages may give their containers any capability, power over the host included")
 	}
-	srv, err := bootstrap.New(ctx, bootstrap.Config{Home: cfg.Home, Socket: *socket, Log: log, Redactor: redactor, AllowedCaps: caps, ReconcileInterval: *interval, EdgeSubnet: *edge}, rt)
+	srv, err := bootstrap.New(ctx, bootstrap.Config{Home: cfg.Home, Socket: *socket, Log: log, Redactor: redactor, AllowedCaps: caps, ReconcileInterval: *interval, EdgeSubnet: *edge, ReleaseSubnets: *pool}, rt)
 	if err != nil {
 		return err
 	}

@@ -319,7 +319,12 @@ Services is refused.
   for the host, `internal` (no way out), with traffic between its containers off
   (`enable_icc=false`), so releases stay apart while the host, and so the gateway in its network,
   reaches every address on it. Its range is karga-agent's `--edge-subnet` (`KARGA_EDGE_SUBNET`,
-  default `10.213.0.0/16`); it cannot change while proxies use it. Each release gets a pair of
+  default `10.213.0.0/16`); it cannot change while proxies use it. A release's own networks get a
+  `/24` of `--release-subnets` (`KARGA_RELEASE_SUBNETS`, default `10.214.0.0/16`): the first one no
+  Docker network overlaps, picked and created under one lock, looked for again if another process
+  takes it meanwhile (D51). Packages see the range as `.Host.ReleaseSubnets`: a workload's requests
+  come from its release proxy, whose address is in it, so an application trusts `x-forwarded-for`
+  from that range. Each release gets a pair of
   addresses, given in order from a counter in `$KARGA_HOME/edge.yaml` (an address a release leaves is
   not given again until the counter wraps); a proxy takes the one its predecessor does not hold, so
   a replace alternates between the two, and records it in its `io.karga.edge-ip` label. The gateway

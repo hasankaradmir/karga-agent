@@ -146,6 +146,26 @@ func TestExecuteInstall(t *testing.T) {
 	}
 }
 
+// A release network gets the first /24 of the release subnets that no network of the runtime
+// overlaps (D51): what packages trust as .Host.ReleaseSubnets.
+func TestReleaseNetworkSubnet(t *testing.T) {
+	r := newRequest(t, freePort(t))
+	r.rt.Networks["bridge"] = ports.NetworkRequest{Name: "bridge", Subnet: "172.17.0.0/16"}
+	r.rt.Networks["someone"] = ports.NetworkRequest{Name: "someone", Subnet: "10.214.0.0/24"}
+	if err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.rt.Networks["cache-net"]; n.Subnet != "10.214.1.0/24" {
+		t.Fatalf("subnet: %q", n.Subnet)
+	}
+	// A pool with no room left fails, saying so.
+	full := newRequest(t, freePort(t))
+	full.rt.Networks["all"] = ports.NetworkRequest{Name: "all", Subnet: "10.214.0.0/16"}
+	if err := full.run(); err == nil || !strings.Contains(err.Error(), "no free /24 left in the release subnets 10.214.0.0/16") {
+		t.Fatalf("full pool: %v", err)
+	}
+}
+
 func TestExecuteImageFailureCreatesNothing(t *testing.T) {
 	r := newRequest(t, freePort(t))
 	rt := r.rt

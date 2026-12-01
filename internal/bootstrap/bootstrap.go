@@ -52,6 +52,9 @@ type Config struct {
 	// EdgeSubnet is the address range of the network the gateway reaches release proxies on
 	// (empty: proxyops.DefaultEdgeSubnet).
 	EdgeSubnet string
+	// ReleaseSubnets is the address range release networks get their /24 from (D51; empty:
+	// proxyops.DefaultReleaseSubnets).
+	ReleaseSubnets string
 }
 
 // DefaultReconcileInterval is how often every release is looked at besides runtime events.
@@ -102,7 +105,7 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		redact, mask = cfg.Redactor.Add, cfg.Redactor.Redact
 	}
 	// The composition root: Envoy runs the proxies, the host's network runs probes and port tests.
-	host := &proxyops.Host{Proxies: envoy.Proxies{}, Net: hostnet.Net{}, EdgeSubnet: cfg.EdgeSubnet}
+	host := &proxyops.Host{Proxies: envoy.Proxies{}, Net: hostnet.Net{}, EdgeSubnet: cfg.EdgeSubnet, ReleaseSubnets: cfg.ReleaseSubnets}
 	// The queue comes first: the service tells it what changed, the loop takes from it.
 	q := reconciler.NewQueue(0)
 	notify := q.Notify

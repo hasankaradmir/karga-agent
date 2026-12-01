@@ -113,6 +113,8 @@ func wrap(err error, what string) error {
 	}
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "overlaps with other one"): // Docker's "Pool overlaps with other one on this address space"
+		return fmt.Errorf("%s: %w: %w", what, err, ports.ErrSubnetTaken)
 	case strings.Contains(msg, "permission denied"):
 		return fmt.Errorf("%s: %w: %w", what, err, ports.ErrPermission)
 	case client.IsErrConnectionFailed(err):
@@ -188,6 +190,25 @@ func (r *Runtime) CreateNetwork(ctx context.Context, req ports.NetworkRequest) e
 	}
 	_, err := r.c.NetworkCreate(ctx, req.Name, opts)
 	return wrap(err, "create network "+req.Name)
+}
+
+// NetworkSubnets implements ports.Runtime.
+func (r *Runtime) NetworkSubnets(ctx context.Context) ([]netip.Prefix, error) {
+	ctx, cancel := bounded(ctx, callTimeout)
+	defer cancel()
+	res, err := r.c.NetworkList(ctx, client.NetworkListOptions{})
+	if err != nil {
+		return nil, wrap(err, "list networks")
+	}
+	var out []netip.Prefix
+	for _, n := range res.Items {
+		for _, c := range n.IPAM.Config {
+			if c.Subnet.IsValid() {
+				out = append(out, c.Subnet)
+			}
+		}
+	}
+	return out, nil
 }
 
 // DeleteNetwork implements ports.Runtime.

@@ -186,6 +186,45 @@ func TestReconcileBacksOffAndGivesUp(t *testing.T) {
 	}
 }
 
+// The backoff of a missing resource is its own: a proxy removed right after the workload was
+// recreated is recreated at once, and only the workload removed again and again is given up on,
+// by name.
+func TestReconcileBacksOffPerMissingResource(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	must[*Result](t)(e.install("service.enabled=true")) // a Service: the release has a proxy too
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	e.svc.Now = func() time.Time { return now }
+	remove := func(base string) {
+		t.Helper()
+		if err := e.rt.DeleteWorkload(ctx, e.rt.Name(base)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove("cache-redis")
+	if res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false)); !strings.Contains(actionsOf(res), "create:Workload/redis:done") {
+		t.Fatalf("workload: %s", actionsOf(res))
+	}
+	now = now.Add(15 * time.Second)
+	remove("cache-karga-proxy")
+	if res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false)); !strings.Contains(actionsOf(res), "create:Proxy/proxy:done") {
+		t.Fatalf("proxy right after the workload: %s", actionsOf(res))
+	}
+	var res *ReconcileResult
+	for range 20 {
+		now = now.Add(15 * time.Second)
+		if e.rt.Name("cache-redis") != "cache-redis" {
+			remove("cache-redis")
+		}
+		if res = must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false)); len(res.GaveUp) > 0 {
+			break
+		}
+	}
+	if why := res.GaveUp["Workload/redis"]; !strings.Contains(why, "gone or stopped again within 10m0s of its last repair") || len(res.GaveUp) != 1 {
+		t.Fatalf("gave up on: %+v", res.GaveUp)
+	}
+}
+
 // A failed repair says when it may run again, so a loop without new events comes back.
 func TestNextRepair(t *testing.T) {
 	e := newEnv(t)
@@ -295,7 +334,7 @@ func TestReconcileBacksOffACrashLoop(t *testing.T) {
 		now = now.Add(15 * time.Second)
 	}
 	res := must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
-	if !strings.Contains(res.GaveUp["Workload/redis"], "failed again within 10m0s of its last repair") || starts > 6 {
+	if !strings.Contains(res.GaveUp["Workload/redis"], "gone or stopped again within 10m0s of its last repair") || starts > 6 {
 		t.Fatalf("after %d starts: %+v", starts, res)
 	}
 	// Up for longer than the window, a later failure is repaired at once again.
