@@ -20,7 +20,7 @@ import (
 var (
 	ErrNotFound      = errors.New("not found")
 	ErrConflict      = fault.ErrConflict
-	ErrPortInUse     = errors.New("port already in use")
+	ErrPortInUse     = fault.ErrPortInUse
 	ErrImageNotFound = errors.New("image not found")
 	ErrUnavailable   = errors.New("runtime unavailable")
 	ErrPermission    = errors.New("permission denied")

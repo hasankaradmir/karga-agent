@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -35,17 +34,17 @@ func (g *Gateway) Check(ctx context.Context, rel string, rs []resource.Resource)
 		}
 		for _, e := range s.Expose {
 			where := fmt.Sprintf("%s %q: expose %s on listener %s", resource.KindService, r.Metadata.Name, e.Port, e.Listener)
-			l, ok := gateway.ListenerOf(settings, e.Listener)
+			l, ok := gatewaydomain.ListenerOf(settings, e.Listener)
 			if !ok {
 				errs = append(errs, fmt.Errorf("%s: no such gateway listener; the host's administrator adds it to the gateway document ('karga gateway edit': listeners: - {name: %s, port: <port>, protocol: tcp|http|https})", where, e.Listener))
 				continue
 			}
-			if err := protocolError(where, l, e); err != nil {
+			if err := gatewaydomain.ProtocolError(where, l, e); err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			errs = append(errs, held.conflicts(where, l, e, rel)...)
-			if !held.inUse[l.Name] && !tested[l.Name] {
+			errs = append(errs, held.Conflicts(where, l, e, rel)...)
+			if !held.InUse(l.Name) && !tested[l.Name] {
 				tested[l.Name] = true
 				e, w := g.portFree(where, settings, l)
 				errs, warnings = append(errs, e...), append(warnings, w...)
@@ -55,70 +54,20 @@ func (g *Gateway) Check(ctx context.Context, rel string, rs []resource.Resource)
 	return warnings, errors.Join(errs...)
 }
 
-type owner struct{ release, service string }
-
-// claims is what the releases other than one hold on the gateway.
-type claims struct {
-	tcp    map[string]owner  // listener -> owner
-	routes map[string]owner  // listener host+path -> owner
-	certs  map[string]string // https host -> release/secret
-	inUse  map[string]bool   // listeners the gateway serves already (that release's too)
-}
-
-func claimsOf(targets []Target, rel string) claims {
-	c := claims{tcp: map[string]owner{}, routes: map[string]owner{}, certs: map[string]string{}, inUse: map[string]bool{}}
+// claimsOf is what the releases other than rel hold on the gateway, of targets' routes.
+func claimsOf(targets []Target, rel string) gatewaydomain.Claims {
+	var held []gatewaydomain.Claim
 	for _, t := range targets {
 		for _, r := range t.Routes {
-			c.inUse[r.Listener] = true
-			if t.Release == rel {
-				continue
-			}
-			o := owner{t.Release, r.Service}
-			if r.Host == "" {
-				c.tcp[r.Listener] = o
-			} else {
-				c.routes[r.Listener+" "+r.key()] = o
-			}
-			if r.TLSSecret != "" {
-				c.certs[r.Host] = t.Release + "/" + r.TLSSecret
-			}
+			held = append(held, gatewaydomain.Claim{Release: t.Release, Service: r.Service, Listener: r.Listener,
+				Host: r.Host, Route: r.key(), TLSSecret: r.TLSSecret})
 		}
 	}
-	return c
-}
-
-// protocolError refuses an exposure listener l's protocol cannot serve.
-func protocolError(where string, l gateway.Listener, e resource.Exposure) error {
-	switch {
-	case l.Protocol == gateway.ProtocolTCP && e.Host != "":
-		return fmt.Errorf("%s: %s is a tcp listener and takes no host, path or tls", where, l.Name)
-	case l.Protocol != gateway.ProtocolTCP && e.Host == "":
-		return fmt.Errorf("%s: %s is an %s listener and needs a host", where, l.Name, l.Protocol)
-	case l.Protocol == gateway.ProtocolHTTPS && e.TLS == nil:
-		return fmt.Errorf("%s: %s is an https listener and needs tls.secret", where, l.Name)
-	case l.Protocol == gateway.ProtocolHTTP && e.TLS != nil:
-		return fmt.Errorf("%s: %s is a plain http listener; use an https listener for tls", where, l.Name)
-	}
-	return nil
-}
-
-// conflicts are the claims of other releases exposure e of release rel collides with.
-func (c claims) conflicts(where string, l gateway.Listener, e resource.Exposure, rel string) []error {
-	var errs []error
-	if o, taken := c.tcp[l.Name]; taken {
-		errs = append(errs, fmt.Errorf("%s: the listener is used by %s/%s: %w", where, o.release, o.service, ports.ErrPortInUse))
-	}
-	if o, taken := c.routes[l.Name+" "+e.RouteKey()]; taken && e.Host != "" {
-		errs = append(errs, fmt.Errorf("%s: %s%s is already routed to %s/%s: %w", where, e.Host, e.Path, o.release, o.service, ports.ErrPortInUse))
-	}
-	if e.TLS != nil && c.certs[e.Host] != "" && c.certs[e.Host] != rel+"/"+e.TLS.Secret {
-		errs = append(errs, fmt.Errorf("%s: %s already serves HTTPS for %s with another certificate: %w", where, strings.SplitN(c.certs[e.Host], "/", 2)[0], e.Host, ports.ErrPortInUse))
-	}
-	return errs
+	return gatewaydomain.ClaimsOf(held, rel)
 }
 
 // portFree binds listener l's port once on each address, to see that no other process holds it.
-func (g *Gateway) portFree(where string, settings gateway.Settings, l gateway.Listener) (errs []error, warnings []string) {
+func (g *Gateway) portFree(where string, settings gatewaydomain.Settings, l gatewaydomain.Listener) (errs []error, warnings []string) {
 	for _, ip := range settings.Listen {
 		switch taken, err := g.platform.Probe.PortTaken("tcp", ip, l.Port); {
 		case taken:

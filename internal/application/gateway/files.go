@@ -7,7 +7,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -89,7 +89,7 @@ func (g *Gateway) readableCerts(t Target) error {
 }
 
 // ReadSettings returns the settings the gateway runs on.
-func ReadSettings(s ports.GatewaySettings) (gateway.Settings, error) {
+func ReadSettings(s ports.GatewaySettings) (gatewaydomain.Settings, error) {
 	settings, _, err := s.Settings(0)
 	return settings, err
 }

@@ -115,13 +115,14 @@ internal/application/platform   what they share of the machine: the proxies' con
 internal/domain/release         releases, revisions, operations, their lifecycle rules, runtime names and
                                 the repair policy (RepairHistory: backoff, giving up)
 internal/domain/gateway         the gateway settings: document, validation, listener limits, what a
-                                change is and which addresses it opens to other machines
+                                change is and which addresses it opens to other machines; who may claim a
+                                listener, host and path or certificate (Claims), protocol fit
 internal/domain/addressing      the address pools' rules: edge and release subnets, the free /24, the
                                 pair of edge addresses a release proxy gets (PickPair)
 internal/domain/health          the rules of karga's tcp/http health checks: interval, start period,
                                 retries, when failures make a workload unhealthy (health.Tracker)
-internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid,
-                                ports.ErrConflict is fault.ErrConflict)
+internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid;
+                                so are ErrConflict and ErrPortInUse)
 internal/domain/mounts          what a volume operation acts on: the workloads mounting a volume, what
                                 a backup or restore stops and starts again (dependsOn order)
 internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,

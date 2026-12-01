@@ -10,7 +10,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -40,7 +40,7 @@ type use struct {
 // address. A listener nobody uses is not opened. Conflicts are refused by Check; if one slips
 // through anyway (two releases applied at once) the first release in name order wins. A host
 // served on an https listener also gets a redirect on the http listeners of port 80.
-func buildConfig(settings gateway.Settings, targets []Target, mountPath string) ports.ProxyConfig {
+func buildConfig(settings gatewaydomain.Settings, targets []Target, mountPath string) ports.ProxyConfig {
 	var cfg ports.ProxyConfig
 	uses := map[string]*use{}
 	for _, t := range targets {
@@ -48,7 +48,7 @@ func buildConfig(settings gateway.Settings, targets []Target, mountPath string) 
 			cfg.Clusters = append(cfg.Clusters, ports.ProxyCluster{Name: Cluster(t.Release, p.Service, p.Port), Host: t.IP, Port: p.Port})
 		}
 		for _, r := range t.Routes {
-			l, ok := gateway.ListenerOf(settings, r.Listener)
+			l, ok := gatewaydomain.ListenerOf(settings, r.Listener)
 			if _, published := t.upstream(r.Service, r.Port); !ok || !published {
 				continue
 			}
@@ -59,7 +59,7 @@ func buildConfig(settings gateway.Settings, targets []Target, mountPath string) 
 			}
 			cluster := Cluster(t.Release, r.Service, r.Port)
 			switch {
-			case l.Protocol == gateway.ProtocolTCP:
+			case l.Protocol == gatewaydomain.ProtocolTCP:
 				if u.tcp == "" {
 					u.tcp = cluster
 					if l.ProxyProtocol != "" {
@@ -71,7 +71,7 @@ func buildConfig(settings gateway.Settings, targets []Target, mountPath string) 
 			case !u.seen[r.key()]:
 				u.seen[r.key()] = true
 				u.routes = append(u.routes, ports.ProxyRoute{Host: r.Host, Path: r.Path, Exact: r.PathType == resource.PathExact, To: r.To, Cluster: cluster})
-				if _, ok := u.certs[r.Host]; l.Protocol == gateway.ProtocolHTTPS && !ok {
+				if _, ok := u.certs[r.Host]; l.Protocol == gatewaydomain.ProtocolHTTPS && !ok {
 					n := mountPath + "/certs/" + certName(t.Release, l.Name, r.Host, r.CertDir)
 					u.certs[r.Host] = ports.ProxyCert{Chain: n + ".crt", Key: n + ".key"}
 				}
@@ -81,7 +81,7 @@ func buildConfig(settings gateway.Settings, targets []Target, mountPath string) 
 	for _, l := range settings.Listeners {
 		u := uses[l.Name]
 		var redirects map[string]int
-		if l.Protocol == gateway.ProtocolHTTP && l.RedirectHTTPS {
+		if l.Protocol == gatewaydomain.ProtocolHTTP && l.RedirectHTTPS {
 			redirects = redirectHosts(settings, uses, u)
 		}
 		if u == nil && len(redirects) == 0 {
@@ -89,13 +89,13 @@ func buildConfig(settings gateway.Settings, targets []Target, mountPath string) 
 		}
 		lim, _ := l.Limits() // validated when the settings were written
 		for _, ip := range settings.Listen {
-			if l.Protocol == gateway.ProtocolTCP {
+			if l.Protocol == gatewaydomain.ProtocolTCP {
 				cfg.TCP = append(cfg.TCP, ports.ProxyTCPListener{Address: ip, Port: l.Port, Cluster: u.tcp, IdleTimeout: lim.IdleTimeout})
 			} else {
 				hl := ports.ProxyHTTPListener{Address: ip, Port: l.Port, Redirects: redirects, Limits: ports.ProxyHTTPLimits(lim)}
 				if u != nil {
 					hl.Routes = u.routes
-					if l.Protocol == gateway.ProtocolHTTPS {
+					if l.Protocol == gatewaydomain.ProtocolHTTPS {
 						hl.Certs = u.certs
 					}
 				}
@@ -108,11 +108,11 @@ func buildConfig(settings gateway.Settings, targets []Target, mountPath string) 
 
 // redirectHosts returns the hosts served on an https listener but not on the http listener u, each
 // with the port of the (first) https listener serving it, for u's redirects to HTTPS.
-func redirectHosts(s gateway.Settings, uses map[string]*use, u *use) map[string]int {
+func redirectHosts(s gatewaydomain.Settings, uses map[string]*use, u *use) map[string]int {
 	var hosts map[string]int
 	for _, l := range s.Listeners {
 		su := uses[l.Name]
-		if l.Protocol != gateway.ProtocolHTTPS || su == nil {
+		if l.Protocol != gatewaydomain.ProtocolHTTPS || su == nil {
 			continue
 		}
 		for _, h := range slices.Sorted(maps.Keys(su.certs)) {
@@ -130,7 +130,7 @@ func redirectHosts(s gateway.Settings, uses map[string]*use, u *use) map[string]
 
 // Want is what the gateway must route to for the given targets to be served: cluster -> endpoint,
 // for the clusters its listeners use (a tcp listener with a PROXY header has a cluster of its own).
-func Want(settings gateway.Settings, targets []Target, keep func(Target) bool) map[string]string {
+func Want(settings gatewaydomain.Settings, targets []Target, keep func(Target) bool) map[string]string {
 	var kept []Target
 	for _, t := range targets {
 		if keep(t) {

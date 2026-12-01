@@ -21,7 +21,7 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
-	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -267,7 +267,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 	if err != nil {
 		return nil, err
 	}
-	// The host has one gateway. Another KARGA_HOME's is never replaced nor removed: two servers
+	// The machine has one gateway. Another KARGA_HOME's is never replaced nor removed: two servers
 	// would replace each other's for ever (one karga-agent per host).
 	for _, o := range gws {
 		if strings.HasPrefix(o.Labels[labelSource], dir+" ") {
@@ -342,7 +342,7 @@ func (g *Gateway) targetsOf(ctx context.Context, self string) ([]Target, error) 
 
 // writeConfig writes the gateway's configuration and certificates into dir. Certificates go first:
 // a listener referencing a missing file would be rejected.
-func (g *Gateway) writeConfig(ctx context.Context, dir string, settings gateway.Settings, targets []Target) error {
+func (g *Gateway) writeConfig(ctx context.Context, dir string, settings gatewaydomain.Settings, targets []Target) error {
 	if err := g.files.Gateway.MakeDir(dir); err != nil {
 		return err
 	}
@@ -373,7 +373,7 @@ func (g *Gateway) create(ctx context.Context, want ports.WorkloadRequest) error 
 // gateway binds the same ports (SO_REUSEPORT) and takes traffic once it routes; the old one stops
 // accepting, its connections finish, and it goes. A new gateway (not have) that does not get ready
 // is removed.
-func (g *Gateway) handOver(ctx context.Context, settings gateway.Settings, targets []Target, name string, have bool, old []string) error {
+func (g *Gateway) handOver(ctx context.Context, settings gatewaydomain.Settings, targets []Target, name string, have bool, old []string) error {
 	rt := g.rt
 	all := Want(settings, targets, func(t Target) bool { return len(t.Routes) > 0 })
 	if err := g.platform.Proxies.WaitReady(ctx, g.adminDir(name), all, platform.ProxyReadyTimeout); err != nil {
@@ -487,7 +487,7 @@ func (g *Gateway) Routes(ctx context.Context) ([]Exposed, error) {
 	for _, t := range targets {
 		for _, r := range t.Routes {
 			up, ok := t.upstream(r.Service, r.Port)
-			l, defined := gateway.ListenerOf(settings, r.Listener)
+			l, defined := gatewaydomain.ListenerOf(settings, r.Listener)
 			if !ok || !defined {
 				continue
 			}
