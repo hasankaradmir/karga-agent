@@ -310,7 +310,7 @@ func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 	switch s := c.Resource.Spec.(type) {
 	case *resource.NetworkSpec:
 		err = ownedOK(r.owned, ports.ObjectNetwork, name,
-			r.rt.CreateNetwork(ctx, ports.NetworkRequest{Name: name, Labels: lbl, Driver: s.Driver, Internal: s.Internal}))
+			r.e.createNetwork(ctx, r.rt, ports.NetworkRequest{Name: name, Labels: lbl, Driver: s.Driver, Internal: s.Internal}))
 	case *resource.VolumeSpec:
 		err = ownedOK(r.owned, ports.ObjectVolume, name, r.rt.CreateVolume(ctx, VolumeRequest(r.req.Release, r.req.Revision, c.Name, s)))
 	case *resource.WorkloadSpec:

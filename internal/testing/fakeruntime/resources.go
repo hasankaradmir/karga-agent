@@ -3,6 +3,7 @@ package fakeruntime
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -64,12 +65,35 @@ func (r *Runtime) CreateNetwork(_ context.Context, req ports.NetworkRequest) err
 	if _, ok := r.Networks[req.Name]; ok {
 		return fmt.Errorf("network %s: %w", req.Name, ports.ErrConflict)
 	}
+	if p, err := netip.ParsePrefix(req.Subnet); err == nil {
+		for _, n := range r.Networks {
+			if q, err := netip.ParsePrefix(n.Subnet); err == nil && q.Overlaps(p) {
+				return fmt.Errorf("network %s: %s: %w", req.Name, req.Subnet, ports.ErrSubnetTaken)
+			}
+		}
+	}
 	req.Labels = ports.WithHome(r.Home, req.Labels)
 	r.Networks[req.Name] = req
 	return nil
 }
 
 // DeleteNetwork implements ports.Runtime.
+// NetworkSubnets implements ports.Runtime: the subnets the networks were created with.
+func (r *Runtime) NetworkSubnets(_ context.Context) ([]netip.Prefix, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.call("NetworkSubnets", ""); err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
+	for _, n := range r.Networks {
+		if p, err := netip.ParsePrefix(n.Subnet); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (r *Runtime) DeleteNetwork(_ context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -43,6 +43,7 @@ func (s *core) render(ctx context.Context, name, path string, archive []byte, op
 		return deployInput{}, invalid{err}
 	}
 	opts.ReleaseName, opts.Revision = name, revision
+	opts.Host = packages.Host{ReleaseSubnets: s.env.ReleaseSubnets()}
 	m, err := packages.Render(p, opts)
 	if err != nil {
 		return deployInput{}, invalid{err}

@@ -54,7 +54,10 @@ $ journalctl -u karga-agent -f          # karga-agent's log, one line per operat
   operations may take to finish on stop; keep the unit's `TimeoutStopSec` above it), `--edge-subnet`
   (or `KARGA_EDGE_SUBNET`; default `10.213.0.0/16`: the range of the `karga-edge` network the
   gateway reaches release proxies on; pick one no other network of the host uses; it cannot change
-  while proxies use it), `--log-format` (`text`, the default, or `json`), `--log-level` (`debug`,
+  while proxies use it), `--release-subnets` (or `KARGA_RELEASE_SUBNETS`; default `10.214.0.0/16`:
+  the range release networks get a `/24` of, so a package can trust its release proxy's address,
+  `.Host.ReleaseSubnets` in templates; apart from the edge subnet; networks made before keep their
+  range until they are made again), `--log-format` (`text`, the default, or `json`), `--log-level` (`debug`,
   `info`, the default, `warn` or `error`). It logs to stderr (the journal), with every
   secret value it knows masked: each operation's start and its end with status and duration (a
   failed one at `warn`, with its error: `journalctl -u karga-agent -p warning` finds them). It
