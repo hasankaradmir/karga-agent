@@ -139,10 +139,14 @@ func (s *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress fu
 			if err != nil {
 				return nil, err
 			}
+			var missing []string
 			for _, p := range hidden {
 				if !hasValue(given, p) {
-					return nil, fmt.Errorf("%s is writeOnly and was not stored; pass it again with --set %s=<value>", strings.Join(p, "."), strings.Join(p, "."))
+					missing = append(missing, strings.Join(p, "."))
 				}
+			}
+			if err := missingWriteOnly(missing); err != nil {
+				return nil, err
 			}
 		}
 		opts.Values.Base = dropValues(cur.Values, hidden)
@@ -297,4 +301,18 @@ func (s *Lifecycle) uninstall(ctx context.Context, rt ports.Runtime, rel release
 		}
 		return st.SaveRelease(bg, rel)
 	})
+}
+
+// missingWriteOnly says which writeOnly values --reuse-values could not bring back, all at once.
+func missingWriteOnly(paths []string) error {
+	switch len(paths) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("%w: %s is writeOnly and was not stored; pass it again (--set %s=<value>, or -f with a values file kept out of git)",
+			ports.ErrInvalid, paths[0], paths[0])
+	}
+	list := strings.Join(paths[:len(paths)-1], ", ") + " and " + paths[len(paths)-1]
+	return fmt.Errorf("%w: %s are writeOnly and were not stored; pass them again (--set, or -f with a values file kept out of git)",
+		ports.ErrInvalid, list)
 }
