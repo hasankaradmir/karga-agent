@@ -88,6 +88,8 @@ internal/application/releases   the release service, built once by New(Deps): it
                                 revision), revisions (what is recorded: steps, outcomes, history) and
                                 secretFiles (digests, Secret files, the redactor); it builds Volumes
                                 and Gateway
+internal/application/secrets    secret material: keyed digests, the Secret values a revision wrote and
+                                their restore, the log redactor, masked operations and writeOnly values
 internal/application/journal    operations as recorded (begin, finish), per-release locks and the
                                 gateway lock order, the actor and agent of a request
 internal/application/volumes    volume backup, restore, restore points, their resume

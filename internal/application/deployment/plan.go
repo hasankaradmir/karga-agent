@@ -1,9 +1,6 @@
 package deployment
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -13,17 +10,8 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
-// Digest is "hmac-sha256:<hex>" of data under the digest key, or "sha256:<hex>" without one (tests;
-// karga-agent always sets the key from $KARGA_HOME/state.key before it plans).
-func (e *Env) Digest(data []byte) string {
-	if len(e.key) > 0 {
-		m := hmac.New(sha256.New, e.key)
-		m.Write(data)
-		return "hmac-sha256:" + hex.EncodeToString(m.Sum(nil))
-	}
-	sum := sha256.Sum256(data)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
+// Digest is the keyed digest of data (Secrets.Digest).
+func (e *Env) Digest(data []byte) string { return e.secrets.Digest(data) }
 
 // Diff compares the desired manifest with what is applied (planning.Make) and refuses what this host
 // cannot run. strategy overrides the workloads' updateStrategy when not empty.

@@ -1,4 +1,4 @@
-package releases
+package secrets
 
 import (
 	"context"
@@ -15,7 +15,7 @@ func TestOperationsRecordNoSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := maskingStore{inner, func(v string) string { return strings.ReplaceAll(v, "hunter2", "<redacted>") }}
+	s := Masking(inner, func(v string) string { return strings.ReplaceAll(v, "hunter2", "<redacted>") })
 	ctx := context.Background()
 	operation := release.Operation{Release: "db", Type: release.OpInstall, Revision: 1, Status: release.OperationRunning, StartedAt: time.Now()}
 	id, err := s.BeginOperation(ctx, operation, nil)

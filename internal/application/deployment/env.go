@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
+
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
@@ -19,13 +21,12 @@ import (
 )
 
 // Env is what deployments need from where they run: the host's proxies, network and runtime
-// support, the state home, and the key of the digests of secret material. karga-agent makes one
-// per state home; nothing in it changes after NewEnv.
+// support, the state home, and the keeper of secret material. karga-agent makes one per state
+// home; nothing in it changes after NewEnv.
 type Env struct {
 	host        *proxyops.Host
-	key         []byte
+	secrets     Secrets
 	files       ports.Files
-	redact      func(string)
 	allowedCaps []string
 	poll, every time.Duration
 	log         *slog.Logger
@@ -36,11 +37,9 @@ type EnvConfig struct {
 	// Files keeps the revisions' Config and Secret files and the proxies' directories (nil: none,
 	// for tests that write no files).
 	Files ports.Files
-	// DigestKey keys the digests of secret material: without it a weak secret could be guessed
-	// offline from the state. It comes from $KARGA_HOME/state.key.
-	DigestKey []byte
-	// Redact receives every secret value before anything is logged (nil: none).
-	Redact func(string)
+	// Secrets keys the digests of secret material and learns every Secret value before anything is
+	// written or logged (nil: unkeyed digests and no redactor, for tests).
+	Secrets Secrets
 	// AllowedCaps are the capabilities beyond resource.DefaultCaps workloads may add.
 	AllowedCaps []string
 	// PollInterval is how often a wait checks workload status (default 500ms); WaitEvery how often a
@@ -50,12 +49,20 @@ type EnvConfig struct {
 	Log *slog.Logger
 }
 
+// Secrets is what deployments need of the keeper of secret material (secrets.Keeper).
+type Secrets interface {
+	// Digest is the keyed digest of data.
+	Digest(data []byte) string
+	// Register gives the log redactor every Secret value of resources.
+	Register(resources []resource.Resource)
+}
+
 // NewEnv returns the deployment environment of host.
 func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
-	if c.Redact == nil {
-		c.Redact = func(string) {}
+	if c.Secrets == nil {
+		c.Secrets = secrets.New(secrets.Config{})
 	}
-	return &Env{host: host, key: c.DigestKey, files: c.Files, redact: c.Redact, allowedCaps: c.AllowedCaps,
+	return &Env{host: host, secrets: c.Secrets, files: c.Files, allowedCaps: c.AllowedCaps,
 		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
 }
 
@@ -80,13 +87,7 @@ func or(d, def time.Duration) time.Duration {
 // Materialize writes rs's Configs and Secrets for revision of rel (ports.ReleaseFiles), after giving
 // every secret value to the log redactor.
 func (e *Env) Materialize(rel string, revision int, rs []resource.Resource) (map[planning.Key]string, error) {
-	for _, r := range rs {
-		if s, ok := r.Spec.(*resource.SecretSpec); ok {
-			for _, v := range s.Values {
-				e.redact(v)
-			}
-		}
-	}
+	e.secrets.Register(rs)
 	return e.files.Releases.Materialize(rel, revision, rs)
 }
 

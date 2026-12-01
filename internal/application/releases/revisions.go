@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
+
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
@@ -17,7 +19,7 @@ import (
 // a revision, and the history it prunes.
 type revisions struct {
 	journal      *journal.Journal
-	secrets      *secretFiles
+	secrets      *secrets.Keeper
 	runtime      ports.Runtime
 	releaseFiles ports.ReleaseFiles
 	volumeFiles  ports.VolumeFiles
@@ -43,7 +45,7 @@ func (rv *revisions) sameAsCurrent(ctx context.Context, existing *release.Releas
 	if err != nil {
 		return false, err
 	}
-	valuesDigest, _, err := rv.secrets.digestJSON(input.Values)
+	valuesDigest, _, err := rv.secrets.DigestJSON(input.Values)
 	if err != nil {
 		return false, err
 	}

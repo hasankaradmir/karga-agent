@@ -1,4 +1,4 @@
-package releases
+package secrets
 
 import (
 	"strconv"
@@ -9,8 +9,9 @@ import (
 // Stored values keep writeOnly values masked (packages.MaskValues); for --reuse-values these
 // helpers find and drop the masked ones. A path step into a list is the element's index.
 
-// redactedPaths lists the paths of m whose value is packages.Redacted, i.e. values masked when stored.
-func redactedPaths(m map[string]any) [][]string {
+// MaskedPaths lists the paths of m whose value is packages.Redacted: the writeOnly values, masked
+// when stored.
+func MaskedPaths(m map[string]any) [][]string {
 	var out [][]string
 	var walk func(v any, path []string)
 	walk = func(v any, path []string) {
@@ -33,9 +34,9 @@ func redactedPaths(m map[string]any) [][]string {
 	return out
 }
 
-// dropValues returns a copy of m without the given paths. A value dropped from a list becomes nil,
+// DropValues returns a copy of m without the given paths. A value dropped from a list becomes nil,
 // so the other elements keep their indexes.
-func dropValues(m map[string]any, paths [][]string) map[string]any {
+func DropValues(m map[string]any, paths [][]string) map[string]any {
 	out, _ := copyValues(m).(map[string]any)
 	for _, p := range paths {
 		if len(p) == 0 {
@@ -53,8 +54,8 @@ func dropValues(m map[string]any, paths [][]string) map[string]any {
 	return out
 }
 
-// hasValue reports whether m has a non-nil value at path.
-func hasValue(m map[string]any, path []string) bool { return at(m, path) != nil }
+// HasValue reports whether m has a non-nil value at path.
+func HasValue(m map[string]any, path []string) bool { return at(m, path) != nil }
 
 // at returns the value of v at path (nil if there is none); a step into a list is an index.
 func at(v any, path []string) any {
