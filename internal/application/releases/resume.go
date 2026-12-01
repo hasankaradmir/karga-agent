@@ -7,13 +7,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
 // ResumeOperation is the type of the operation that finishes one karga-agent left running when it stopped.
-const ResumeOperation = release.OpResume
+const ResumeOperation = deploying.ResumeOperation
 
 // resumeRetry is the first pause before an operation is resumed again when the runtime is
 // unavailable; it doubles up to resumeRetryMax.
@@ -192,7 +193,7 @@ func (rc *Recovery) redeploy(ctx context.Context, current release.Release, opera
 		current.Status = release.StatusBefore(current, history, rev.Number)
 	}
 	p := pkgOf(rev)
-	_, err = rc.deployer.Deploy(ctx, Input{
+	_, err = rc.deployer.Deploy(ctx, deploying.Input{
 		// The request's own choices: a volume it was not allowed to delete is not deleted now either.
 		CommonOptions: CommonOptions{DeleteVolumes: operation.Options.DeleteVolumes, Timeout: operation.Options.Timeout, Force: true,
 			HistoryMax: operation.Options.HistoryMax},

@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
@@ -28,23 +29,7 @@ var (
 )
 
 // DefaultHistoryMax is how many revisions are kept per release unless a request says otherwise (D13).
-const DefaultHistoryMax = 10
-
-// historyMax is the number of revisions a request keeps (0: all).
-func historyMax(n *int) int {
-	if n == nil {
-		return DefaultHistoryMax
-	}
-	return *n
-}
-
-// invalid marks an error as the caller's (a package that does not render, values that do not
-// validate): it is ports.ErrInvalid. The message is unchanged.
-type invalid struct{ error }
-
-func (e invalid) Unwrap() error { return e.error }
-
-func (invalid) Is(target error) bool { return target == ports.ErrInvalid }
+const DefaultHistoryMax = deploying.DefaultHistoryMax
 
 // Service is the release service: its use cases, built once by New over the same journal and
 // deployment steps; nothing outside the package reaches what they share.
@@ -72,17 +57,17 @@ type Service struct {
 // Lifecycle changes releases: install, upgrade, rollback and uninstall.
 type Lifecycle struct {
 	journal   *journal.Journal
-	planner   *Planner
-	deployer  *Deployer
-	revisions *Revisions
+	planner   *deploying.Planner
+	deployer  *deploying.Deployer
+	revisions *deploying.Revisions
 	secrets   *secrets.Keeper
 }
 
 // Repairs brings releases back to their current revision and pauses their repairs.
 type Repairs struct {
 	journal   *journal.Journal
-	planner   *Planner
-	revisions *Revisions
+	planner   *deploying.Planner
+	revisions *deploying.Revisions
 	secrets   *secrets.Keeper
 	repairs   *release.RepairHistory
 	runtime   ports.Runtime
@@ -94,8 +79,8 @@ type Repairs struct {
 // restores and backups through volumes.
 type Recovery struct {
 	journal   *journal.Journal
-	deployer  *Deployer
-	revisions *Revisions
+	deployer  *deploying.Deployer
+	revisions *deploying.Revisions
 	secrets   *secrets.Keeper
 	runtime   ports.Runtime
 	volumes   *volumes.Service
@@ -104,7 +89,7 @@ type Recovery struct {
 // Reads reads releases; it changes nothing.
 type Reads struct {
 	journal      *journal.Journal
-	revisions    *Revisions
+	revisions    *deploying.Revisions
 	repairs      *release.RepairHistory
 	runtime      ports.Runtime
 	env          *deployment.Env
@@ -170,9 +155,9 @@ func New(deps Deps) (*Service, error) {
 	repairs := &release.RepairHistory{}
 	keeper := secrets.New(secrets.Config{Key: key, Store: deps.Store, ReleaseFiles: deps.Files.Releases, Redact: deps.Redact, Log: deps.Log})
 	env := deployment.NewEnv(deps.Host, deployment.EnvConfig{Files: deps.Files, Secrets: keeper, AllowedCaps: deps.AllowedCaps, Log: deps.Log})
-	plans := &Planner{journal: j, env: env}
-	history := &Revisions{journal: j, secrets: keeper, runtime: deps.Runtime, releaseFiles: deps.Files.Releases, volumeFiles: deps.Files.Volumes}
-	deploys := &Deployer{journal: j, planner: plans, revisions: history, secrets: keeper, repairs: repairs, runtime: deps.Runtime, env: env, volumeFiles: deps.Files.Volumes, notify: deps.Notify}
+	steps := deploying.New(deploying.Deps{Journal: j, Env: env, Runtime: deps.Runtime, Secrets: keeper, Repairs: repairs,
+		ReleaseFiles: deps.Files.Releases, VolumeFiles: deps.Files.Volumes, Notify: deps.Notify})
+	plans, history, deploys := steps.Planner, steps.Revisions, steps.Deployer
 	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: keeper}
 	volumeList := volumes.New(volumes.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Files: deps.Files.Volumes, Redact: deps.Redact, Secrets: keeper})
 	return &Service{

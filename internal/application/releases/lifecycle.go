@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hasankaradmir/karga-agent/internal/domain/fault"
+
+	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
@@ -127,7 +130,7 @@ func (lc *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress
 		return nil, fmt.Errorf("release %s: %w", req.Name, ports.ErrNotFound)
 	}
 	if err := existing.CanRollback(); err != nil {
-		return nil, invalid{err}
+		return nil, fault.Invalid(err)
 	}
 	target := req.Revision
 	if target == 0 {
@@ -158,7 +161,7 @@ func (lc *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress
 		return nil, err
 	}
 	p := pkgOf(rev)
-	return lc.deployer.Deploy(ctx, Input{
+	return lc.deployer.Deploy(ctx, deploying.Input{
 		CommonOptions: req.CommonOptions, Progress: progress, Name: req.Name, Type: release.OpRollback, Description: fmt.Sprintf("Rollback to %d", target),
 		Package: p, PackageDigest: rev.PackageDigest, Overrides: rev.Values, Values: rev.ValuesAll,
 		Resources: resources, Revision: number, Existing: existing, Strategy: req.Strategy, Notes: rev.Notes,

@@ -11,6 +11,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
@@ -141,7 +142,7 @@ func (rp *Repairs) repair(ctx context.Context, name string, force, emptyVolumes 
 	if err != nil {
 		return nil, err
 	}
-	present, err := Existing(ctx, rp.runtime, name, applied)
+	present, err := deploying.Existing(ctx, rp.runtime, name, applied)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +351,7 @@ func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operatio
 			c.Action = planning.ActionUnchanged
 		}
 	}
-	input := Input{Name: current.Name, Type: ReconcileOperation, Revision: current.CurrentRevision, Resources: resources,
+	input := deploying.Input{Name: current.Name, Type: ReconcileOperation, Revision: current.CurrentRevision, Resources: resources,
 		Package: pkgOf(rev), Existing: &current}
 	input.Timeout = repairTimeout
 	start := len(operation.Steps)

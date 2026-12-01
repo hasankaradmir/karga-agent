@@ -1,4 +1,4 @@
-package releases
+package deploying
 
 import (
 	"bytes"
@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/hasankaradmir/karga-agent/internal/domain/fault"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
@@ -39,13 +41,13 @@ func (pl *Planner) Render(ctx context.Context, name, path string, archive []byte
 		p, err = packages.Load(path)
 	}
 	if err != nil {
-		return Input{}, invalid{err}
+		return Input{}, fault.Invalid(err)
 	}
 	options.ReleaseName, options.Revision = name, revision
 	options.Host = packages.Host{ReleaseSubnets: pl.env.ReleaseSubnets()}
 	rendered, err := packages.Render(p, options)
 	if err != nil {
-		return Input{}, invalid{err}
+		return Input{}, fault.Invalid(err)
 	}
 	return Input{Name: name, Package: p.Metadata, PackageDigest: p.Digest, Overrides: rendered.Overrides,
 		Values: rendered.Values, Resources: rendered.Resources(), Revision: revision, SecretPaths: rendered.SecretPaths, Notes: rendered.Notes}, nil

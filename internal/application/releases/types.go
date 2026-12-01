@@ -6,25 +6,13 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
 // What the release service is asked and what it answers. internal/adapters/socketapi maps them to and from the
 // API (karga-sdk/api); the service knows nothing of the wire.
-
-// CommonOptions apply to every mutating command. Zero values leave the choice to the service.
-type CommonOptions struct {
-	DryRun bool
-	// Timeout bounds how long the operation waits for workloads to become ready (0: DefaultTimeout).
-	Timeout time.Duration
-	// HistoryMax is how many revisions the release keeps (nil: DefaultHistoryMax; 0: unlimited).
-	HistoryMax *int
-	// Force aborts an interrupted operation (whose process is gone) instead of refusing to run.
-	Force bool
-	// DeleteVolumes allows a plan to delete volumes with retention delete, and their data.
-	DeleteVolumes bool
-}
 
 // Values are what a user gives an install or upgrade, applied in this order onto the defaults.
 type Values struct {
@@ -63,28 +51,6 @@ type RollbackRequest struct {
 	// Revision 0 selects the last deployed revision before the current state.
 	Revision int
 	Strategy resource.Strategy
-}
-
-// UninstallRequest removes a release's runtime objects.
-type UninstallRequest struct {
-	Name                                      string
-	Force, DeleteVolumes, KeepHistory, DryRun bool
-}
-
-// Result describes what a mutating command did.
-type Result struct {
-	Release        string
-	Revision, From int
-	Status         string
-	DryRun         bool
-	// NoOp is set when an install or an upgrade found the release deployed with the same package and
-	// values (and, for an upgrade, nothing to change on the runtime): no revision was made.
-	NoOp bool
-	Plan []planning.Summary
-	// Warnings are problems that did not stop the operation.
-	Warnings []string
-	// Notes is the package's NOTES.txt for this revision.
-	Notes string
 }
 
 // LogsRequest selects containers to show logs of: the workloads of a release (all, or the named
@@ -154,3 +120,11 @@ type ReconcileResult struct {
 	// GaveUp lists the resources karga stopped repairing, with their last error.
 	GaveUp map[string]string
 }
+
+// CommonOptions, UninstallRequest and Result are the deploy steps' (deploying), named here for the
+// service's callers.
+type (
+	CommonOptions    = deploying.CommonOptions
+	UninstallRequest = deploying.UninstallRequest
+	Result           = deploying.Result
+)
