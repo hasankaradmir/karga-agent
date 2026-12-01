@@ -16,6 +16,8 @@
 - **Secrets.** Secret values never appear in plans, output, logs, error messages or the operations
   recorded (the server's redactor masks every value it knows in all of them) or the state: the state keeps only HMAC digests keyed by `$KARGA_HOME/state.key`.
   `writeOnly` is allowed only in Secrets, and those values are stored as `<redacted>`.
+  All of this is kept in one package, `internal/application/secrets`, which depends on no other use
+  case: the place to review for what karga keeps and shows.
 - **Secret files are plain files** under the revision's directory in `$KARGA_HOME` (directories
   0700, owned by the server's user), mounted read-only. Anyone who can read `$KARGA_HOME` or run as
   the server's user reads them; there is no encryption at rest. A workload may also take a Secret

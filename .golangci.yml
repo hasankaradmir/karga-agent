@@ -83,6 +83,15 @@ linters:
             - pkg: github.com/hasankaradmir/karga-sdk/api
               desc: only internal/adapters/socketapi knows the API
 
+        # Secret material is kept in one package any use case can rely on: it builds on the domain and
+        # the ports only, never on another use case.
+        secrets:
+          files:
+            - "**/internal/application/secrets/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/
+              desc: the secret keeper depends on no other application package
         # The volume service sits beside the release service, which builds it: it must not reach
         # back into it (an import cycle, and the core the split was for).
         volumes:

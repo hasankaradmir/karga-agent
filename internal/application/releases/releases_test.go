@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
+
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
@@ -429,9 +431,7 @@ func TestStateKeyAndKeyedDigests(t *testing.T) {
 	}
 	// Another key gives another digest; the same key the same one.
 	a := e.svc.Lifecycle.env.Digest([]byte("pw"))
-	with := func(key []byte) *deployment.Env {
-		return deployment.NewEnv(e.svc.Lifecycle.env.Host(), deployment.EnvConfig{DigestKey: key})
-	}
+	with := func(key []byte) *secrets.Keeper { return secrets.New(secrets.Config{Key: key}) }
 	if with([]byte("another-key-of-16b")).Digest([]byte("pw")) == a {
 		t.Fatal("digest does not depend on the key")
 	}

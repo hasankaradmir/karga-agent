@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
+
 	"github.com/hasankaradmir/karga-sdk/packages"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
@@ -81,7 +83,7 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress f
 			return nil, err
 		}
 		// writeOnly values were never stored: they must be given again.
-		hidden := redactedPaths(current.Values)
+		hidden := secrets.MaskedPaths(current.Values)
 		if len(hidden) > 0 {
 			given, err := packages.Overrides(options.Values, nil)
 			if err != nil {
@@ -89,7 +91,7 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress f
 			}
 			var missing []string
 			for _, p := range hidden {
-				if !hasValue(given, p) {
+				if !secrets.HasValue(given, p) {
 					missing = append(missing, strings.Join(p, "."))
 				}
 			}
@@ -97,7 +99,7 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress f
 				return nil, err
 			}
 		}
-		options.Values.Base = dropValues(current.Values, hidden)
+		options.Values.Base = secrets.DropValues(current.Values, hidden)
 	}
 	input, err := lc.planner.render(ctx, req.Name, req.Package, req.Archive, options)
 	if err != nil {

@@ -2,9 +2,12 @@
 package releases
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/events"
@@ -62,7 +65,7 @@ type Service struct {
 	Gateway *gatewaysettings.Service
 
 	journal *journal.Journal
-	secrets *secretFiles
+	secrets *secrets.Keeper
 	events  *events.Broker
 }
 
@@ -72,7 +75,7 @@ type Lifecycle struct {
 	planner     *planner
 	deployer    *deployer
 	revisions   *revisions
-	secrets     *secretFiles
+	secrets     *secrets.Keeper
 	repairs     *release.RepairHistory
 	runtime     ports.Runtime
 	env         *deployment.Env
@@ -84,7 +87,7 @@ type Repairs struct {
 	journal   *journal.Journal
 	planner   *planner
 	revisions *revisions
-	secrets   *secretFiles
+	secrets   *secrets.Keeper
 	repairs   *release.RepairHistory
 	runtime   ports.Runtime
 	env       *deployment.Env
@@ -97,7 +100,7 @@ type Recovery struct {
 	journal   *journal.Journal
 	deployer  *deployer
 	revisions *revisions
-	secrets   *secretFiles
+	secrets   *secrets.Keeper
 	runtime   ports.Runtime
 	lifecycle *Lifecycle
 	volumes   *volumes.Service
@@ -158,12 +161,11 @@ func New(deps Deps) (*Service, error) {
 	if deps.Log == nil {
 		deps.Log = slog.New(slog.DiscardHandler)
 	}
-	env := deployment.NewEnv(deps.Host, deployment.EnvConfig{Files: deps.Files, DigestKey: key, Redact: deps.Redact, AllowedCaps: deps.AllowedCaps, Log: deps.Log})
 	// Watchers get operations as stored: published below the masking, never with a secret in them.
 	broker := &events.Broker{}
 	deps.Store = events.Publishing(deps.Store, broker)
 	if deps.Mask != nil {
-		deps.Store = maskingStore{deps.Store, deps.Mask}
+		deps.Store = secrets.Masking(deps.Store, deps.Mask)
 	}
 	if deps.Notify == nil {
 		deps.Notify = func(string) {}
@@ -171,18 +173,19 @@ func New(deps Deps) (*Service, error) {
 	j := &journal.Journal{Store: deps.Store, Log: deps.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname}
 	hostGateway := gateway.New(deps.Runtime, deps.Host, gateway.Files{Gateway: deps.Files.Gateway, Settings: deps.Files.GatewaySettings, Releases: deps.Files.Releases}).WithLog(deps.Log)
 	repairs := &release.RepairHistory{}
-	secrets := &secretFiles{journal: j, env: env, releaseFiles: deps.Files.Releases, redact: deps.Redact}
+	keeper := secrets.New(secrets.Config{Key: key, Store: deps.Store, ReleaseFiles: deps.Files.Releases, Redact: deps.Redact, Log: deps.Log})
+	env := deployment.NewEnv(deps.Host, deployment.EnvConfig{Files: deps.Files, Secrets: keeper, AllowedCaps: deps.AllowedCaps, Log: deps.Log})
 	plans := &planner{journal: j, env: env}
-	history := &revisions{journal: j, secrets: secrets, runtime: deps.Runtime, releaseFiles: deps.Files.Releases, volumeFiles: deps.Files.Volumes}
-	deploys := &deployer{journal: j, planner: plans, revisions: history, secrets: secrets, repairs: repairs, runtime: deps.Runtime, env: env, notify: deps.Notify}
-	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: secrets, repairs: repairs,
+	history := &revisions{journal: j, secrets: keeper, runtime: deps.Runtime, releaseFiles: deps.Files.Releases, volumeFiles: deps.Files.Volumes}
+	deploys := &deployer{journal: j, planner: plans, revisions: history, secrets: keeper, repairs: repairs, runtime: deps.Runtime, env: env, notify: deps.Notify}
+	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: keeper, repairs: repairs,
 		runtime: deps.Runtime, env: env, volumeFiles: deps.Files.Volumes}
-	volumeList := volumes.New(volumes.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Files: deps.Files.Volumes, Redact: deps.Redact, Secrets: secrets})
+	volumeList := volumes.New(volumes.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Files: deps.Files.Volumes, Redact: deps.Redact, Secrets: keeper})
 	return &Service{
 		Lifecycle: lifecycle,
-		Repairs: &Repairs{journal: j, planner: plans, revisions: history, secrets: secrets, repairs: repairs,
+		Repairs: &Repairs{journal: j, planner: plans, revisions: history, secrets: keeper, repairs: repairs,
 			runtime: deps.Runtime, env: env, gateway: hostGateway},
-		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: secrets, runtime: deps.Runtime,
+		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: keeper, runtime: deps.Runtime,
 			lifecycle: lifecycle, volumes: volumeList},
 		Reads: &Reads{journal: j, revisions: history, repairs: repairs, runtime: deps.Runtime, env: env,
 			releaseFiles: deps.Files.Releases},
@@ -190,6 +193,10 @@ func New(deps Deps) (*Service, error) {
 		Volumes:    volumeList,
 		Gateway: gatewaysettings.New(hostGateway, gateway.Files{Gateway: deps.Files.Gateway, Settings: deps.Files.GatewaySettings, Releases: deps.Files.Releases},
 			deps.Runtime, deps.Log, journal.ActorOf),
-		journal: j, secrets: secrets, events: broker,
+		journal: j, secrets: keeper, events: broker,
 	}, nil
 }
+
+// RegisterSecrets gives the log redactor the Secret values of every revision of every release kept
+// on disk (secrets.Keeper.RegisterStored). karga-agent calls it when it starts.
+func (svc *Service) RegisterSecrets(ctx context.Context) { svc.secrets.RegisterStored(ctx) }

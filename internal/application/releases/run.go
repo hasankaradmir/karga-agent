@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
+
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
@@ -22,7 +24,7 @@ type deployer struct {
 	journal   *journal.Journal
 	planner   *planner
 	revisions *revisions
-	secrets   *secretFiles
+	secrets   *secrets.Keeper
 	repairs   *release.RepairHistory
 	runtime   ports.Runtime
 	env       *deployment.Env
@@ -170,11 +172,11 @@ func (dp *deployer) run(ctx context.Context, runtime ports.Runtime, operation *r
 		return err
 	}
 	current.UpdatedAt = now
-	manifest, manifestDigest, err := dp.secrets.encodeManifest(input.Resources)
+	manifest, manifestDigest, err := dp.secrets.EncodeManifest(input.Resources)
 	if err != nil {
 		return err
 	}
-	valuesDigest, _, err := dp.secrets.digestJSON(input.Values)
+	valuesDigest, _, err := dp.secrets.DigestJSON(input.Values)
 	if err != nil {
 		return err
 	}
