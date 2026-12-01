@@ -95,11 +95,13 @@ internal/application/journal    operations as recorded (begin, finish), per-rele
                                 gateway lock order, the actor and agent of a request
 internal/application/volumes    volume backup, restore, restore points, their resume
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
+internal/application/readiness  whether workloads are ready and healthy: the deployment's wait, the
+                                one-off check status and repairs make (readiness.Checker)
 internal/application/progress   the live progress events of a deployment or a volume operation
                                 (progress.With on the context, progress.Report; the API streams them)
 internal/application/reconciler when to repair a release: Docker events, a timer, a queue
 internal/application/deployment executes a plan: what the runtime supports, materialized files, pulls,
-                                probes, and when the release proxy and the gateway change
+                                waits (readiness), and when the release proxy and the gateway change
                                 (deployment.Env, made once by NewEnv with the state home and the
                                 secret keeper; Env.Diff = planning.Make + platform checks)
 internal/application/releaseproxy a release's Envoy: its configuration, container, edge address, what
@@ -114,6 +116,8 @@ internal/domain/gateway         the gateway settings: document, validation, list
                                 change is and which addresses it opens to other machines
 internal/domain/addressing      the address pools' rules: edge and release subnets, the free /24, the
                                 pair of edge addresses a release proxy gets (PickPair)
+internal/domain/health          the rules of karga's tcp/http health checks: interval, start period,
+                                retries, when failures make a workload unhealthy (health.Tracker)
 internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid,
                                 ports.ErrConflict is fault.ErrConflict)
 internal/domain/mounts          what a volume operation acts on: the workloads mounting a volume, what

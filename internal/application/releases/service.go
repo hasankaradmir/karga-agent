@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/application/recovery"
 	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
@@ -72,6 +73,7 @@ type Reads struct {
 	repairs      *release.RepairHistory
 	runtime      ports.Runtime
 	env          *deployment.Env
+	readiness    *readiness.Checker
 	releaseFiles ports.ReleaseFiles
 }
 
@@ -147,10 +149,10 @@ func New(deps Deps) (*Service, error) {
 	return &Service{
 		Lifecycle: lifecycle,
 		Repairs: repairs.New(repairs.Deps{Journal: j, Planner: plans, Revisions: history, Secrets: keeper, History: repairHistory,
-			Runtime: deps.Runtime, Env: env, Gateway: sharedGateway, Timeout: deps.RepairTimeout, PullTimeout: deps.RepairPullTimeout}),
+			Runtime: deps.Runtime, Env: env, Readiness: env.Readiness(), Gateway: sharedGateway, Timeout: deps.RepairTimeout, PullTimeout: deps.RepairPullTimeout}),
 		Recovery: recovery.New(recovery.Deps{Journal: j, Deployer: deploys, Revisions: history, Secrets: keeper, Runtime: deps.Runtime,
 			Volumes: volumeList, Retry: deps.ResumeRetry}),
-		Reads: &Reads{journal: j, revisions: history, repairs: repairHistory, runtime: deps.Runtime, env: env,
+		Reads: &Reads{journal: j, revisions: history, repairs: repairHistory, runtime: deps.Runtime, env: env, readiness: env.Readiness(),
 			releaseFiles: deps.Files.Releases},
 		Containers: &Containers{store: deps.Store, runtime: deps.Runtime, gateway: sharedGateway},
 		Volumes:    volumeList,

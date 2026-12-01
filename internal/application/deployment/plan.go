@@ -49,7 +49,7 @@ func (e *Env) unsupported(ordered []resource.Resource, svcs releaseproxy.Service
 		if !ok {
 			continue
 		}
-		if why := e.probeReachable(w); why != "" {
+		if why := e.ready.Unreachable(w); why != "" {
 			errs = append(errs, fmt.Sprintf("workload %q: %s", r.Metadata.Name, why))
 		}
 	}

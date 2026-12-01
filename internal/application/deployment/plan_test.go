@@ -269,3 +269,12 @@ func res(kind resource.Kind, name string) resource.Resource {
 	}
 	return r
 }
+
+func TestProbeNeedsLinux(t *testing.T) {
+	withProxySupport(t, false)
+	rs := manifest(6379)
+	rs[0].Spec.(*resource.WorkloadSpec).HealthCheck = &resource.HealthCheck{Type: resource.HealthTCP, Port: 6379}
+	if _, err := testEnv.Diff("cache", rs, nil, "", nil); err == nil || !strings.Contains(err.Error(), "needs Linux with a local, rootful Docker") {
+		t.Fatalf("want unreachable error, got %v", err)
+	}
+}

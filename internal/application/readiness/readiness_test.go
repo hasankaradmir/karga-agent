@@ -1,4 +1,4 @@
-package deployment
+package readiness
 
 import (
 	"context"
@@ -13,9 +13,22 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
 )
+
+// testChecker checks on a platform whose runtime can (supported) or cannot run karga's proxies, so
+// karga reaches the containers' addresses or not.
+func testChecker(t *testing.T, supported bool) *Checker {
+	t.Helper()
+	p := &platform.Platform{Probe: netprobe.Prober{}}
+	if supported {
+		p.UseRuntime(ports.RuntimeInfo{Capabilities: []string{ports.CapGateway}})
+	}
+	return New(p, time.Millisecond, 2*time.Second)
+}
 
 func httpSpec(port int, startPeriod string) *resource.WorkloadSpec {
 	return &resource.WorkloadSpec{
@@ -62,7 +75,7 @@ func TestWaitReadyStopsOnRestarts(t *testing.T) {
 	rt := &crashLooping{Runtime: fakeruntime.New("img")}
 	probedWorkload(t, rt.Runtime, "w", "127.0.0.1:1")
 	start := time.Now()
-	_, err := testEnv.waitReady(context.Background(), rt, []readyTarget{{"w", httpSpec(1, "")}}, time.Minute)
+	_, err := testChecker(t, false).WaitReady(context.Background(), rt, []Target{{"w", httpSpec(1, "")}}, time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "workload w keeps restarting (3 restarts, last exit code 1)") {
 		t.Fatalf("want keeps restarting, got %v", err)
 	}
@@ -72,7 +85,6 @@ func TestWaitReadyStopsOnRestarts(t *testing.T) {
 }
 
 func TestWaitReadyProbes(t *testing.T) {
-	withProxySupport(t, true)
 	var status atomic.Int32
 	status.Store(http.StatusServiceUnavailable)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,15 +101,15 @@ func TestWaitReadyProbes(t *testing.T) {
 	ctx := context.Background()
 
 	// Failing after the start period: unhealthy once retries are used up.
-	if _, err := testEnv.waitReady(ctx, rt, []readyTarget{{"w", httpSpec(hp, "")}}, 5*time.Second); err == nil || !strings.Contains(err.Error(), "is unhealthy") {
+	if _, err := testChecker(t, true).WaitReady(ctx, rt, []Target{{"w", httpSpec(hp, "")}}, 5*time.Second); err == nil || !strings.Contains(err.Error(), "is unhealthy") {
 		t.Fatalf("want unhealthy, got %v", err)
 	}
 	// Failures during the start period do not count; the server recovers within it.
 	time.AfterFunc(150*time.Millisecond, func() { status.Store(http.StatusOK) })
-	if notReady, err := testEnv.waitReady(ctx, rt, []readyTarget{{"w", httpSpec(hp, "1s")}}, 5*time.Second); err != nil || len(notReady) != 0 {
+	if notReady, err := testChecker(t, true).WaitReady(ctx, rt, []Target{{"w", httpSpec(hp, "1s")}}, 5*time.Second); err != nil || len(notReady) != 0 {
 		t.Fatalf("want ready, got %v %v", notReady, err)
 	}
-	if got := testEnv.ProbeHealth(ctx, mustStatus(t, rt, "w"), httpSpec(hp, "")); got != ports.HealthHealthy {
+	if got := testChecker(t, true).Probe(ctx, mustStatus(t, rt, "w"), httpSpec(hp, "")); got != ports.HealthHealthy {
 		t.Fatalf("status health: %s", got)
 	}
 
@@ -109,11 +121,11 @@ func TestWaitReadyProbes(t *testing.T) {
 	tp := probedWorkload(t, rt, "t", l.Addr().String())
 	tcp := &resource.WorkloadSpec{Ports: []resource.Port{{Name: "t", ContainerPort: tp, Protocol: "tcp"}},
 		HealthCheck: &resource.HealthCheck{Type: resource.HealthTCP, Port: tp, Interval: "10ms", Retries: 1}}
-	if _, err := testEnv.waitReady(ctx, rt, []readyTarget{{"t", tcp}}, 5*time.Second); err != nil {
+	if _, err := testChecker(t, true).WaitReady(ctx, rt, []Target{{"t", tcp}}, 5*time.Second); err != nil {
 		t.Fatalf("tcp open: %v", err)
 	}
 	_ = l.Close()
-	if got := testEnv.ProbeHealth(ctx, mustStatus(t, rt, "t"), tcp); got != ports.HealthUnhealthy {
+	if got := testChecker(t, true).Probe(ctx, mustStatus(t, rt, "t"), tcp); got != ports.HealthUnhealthy {
 		t.Fatalf("tcp closed: %s", got)
 	}
 }
@@ -125,13 +137,4 @@ func mustStatus(t *testing.T, rt *fakeruntime.Runtime, name string) ports.Worklo
 		t.Fatal(err)
 	}
 	return st
-}
-
-func TestProbeNeedsLinux(t *testing.T) {
-	withProxySupport(t, false)
-	rs := manifest(6379)
-	rs[0].Spec.(*resource.WorkloadSpec).HealthCheck = &resource.HealthCheck{Type: resource.HealthTCP, Port: 6379}
-	if _, err := testEnv.Diff("cache", rs, nil, "", nil); err == nil || !strings.Contains(err.Error(), "needs Linux with a local, rootful Docker") {
-		t.Fatalf("want unreachable error, got %v", err)
-	}
 }

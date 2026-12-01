@@ -12,6 +12,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/progress"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -141,12 +142,12 @@ func ownedOK(owned map[string]bool, kind, name string, err error) error {
 // (kept for inspection) and reported as failed, so the next plan recreates them. It returns the
 // workloads that are down: their previous container was replaced by one now stopped.
 func (e *Env) waitChanged(ctx context.Context, rt ports.Runtime, rel string, changed []planning.Change, timeout time.Duration, report func(planning.Change, string, error) error) ([]string, error) {
-	targets := make([]readyTarget, len(changed))
+	targets := make([]readiness.Target, len(changed))
 	for i, c := range changed {
 		w, _ := workloadOf(c)
-		targets[i] = readyTarget{c.RuntimeName, w}
+		targets[i] = readiness.Target{Name: c.RuntimeName, Spec: w}
 	}
-	notReady, werr := e.waitReady(ctx, rt, targets, timeout)
+	notReady, werr := e.ready.WaitReady(ctx, rt, targets, timeout)
 	done := func(c planning.Change) { progress.Report(ctx, c.Kind, c.Name, progress.PhaseDone, "%s", c.Action) }
 	if werr == nil {
 		for _, c := range changed {

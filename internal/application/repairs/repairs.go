@@ -18,6 +18,7 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/domain/health"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -268,9 +269,9 @@ func (rp *Repairs) workloadRepair(ctx context.Context, name string, applied rele
 		if err != nil || !ok || workload.HealthCheck == nil || workload.HealthCheck.Type == resource.HealthExec {
 			return planned{}, false
 		}
-		if rp.env.ProbeHealth(ctx, status, workload) != ports.HealthUnhealthy {
+		if rp.readiness.Probe(ctx, status, workload) != ports.HealthUnhealthy {
 			rp.repairs.ProbeOK(key)
-		} else if rp.repairs.ProbeFailed(key, deployment.ProbeRetries(workload.HealthCheck)) {
+		} else if rp.repairs.ProbeFailed(key, health.Retries(workload.HealthCheck)) {
 			return planned{key: key, kind: applied.Kind, name: applied.Name, action: "restart", do: rp.restartRepair(applied.RuntimeName), failed: failed}, true
 		}
 	}

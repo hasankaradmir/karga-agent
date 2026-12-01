@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/domain/addressing"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -31,7 +32,8 @@ type Env struct {
 	proxies     *releaseproxy.Proxies
 	files       ports.Files
 	allowedCaps []string
-	poll, every time.Duration
+	ready       *readiness.Checker
+	every       time.Duration
 	log         *slog.Logger
 }
 
@@ -60,13 +62,14 @@ type Secrets interface {
 	Register(resources []resource.Resource)
 }
 
-// NewEnv returns the deployment environment of host.
+// NewEnv returns the deployment environment of platform.
 func NewEnv(platform *platform.Platform, c EnvConfig) *Env {
 	if c.Secrets == nil {
 		c.Secrets = secrets.New(secrets.Config{})
 	}
+	poll, every := or(c.PollInterval, 500*time.Millisecond), or(c.WaitEvery, 2*time.Second)
 	return &Env{platform: platform, secrets: c.Secrets, proxies: releaseproxy.New(platform, c.Files), files: c.Files, allowedCaps: c.AllowedCaps,
-		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
+		ready: readiness.New(platform, poll, every), every: every, log: c.Log}
 }
 
 // gateway is the gateway, logging to the environment's log.
@@ -74,11 +77,13 @@ func (e *Env) gateway(rt ports.Runtime) *gateway.Gateway {
 	return gateway.New(rt, e.platform, e.gatewayFiles()).WithLog(e.log)
 }
 
-// Host is the host the deployments run on.
+// Platform is the platform the deployments run on.
 func (e *Env) Platform() *platform.Platform { return e.platform }
 
-func (e *Env) pollInterval() time.Duration { return e.poll }
-func (e *Env) waitEvery() time.Duration    { return e.every }
+// Readiness is the checker deployments wait for their workloads with.
+func (e *Env) Readiness() *readiness.Checker { return e.ready }
+
+func (e *Env) waitEvery() time.Duration { return e.every }
 
 func or(d, def time.Duration) time.Duration {
 	if d > 0 {

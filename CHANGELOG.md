@@ -34,3 +34,5 @@ karga-agent before its first release: the per-host server of karga (D49).
   no "host" in the code's names any more (`domain/gateway`, `adapters/netprobe`, `ports.NetProbe`).
   The address pools' rules are pure functions in `domain/addressing`.
   Progress events are one type in `application/progress`, shared by deployments and volumes.
+  The health check rules are `domain/health`; waiting for and checking workloads is
+  `application/readiness`, which status and repairs use without the deployment executor.

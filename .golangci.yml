@@ -144,6 +144,28 @@ linters:
           deny:
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/
               desc: the platform depends on no other application package
+        # Progress events are below every use case and every step that reports them.
+        progress:
+          files:
+            - "**/internal/application/progress/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/
+              desc: progress depends on no other application package
+        # Readiness serves deployments, status and repairs; it knows none of them.
+        readiness:
+          files:
+            - "**/internal/application/readiness/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/deployment
+              desc: deployments wait with readiness, not the other way
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/deploying
+              desc: readiness calls no use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
+              desc: readiness calls no use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/repairs
+              desc: readiness calls no use case
         # The volume service sits beside the release service, which builds it: it must not reach
         # back into it (an import cycle, and the core the split was for).
         volumes:

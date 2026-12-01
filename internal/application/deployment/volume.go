@@ -10,6 +10,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/progress"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -22,11 +23,11 @@ func (e *Env) WaitReady(ctx context.Context, rt ports.Runtime, containers map[st
 	if timeout == 0 {
 		timeout = DefaultTimeout
 	}
-	var ts []readyTarget
+	var ts []readiness.Target
 	for _, n := range slices.Sorted(maps.Keys(containers)) {
-		ts = append(ts, readyTarget{n, containers[n]})
+		ts = append(ts, readiness.Target{Name: n, Spec: containers[n]})
 	}
-	_, err := e.waitReady(ctx, rt, ts, timeout)
+	_, err := e.ready.WaitReady(ctx, rt, ts, timeout)
 	return err
 }
 

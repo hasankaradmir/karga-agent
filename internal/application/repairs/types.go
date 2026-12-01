@@ -7,6 +7,7 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -31,6 +32,7 @@ type Repairs struct {
 	repairs   *release.RepairHistory
 	runtime   ports.Runtime
 	env       *deployment.Env
+	readiness *readiness.Checker
 	gateway   *gateway.Gateway
 	// timeout bounds a repair's wait for what it recreated, pullTimeout each image pull.
 	timeout, pullTimeout time.Duration
@@ -50,7 +52,9 @@ type Deps struct {
 	History *release.RepairHistory
 	Runtime ports.Runtime
 	Env     *deployment.Env
-	Gateway *gateway.Gateway
+	// Readiness checks the health karga checks itself (tcp, http).
+	Readiness *readiness.Checker
+	Gateway   *gateway.Gateway
 	// Timeout bounds a repair's wait for what it recreated, PullTimeout each of its image pulls
 	// (zero: DefaultTimeout, DefaultPullTimeout).
 	Timeout, PullTimeout time.Duration
@@ -65,6 +69,6 @@ func New(deps Deps) *Repairs {
 		deps.PullTimeout = DefaultPullTimeout
 	}
 	return &Repairs{journal: deps.Journal, planner: deps.Planner, revisions: deps.Revisions, secrets: deps.Secrets,
-		repairs: deps.History, runtime: deps.Runtime, env: deps.Env, gateway: deps.Gateway,
+		repairs: deps.History, runtime: deps.Runtime, env: deps.Env, readiness: deps.Readiness, gateway: deps.Gateway,
 		timeout: deps.Timeout, pullTimeout: deps.PullTimeout}
 }

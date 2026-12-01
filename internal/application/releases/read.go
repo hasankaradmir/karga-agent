@@ -163,7 +163,7 @@ func (rd *Reads) resourceStatus(ctx context.Context, name string, applied releas
 			status.Actual, status.Health, status.Restarts, status.OOMKilled = container.State, container.Health, container.RestartCount, container.OOMKilled
 			if r, derr := resource.DecodeStored(applied.Spec); applied.Kind == resource.KindWorkload && derr == nil {
 				if w, ok := r.Spec.(*resource.WorkloadSpec); ok {
-					status.Health = rd.env.ProbeHealth(ctx, container, w) // tcp/http checks are karga's
+					status.Health = rd.readiness.Probe(ctx, container, w) // tcp/http checks are karga's
 				}
 			}
 		}

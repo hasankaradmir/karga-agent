@@ -10,6 +10,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/application/progress"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -153,7 +154,7 @@ func (r *run) replaceWorkload(ctx context.Context, c planning.Change, s *resourc
 		}
 		return cause
 	}
-	if _, err := e.waitReady(ctx, rt, []readyTarget{{next, s}}, req.Timeout); err != nil {
+	if _, err := e.ready.WaitReady(ctx, rt, []readiness.Target{{Name: next, Spec: s}}, req.Timeout); err != nil {
 		return false, stopNext(err)
 	}
 
