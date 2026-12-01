@@ -18,15 +18,15 @@ import (
 
 // List returns every release.
 func (s *Reads) List(ctx context.Context) ([]release.Release, error) {
-	return s.Store.ListReleases(ctx)
+	return s.journal.Store.ListReleases(ctx)
 }
 
 // History returns a release's revisions, oldest first.
 func (s *Reads) History(ctx context.Context, name string) ([]release.Revision, error) {
-	if _, err := s.Store.GetRelease(ctx, name); err != nil {
+	if _, err := s.journal.Store.GetRelease(ctx, name); err != nil {
 		return nil, err
 	}
-	revs, err := s.Store.ListRevisions(ctx, name)
+	revs, err := s.journal.Store.ListRevisions(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -46,9 +46,9 @@ func (s *Reads) History(ctx context.Context, name string) ([]release.Revision, e
 }
 
 // revisionOrCurrent resolves revision 0 to the current revision.
-func (s *core) revisionOrCurrent(ctx context.Context, name string, number int) (release.Revision, error) {
+func (s *revisions) revisionOrCurrent(ctx context.Context, name string, number int) (release.Revision, error) {
 	if number == 0 {
-		rel, err := s.Store.GetRelease(ctx, name)
+		rel, err := s.journal.Store.GetRelease(ctx, name)
 		if err != nil {
 			return release.Revision{}, err
 		}
@@ -56,12 +56,12 @@ func (s *core) revisionOrCurrent(ctx context.Context, name string, number int) (
 			return release.Revision{}, fmt.Errorf("release %s has no deployed revision", name)
 		}
 	}
-	return s.Store.GetRevision(ctx, name, number)
+	return s.journal.Store.GetRevision(ctx, name, number)
 }
 
 // Values returns the user overrides of a revision (0 = current), or with all the merged values.
 func (s *Reads) Values(ctx context.Context, name string, revision int, all bool) (map[string]any, error) {
-	rev, err := s.revisionOrCurrent(ctx, name, revision)
+	rev, err := s.revisions.revisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (s *Reads) Values(ctx context.Context, name string, revision int, all bool)
 // Manifest returns a revision's resources with secret values shown as <redacted>.
 // Notes returns the rendered NOTES.txt of a revision (0: the current one), "" if the package has none.
 func (s *Reads) Notes(ctx context.Context, name string, revision int) (string, error) {
-	rev, err := s.revisionOrCurrent(ctx, name, revision)
+	rev, err := s.revisions.revisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return "", err
 	}
@@ -82,7 +82,7 @@ func (s *Reads) Notes(ctx context.Context, name string, revision int) (string, e
 }
 
 func (s *Reads) Manifest(ctx context.Context, name string, revision int) ([]resource.Resource, error) {
-	rev, err := s.revisionOrCurrent(ctx, name, revision)
+	rev, err := s.revisions.revisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -104,21 +104,21 @@ func (s *Reads) Manifest(ctx context.Context, name string, revision int) ([]reso
 
 // Status reports the release and the live state of each of its resources.
 func (s *Reads) Status(ctx context.Context, name string) (*StatusReport, error) {
-	rel, err := s.Store.GetRelease(ctx, name)
+	rel, err := s.journal.Store.GetRelease(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	rep := &StatusReport{Release: rel, Resources: []ResourceStatus{}}
-	if op, err := s.Store.RunningOperation(ctx, name); err == nil {
+	if op, err := s.journal.Store.RunningOperation(ctx, name); err == nil {
 		rep.Interrupted = journal.Describe(op)
-		if op.Hostname == s.Hostname && op.PID == s.PID { // this server runs it now
+		if op.Hostname == s.journal.Hostname && op.PID == s.journal.PID { // this server runs it now
 			rep.Interrupted = "in progress: " + rep.Interrupted
 		}
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return nil, err
 	}
-	rep.Reconcile = &ReconcileStatus{GaveUp: s.repairs.GaveUp(name, s.Now())}
-	if ops, err := s.Store.ListOperations(ctx, name, 0, 50); err == nil {
+	rep.Reconcile = &ReconcileStatus{GaveUp: s.repairs.GaveUp(name, s.journal.Now())}
+	if ops, err := s.journal.Store.ListOperations(ctx, name, 0, 50); err == nil {
 		for _, op := range ops {
 			if op.StartedAt.Before(rel.CreatedAt) {
 				break // an earlier release of the name (the operations stay after an uninstall)
@@ -129,11 +129,11 @@ func (s *Reads) Status(ctx context.Context, name string) (*StatusReport, error) 
 			}
 		}
 	}
-	applied, err := s.Store.ListResources(ctx, name)
+	applied, err := s.journal.Store.ListResources(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	objs, err := s.rt.ListManaged(ctx, name)
+	objs, err := s.runtime.ListManaged(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (s *Reads) resourceStatus(ctx context.Context, name string, a release.Appli
 	switch a.Kind {
 	case resource.KindWorkload, planning.KindProxy:
 		tracked[ports.ObjectWorkload+"/"+a.RuntimeName] = true
-		ws, err := s.rt.GetWorkload(ctx, a.RuntimeName)
+		ws, err := s.runtime.GetWorkload(ctx, a.RuntimeName)
 		switch {
 		case errors.Is(err, ports.ErrNotFound):
 			st.Actual = "missing"
@@ -183,12 +183,12 @@ func (s *Reads) resourceStatus(ctx context.Context, name string, a release.Appli
 			}
 		}
 		if a.Kind == planning.KindProxy {
-			st.Backend = s.backends(s.files.ProxyDir(name), "")
+			st.Backend = s.backends(s.releaseFiles.ProxyDir(name), "")
 		}
 	case resource.KindService:
 		// A Service has no container: it is routed when the release proxy sends its ports somewhere.
 		st.Actual = "not routed"
-		if b := s.backends(s.files.ProxyDir(name), a.Name+"-p"); b != "" {
+		if b := s.backends(s.releaseFiles.ProxyDir(name), a.Name+"-p"); b != "" {
 			st.Actual, st.Backend = "routed", b
 		}
 	case resource.KindNetwork, resource.KindVolume:
@@ -225,11 +225,11 @@ func (s *Reads) backends(dir, prefix string) string {
 
 // Diff compares revision from with revision to of a release (to 0: the current one).
 func (s *Reads) Diff(ctx context.Context, name string, from, to int) (*RevisionDiff, error) {
-	a, err := s.Store.GetRevision(ctx, name, from)
+	a, err := s.journal.Store.GetRevision(ctx, name, from)
 	if err != nil {
 		return nil, err
 	}
-	b, err := s.revisionOrCurrent(ctx, name, to)
+	b, err := s.revisions.revisionOrCurrent(ctx, name, to)
 	if err != nil {
 		return nil, err
 	}
@@ -250,17 +250,17 @@ func (s *Reads) Diff(ctx context.Context, name string, from, to int) (*RevisionD
 
 // Resources lists what is applied for a release (for completion and tools; no runtime is read).
 func (s *Reads) Resources(ctx context.Context, name string) ([]release.AppliedResource, error) {
-	return s.Store.ListResources(ctx, name)
+	return s.journal.Store.ListResources(ctx, name)
 }
 
 // Operations lists the operations of a release (all for ""), newest first.
 func (s *Reads) Operations(ctx context.Context, name string, afterID int64, limit int) ([]release.Operation, error) {
-	return s.Store.ListOperations(ctx, name, afterID, limit)
+	return s.journal.Store.ListOperations(ctx, name, afterID, limit)
 }
 
 // Watch sends the newest limit operations of release name (every release for ""), oldest first,
 // then each one as it is recorded: when it begins and when it ends. It ends when ctx does (nil), or
 // send fails.
 func (s *Service) Watch(ctx context.Context, name string, limit int, send func(release.Operation) error) error {
-	return s.events.Watch(ctx, name, limit, s.Store.ListOperations, send)
+	return s.events.Watch(ctx, name, limit, s.journal.Store.ListOperations, send)
 }

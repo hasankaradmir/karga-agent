@@ -57,7 +57,7 @@ func TestDryRunTouchesNothing(t *testing.T) {
 	if err != nil || !res.DryRun || !changed(res.Plan) {
 		t.Fatalf("dry run: %+v %v", res, err)
 	}
-	if _, err := e.svc.Store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
+	if _, err := e.svc.journal.Store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("dry run created a release: %v", err)
 	}
 	if len(e.rt.Calls) != 1 || e.rt.Calls[0] != "Info:" { // reading runtime info is all it may do
@@ -84,7 +84,7 @@ func TestUpgradeFailRollback(t *testing.T) {
 	if rel.Status != release.StatusFailed || rel.CurrentRevision != 2 {
 		t.Fatalf("after failure: %+v", rel)
 	}
-	rev3 := must[release.Revision](t)(e.svc.Store.GetRevision(context.Background(), "cache", 3))
+	rev3 := must[release.Revision](t)(e.svc.journal.Store.GetRevision(context.Background(), "cache", 3))
 	if rev3.Status != release.RevisionFailed || !strings.Contains(rev3.Description, "unhealthy") {
 		t.Fatalf("revision 3: %+v", rev3)
 	}
@@ -154,8 +154,8 @@ func TestInterruptedOperation(t *testing.T) {
 	must[*Result](t)(e.install())
 	begin := func(pid int) {
 		t.Helper()
-		if _, err := e.svc.Store.BeginOperation(ctx, release.Operation{Release: "cache", Type: "upgrade", Revision: 2,
-			PID: pid, Hostname: e.svc.Hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
+		if _, err := e.svc.journal.Store.BeginOperation(ctx, release.Operation{Release: "cache", Type: "upgrade", Revision: 2,
+			PID: pid, Hostname: e.svc.journal.Hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -237,7 +237,7 @@ func TestUninstall(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache", DeleteVolumes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Store.GetRelease(ctx, "cache"); !errors.Is(err, ports.ErrNotFound) {
+	if _, err := e.svc.journal.Store.GetRelease(ctx, "cache"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("release should be gone: %v", err)
 	}
 	if len(e.rt.Volumes) != 0 {
@@ -259,7 +259,7 @@ func TestManifestAndStatus(t *testing.T) {
 			t.Fatalf("manifest secret: %v", s.Values)
 		}
 	}
-	rev := must[release.Revision](t)(e.svc.Store.GetRevision(ctx, "db", 1))
+	rev := must[release.Revision](t)(e.svc.journal.Store.GetRevision(ctx, "db", 1))
 	if strings.Contains(string(rev.Manifest), "hunter2") {
 		t.Fatal("stored manifest contains the secret")
 	}
@@ -312,11 +312,11 @@ func TestReplaceUpgradeAndNonDisruptiveFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "revision 2 is still serving") {
 		t.Fatalf("failed replace: %v", err)
 	}
-	r := must[release.Release](t)(e.svc.Store.GetRelease(ctx, "site"))
+	r := must[release.Release](t)(e.svc.journal.Store.GetRelease(ctx, "site"))
 	if r.Status != release.StatusDeployed || r.CurrentRevision != 2 {
 		t.Fatalf("release after failed replace: %+v", r)
 	}
-	if rev := must[release.Revision](t)(e.svc.Store.GetRevision(ctx, "site", 3)); rev.Status != release.RevisionFailed {
+	if rev := must[release.Revision](t)(e.svc.journal.Store.GetRevision(ctx, "site", 3)); rev.Status != release.RevisionFailed {
 		t.Fatalf("revision 3: %+v", rev)
 	}
 	// The failed new container is kept stopped next to it.
@@ -378,7 +378,7 @@ func TestWriteOnlyValuesNotStored(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "db", Package: pgPkg, Values: pg("database.password=hunter2")}, nil); err != nil {
 		t.Fatal(err)
 	}
-	rev := must[release.Revision](t)(e.svc.Store.GetRevision(ctx, "db", 1))
+	rev := must[release.Revision](t)(e.svc.journal.Store.GetRevision(ctx, "db", 1))
 	for _, v := range []map[string]any{rev.Values, rev.ValuesAll} {
 		if v["database"].(map[string]any)["password"] != "<redacted>" {
 			t.Fatalf("stored values: %#v", v)
@@ -423,14 +423,14 @@ func TestStateKeyAndKeyedDigests(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 || info.Size() != 32 {
 		t.Fatalf("state key: %v %v", info, err)
 	}
-	rev, err := e.svc.Store.GetRevision(ctx, "cache", 1)
+	rev, err := e.svc.journal.Store.GetRevision(ctx, "cache", 1)
 	if err != nil || !strings.HasPrefix(rev.ValuesDigest, "hmac-sha256:") {
 		t.Fatalf("values digest not keyed: %q %v", rev.ValuesDigest, err)
 	}
 	// Another key gives another digest; the same key the same one.
-	a := e.svc.env.Digest([]byte("pw"))
+	a := e.svc.Lifecycle.env.Digest([]byte("pw"))
 	with := func(key []byte) *deployment.Env {
-		return deployment.NewEnv(e.svc.env.Host(), deployment.EnvConfig{DigestKey: key})
+		return deployment.NewEnv(e.svc.Lifecycle.env.Host(), deployment.EnvConfig{DigestKey: key})
 	}
 	if with([]byte("another-key-of-16b")).Digest([]byte("pw")) == a {
 		t.Fatal("digest does not depend on the key")
@@ -448,7 +448,7 @@ func TestFailedInstallLeavesNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "nothing was installed") {
 		t.Fatalf("install: %v", err)
 	}
-	if _, err := e.svc.Store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
+	if _, err := e.svc.journal.Store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("failed install left a release: %v", err)
 	}
 	// Its Config and Secret files were written before the image pull failed; they go too.
@@ -535,7 +535,7 @@ func TestUpgradeDeletingVolumeNeedsFlag(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Upgrade(ctx, without, nil); err == nil || !strings.Contains(err.Error(), "deletes volume scratch and its data") {
 		t.Fatalf("upgrade without --delete-volumes: %v", err)
 	}
-	if rel := must[release.Release](t)(e.svc.Store.GetRelease(ctx, "s")); rel.CurrentRevision != 1 {
+	if rel := must[release.Release](t)(e.svc.journal.Store.GetRelease(ctx, "s")); rel.CurrentRevision != 1 {
 		t.Fatalf("refused upgrade changed the release: %+v", rel)
 	}
 	if _, ok := e.rt.Volumes["s-scratch"]; !ok {
@@ -621,7 +621,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Files: homefs.Files(e.home),
+	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Lifecycle.env.Host(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -659,7 +659,7 @@ func TestRegisterSecretsOfAFailedRevision(t *testing.T) {
 		t.Fatal("upgrade did not fail")
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.Store, Runtime: e.svc.rt, Host: e.svc.env.Host(), Files: homefs.Files(e.home),
+	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Lifecycle.env.Host(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -709,7 +709,7 @@ spec:
 func TestLockWaitEndsWithTheClient(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
-	unlock, err := e.svc.Locks.Lock(context.Background(), "cache")
+	unlock, err := e.svc.journal.Locks.Lock(context.Background(), "cache")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +862,7 @@ func TestUpgradeWithoutChangesIsNoRevision(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	must[*Result](t)(e.install())
-	revisions := func() int { return len(must[[]release.Revision](t)(e.svc.Store.ListRevisions(ctx, "cache"))) }
+	revisions := func() int { return len(must[[]release.Revision](t)(e.svc.journal.Store.ListRevisions(ctx, "cache"))) }
 
 	res := must[*Result](t)(e.upgrade())
 	if !res.NoOp || res.Revision != 1 || revisions() != 1 {
@@ -959,11 +959,11 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 	for svc.events.Watchers() == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	op, err := svc.Begin(ctx, "r", "install", 1, false, release.Options{})
+	op, err := svc.journal.Begin(ctx, "r", "install", 1, false, release.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Finish(ctx, op, errors.New("password s3cret refused"))
+	svc.journal.Finish(ctx, op, errors.New("password s3cret refused"))
 	<-got // running
 	if end := <-got; end.Status != release.OperationFailed || strings.Contains(end.Error, "s3cret") {
 		t.Fatalf("watched: %+v", end)

@@ -158,7 +158,7 @@ func TestReconcileBacksOffAndGivesUp(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
-	e.svc.Now = func() time.Time { return now }
+	e.svc.journal.Now = func() time.Time { return now }
 	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestReconcileBacksOffPerMissingResource(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true")) // a Service: the release has a proxy too
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	e.svc.Now = func() time.Time { return now }
+	e.svc.journal.Now = func() time.Time { return now }
 	remove := func(base string) {
 		t.Helper()
 		if err := e.rt.DeleteWorkload(ctx, e.rt.Name(base)); err != nil {
@@ -238,7 +238,7 @@ func TestNextRepair(t *testing.T) {
 	}
 	e.rt.Fail = map[string]error{"StartWorkload:cache-redis": errors.New("busy")}
 	now := time.Now()
-	e.svc.Now = func() time.Time { return now }
+	e.svc.journal.Now = func() time.Time { return now }
 	must[*ReconcileResult](t)(e.svc.Repairs.Repair(ctx, "cache", false))
 	if at := e.svc.Repairs.NextRepair("cache"); !at.Equal(now.Add(release.RepairFirstDelay)) {
 		t.Fatalf("next repair at %v, want %v", at, now.Add(release.RepairFirstDelay))
@@ -274,9 +274,9 @@ func TestUnrecordedEndIsWrittenLater(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	full := true
-	e.svc.Store = fullDisk{e.svc.Store, &full}
+	e.svc.journal.Store = fullDisk{e.svc.journal.Store, &full}
 	must[*Result](t)(e.upgrade("config.maxmemory=64mb"))
-	if _, err := e.svc.Store.RunningOperation(ctx, "cache"); err != nil {
+	if _, err := e.svc.journal.Store.RunningOperation(ctx, "cache"); err != nil {
 		t.Fatalf("the upgrade's end was written: %v", err)
 	}
 	full = false
@@ -294,7 +294,7 @@ func TestUnrecordedEndIsWrittenLater(t *testing.T) {
 func TestOperationEndIsLogged(t *testing.T) {
 	e := newEnv(t)
 	var buf bytes.Buffer
-	e.svc.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	e.svc.journal.Log = slog.New(slog.NewTextHandler(&buf, nil))
 	must[*Result](t)(e.install())
 	if out := buf.String(); !strings.Contains(out, `level=INFO msg="operation finished"`) || !strings.Contains(out, "type=install") ||
 		!strings.Contains(out, "status=succeeded") || !strings.Contains(out, "duration=") {
@@ -318,7 +318,7 @@ func TestReconcileBacksOffACrashLoop(t *testing.T) {
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
-	e.svc.Now = func() time.Time { return now }
+	e.svc.journal.Now = func() time.Time { return now }
 	starts := 0
 	for range 20 {
 		if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {

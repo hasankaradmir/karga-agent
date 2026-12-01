@@ -43,8 +43,8 @@ func (e invalid) Unwrap() error { return e.error }
 
 func (invalid) Is(target error) bool { return target == ports.ErrInvalid }
 
-// Service is the release service. Its faces share one core: the state, the runtime, the locks and
-// the deploy steps; nothing outside the package reaches it.
+// Service is the release service: its use cases, built once by New over the same journal and
+// deployment steps; nothing outside the package reaches what they share.
 type Service struct {
 	// Lifecycle installs, upgrades, rolls back and uninstalls releases.
 	Lifecycle *Lifecycle
@@ -61,44 +61,102 @@ type Service struct {
 	// Gateway reads and changes the host gateway.
 	Gateway *gatewaysettings.Service
 
-	*core
-	events *events.Broker
+	journal *journal.Journal
+	secrets *secretFiles
+	events  *events.Broker
 }
 
-// Lifecycle changes releases.
-type Lifecycle struct{ *core }
+// Lifecycle changes releases: install, upgrade, rollback and uninstall.
+type Lifecycle struct {
+	journal     *journal.Journal
+	planner     *planner
+	deployer    *deployer
+	revisions   *revisions
+	secrets     *secretFiles
+	repairs     *release.RepairHistory
+	runtime     ports.Runtime
+	env         *deployment.Env
+	volumeFiles ports.VolumeFiles
+}
 
-// Repairs repairs releases and pauses their repairs.
-type Repairs struct{ *core }
+// Repairs brings releases back to their current revision and pauses their repairs.
+type Repairs struct {
+	journal   *journal.Journal
+	planner   *planner
+	revisions *revisions
+	secrets   *secretFiles
+	repairs   *release.RepairHistory
+	runtime   ports.Runtime
+	env       *deployment.Env
+	gateway   *gateway.Gateway
+}
 
-// Recovery resumes interrupted operations: deployments and uninstalls through life, volume
-// restores and backups through vols.
+// Recovery resumes interrupted operations: deployments and uninstalls through lifecycle, volume
+// restores and backups through volumes.
 type Recovery struct {
-	*core
-	life *Lifecycle
-	vols *volumes.Service
+	journal   *journal.Journal
+	deployer  *deployer
+	revisions *revisions
+	secrets   *secretFiles
+	runtime   ports.Runtime
+	lifecycle *Lifecycle
+	volumes   *volumes.Service
 }
 
 // Reads reads releases; it changes nothing.
-type Reads struct{ *core }
+type Reads struct {
+	journal      *journal.Journal
+	revisions    *revisions
+	repairs      *release.RepairHistory
+	runtime      ports.Runtime
+	env          *deployment.Env
+	releaseFiles ports.ReleaseFiles
+}
 
 // Containers reach into a release's containers.
-type Containers struct{ *core }
+type Containers struct {
+	store   ports.StateStore
+	runtime ports.Runtime
+	gateway *gateway.Gateway
+}
 
-// core is what the faces share. It is set up by New and does not change after.
-type core struct {
-	*journal.Journal
-	// env plans and applies deployments on this host; gw is the host gateway.
-	env      *deployment.Env
-	gw       *gateway.Gateway
-	rt       ports.Runtime
-	files    ports.ReleaseFiles
-	volFiles ports.VolumeFiles
-	redact   func(string) // registers secret values with the log redactor
+// secretFiles keeps secret material out of what is recorded: the keyed digests of values and
+// manifests, the Secret values a revision wrote to disk, and the log redactor's knowledge of them.
+type secretFiles struct {
+	journal      *journal.Journal
+	env          *deployment.Env
+	releaseFiles ports.ReleaseFiles
+	redact       func(string) // registers secret values with the log redactor
+}
+
+// planner turns a release's desired revision into a plan against what the runtime has.
+type planner struct {
+	journal *journal.Journal
+	env     *deployment.Env
+}
+
+// revisions keeps a release's recorded state: the applied resources step by step, the outcome of
+// a revision, and the history it prunes.
+type revisions struct {
+	journal      *journal.Journal
+	secrets      *secretFiles
+	runtime      ports.Runtime
+	releaseFiles ports.ReleaseFiles
+	volumeFiles  ports.VolumeFiles
+}
+
+// deployer applies a desired revision: it plans, records the revision and runs the plan as one
+// operation, and settles the outcome.
+type deployer struct {
+	journal   *journal.Journal
+	planner   *planner
+	revisions *revisions
+	secrets   *secretFiles
+	repairs   *release.RepairHistory
+	runtime   ports.Runtime
+	env       *deployment.Env
 	// notify is told the name of a release an install, upgrade or rollback changed.
 	notify func(name string)
-
-	repairs release.RepairHistory
 }
 
 // Deps are what the release service is made of.
@@ -149,11 +207,28 @@ func New(d Deps) (*Service, error) {
 	if d.Notify == nil {
 		d.Notify = func(string) {}
 	}
-	c := &core{Journal: &journal.Journal{Store: d.Store, Log: d.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname},
-		env: env, gw: gateway.New(d.Runtime, d.Host, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases}).WithLog(d.Log), rt: d.Runtime, files: d.Files.Releases, volFiles: d.Files.Volumes, redact: d.Redact,
-		notify: d.Notify}
-	life := &Lifecycle{c}
-	vols := volumes.New(volumes.Deps{Journal: c.Journal, Runtime: c.rt, Env: c.env, Files: d.Files.Volumes, Redact: c.redact, Secrets: c})
-	return &Service{Lifecycle: life, Repairs: &Repairs{c}, Recovery: &Recovery{c, life, vols}, Reads: &Reads{c}, Containers: &Containers{c}, Volumes: vols,
-		Gateway: gatewaysettings.New(c.gw, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases}, c.rt, c.Log, journal.ActorOf), core: c, events: broker}, nil
+	j := &journal.Journal{Store: d.Store, Log: d.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname}
+	gw := gateway.New(d.Runtime, d.Host, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases}).WithLog(d.Log)
+	repairs := &release.RepairHistory{}
+	secrets := &secretFiles{journal: j, env: env, releaseFiles: d.Files.Releases, redact: d.Redact}
+	plans := &planner{journal: j, env: env}
+	history := &revisions{journal: j, secrets: secrets, runtime: d.Runtime, releaseFiles: d.Files.Releases, volumeFiles: d.Files.Volumes}
+	deploys := &deployer{journal: j, planner: plans, revisions: history, secrets: secrets, repairs: repairs, runtime: d.Runtime, env: env, notify: d.Notify}
+	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: secrets, repairs: repairs,
+		runtime: d.Runtime, env: env, volumeFiles: d.Files.Volumes}
+	vols := volumes.New(volumes.Deps{Journal: j, Runtime: d.Runtime, Env: env, Files: d.Files.Volumes, Redact: d.Redact, Secrets: secrets})
+	return &Service{
+		Lifecycle: lifecycle,
+		Repairs: &Repairs{journal: j, planner: plans, revisions: history, secrets: secrets, repairs: repairs,
+			runtime: d.Runtime, env: env, gateway: gw},
+		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: secrets, runtime: d.Runtime,
+			lifecycle: lifecycle, volumes: vols},
+		Reads: &Reads{journal: j, revisions: history, repairs: repairs, runtime: d.Runtime, env: env,
+			releaseFiles: d.Files.Releases},
+		Containers: &Containers{store: d.Store, runtime: d.Runtime, gateway: gw},
+		Volumes:    vols,
+		Gateway: gatewaysettings.New(gw, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases},
+			d.Runtime, d.Log, journal.ActorOf),
+		journal: j, secrets: secrets, events: broker,
+	}, nil
 }
