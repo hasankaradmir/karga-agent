@@ -2,7 +2,6 @@ package releases
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,15 +32,15 @@ func (lc *Lifecycle) Install(ctx context.Context, req InstallRequest, progress f
 }
 
 func (lc *Lifecycle) install(ctx context.Context, req InstallRequest, progress func(deployment.Event)) (*Result, error) {
-	existing, err := lc.revisions.getRelease(ctx, req.Name)
+	existing, err := lc.revisions.GetRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
-	input, err := lc.planner.render(ctx, req.Name, req.Package, req.Archive, valuesOptions(req.Values))
+	input, err := lc.planner.Render(ctx, req.Name, req.Package, req.Archive, valuesOptions(req.Values))
 	if err != nil {
 		return nil, err
 	}
-	same, err := lc.revisions.sameAsCurrent(ctx, existing, input)
+	same, err := lc.revisions.SameAsCurrent(ctx, existing, input)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +52,7 @@ func (lc *Lifecycle) install(ctx context.Context, req InstallRequest, progress f
 		return &Result{Release: req.Name, Revision: current, From: current, Status: string(existing.Status), NoOp: true}, nil
 	}
 	input.CommonOptions, input.Type, input.Description, input.Existing, input.Progress = req.CommonOptions, release.OpInstall, "Install complete", existing, progress
-	return lc.deployer.deploy(ctx, input)
+	return lc.deployer.Deploy(ctx, input)
 }
 
 // Upgrade renders the package with new values and applies the difference.
@@ -63,7 +62,7 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress f
 		return nil, err
 	}
 	defer unlock()
-	existing, err := lc.revisions.getRelease(ctx, req.Name)
+	existing, err := lc.revisions.GetRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -101,16 +100,16 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress f
 		}
 		options.Values.Base = secrets.DropValues(current.Values, hidden)
 	}
-	input, err := lc.planner.render(ctx, req.Name, req.Package, req.Archive, options)
+	input, err := lc.planner.Render(ctx, req.Name, req.Package, req.Archive, options)
 	if err != nil {
 		return nil, err
 	}
 	input.CommonOptions, input.Type, input.Description, input.Existing = req.CommonOptions, release.OpUpgrade, "Upgrade complete", existing
 	input.Strategy, input.Progress = req.Strategy, progress
-	if input.unchanged, err = lc.revisions.sameAsCurrent(ctx, existing, input); err != nil {
+	if input.Unchanged, err = lc.revisions.SameAsCurrent(ctx, existing, input); err != nil {
 		return nil, err
 	}
-	return lc.deployer.deploy(ctx, input)
+	return lc.deployer.Deploy(ctx, input)
 }
 
 // Rollback re-applies the desired state of an earlier revision as a new revision.
@@ -120,7 +119,7 @@ func (lc *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress
 		return nil, err
 	}
 	defer unlock()
-	existing, err := lc.revisions.getRelease(ctx, req.Name)
+	existing, err := lc.revisions.GetRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -154,12 +153,12 @@ func (lc *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress
 	if err := lc.secrets.RestoreSecrets(req.Name, target, resources); err != nil {
 		return nil, err
 	}
-	number, err := lc.planner.nextRevision(ctx, req.Name)
+	number, err := lc.planner.NextRevision(ctx, req.Name)
 	if err != nil {
 		return nil, err
 	}
 	p := pkgOf(rev)
-	return lc.deployer.deploy(ctx, deployInput{
+	return lc.deployer.Deploy(ctx, Input{
 		CommonOptions: req.CommonOptions, Progress: progress, Name: req.Name, Type: release.OpRollback, Description: fmt.Sprintf("Rollback to %d", target),
 		Package: p, PackageDigest: rev.PackageDigest, Overrides: rev.Values, Values: rev.ValuesAll,
 		Resources: resources, Revision: number, Existing: existing, Strategy: req.Strategy, Notes: rev.Notes,
@@ -174,83 +173,7 @@ func (lc *Lifecycle) Uninstall(ctx context.Context, req UninstallRequest) (*Resu
 		return nil, err
 	}
 	defer unlock()
-	return lc.uninstallRelease(ctx, req)
-}
-
-func (lc *Lifecycle) uninstallRelease(ctx context.Context, req UninstallRequest) (*Result, error) {
-	existing, err := lc.revisions.getRelease(ctx, req.Name)
-	if err != nil {
-		return nil, err
-	}
-	if existing == nil {
-		return nil, fmt.Errorf("release %s: %w", req.Name, ports.ErrNotFound)
-	}
-	if existing.Status == release.StatusUninstalled {
-		return nil, fmt.Errorf("%w: release %s is already uninstalled", ports.ErrConflict, req.Name)
-	}
-	runtime := lc.runtime
-	result := &Result{Release: req.Name, Revision: existing.CurrentRevision, From: existing.CurrentRevision, DryRun: req.DryRun}
-	if req.DryRun {
-		result.Status = string(existing.Status)
-		result.Plan, err = lc.env.DeletePlan(ctx, runtime, req.Name, req.DeleteVolumes)
-		return result, err
-	}
-	operation, err := lc.journal.Begin(ctx, req.Name, release.OpUninstall, existing.CurrentRevision, req.Force,
-		release.Options{DeleteVolumes: req.DeleteVolumes, KeepHistory: req.KeepHistory})
-	if err != nil {
-		return nil, err
-	}
-	err = lc.uninstall(ctx, runtime, *existing, req)
-	lc.journal.Finish(ctx, operation, err)
-	if err != nil {
-		return nil, err
-	}
-	result.Status = string(release.StatusUninstalled)
-	return result, nil
-}
-
-func (lc *Lifecycle) uninstall(ctx context.Context, runtime ports.Runtime, current release.Release, req UninstallRequest) error {
-	current.ClearInterrupted()
-	if err := current.StartUninstall(); err != nil {
-		return err
-	}
-	current.UpdatedAt = lc.journal.Now()
-	if err := lc.journal.Store.SaveRelease(ctx, current); err != nil {
-		return err
-	}
-	background := context.WithoutCancel(ctx)
-	if err := lc.env.Delete(ctx, runtime, req.Name, req.DeleteVolumes); err != nil {
-		current.Broke()
-		return errors.Join(err, lc.journal.Store.SaveRelease(background, current))
-	}
-	// The release is gone: a gateway that cannot drop its routes now does at its next sync.
-	if err := lc.env.SyncGateway(ctx, runtime); err != nil {
-		lc.journal.Log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
-	}
-	lc.repairs.Reset(req.Name) // what was repaired, or given up on, is no more
-	if req.DeleteVolumes {
-		// The volumes' restore points go with them.
-		if err := lc.volumeFiles.RemoveRestorePoints(req.Name); err != nil {
-			return err
-		}
-	}
-	if !req.KeepHistory {
-		return lc.journal.Store.DeleteRelease(background, req.Name)
-	}
-	current.Uninstalled()
-	current.UpdatedAt = lc.journal.Now()
-	return lc.journal.Store.InTx(background, func(tx ports.StateStore) error {
-		applied, err := tx.ListResources(background, req.Name)
-		if err != nil {
-			return err
-		}
-		for _, a := range applied {
-			if err := tx.DeleteResource(background, req.Name, a.Kind, a.Name); err != nil {
-				return err
-			}
-		}
-		return tx.SaveRelease(background, current)
-	})
+	return lc.deployer.UninstallRelease(ctx, req)
 }
 
 // missingWriteOnly says which writeOnly values --reuse-values could not bring back, all at once.

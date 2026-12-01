@@ -135,7 +135,7 @@ func (rc *Recovery) resume(ctx context.Context, current release.Release, operati
 	case release.OpInstall, release.OpUpgrade, release.OpRollback, ResumeOperation:
 		return rc.redeploy(ctx, current, operation)
 	case release.OpUninstall:
-		_, err := rc.lifecycle.uninstallRelease(ctx, UninstallRequest{Name: current.Name, Force: true,
+		_, err := rc.deployer.UninstallRelease(ctx, UninstallRequest{Name: current.Name, Force: true,
 			KeepHistory: operation.Options.KeepHistory, DeleteVolumes: operation.Options.DeleteVolumes})
 		return err
 	case release.OpVolumeRestore:
@@ -158,7 +158,7 @@ func (rc *Recovery) redeploy(ctx context.Context, current release.Release, opera
 			return err
 		}
 		if current.CurrentRevision == 0 {
-			rc.revisions.discard(ctx, current.Name)
+			rc.revisions.Discard(ctx, current.Name)
 			return nil
 		}
 		if !current.Status.InProgress() {
@@ -192,12 +192,12 @@ func (rc *Recovery) redeploy(ctx context.Context, current release.Release, opera
 		current.Status = release.StatusBefore(current, history, rev.Number)
 	}
 	p := pkgOf(rev)
-	_, err = rc.deployer.deploy(ctx, deployInput{
+	_, err = rc.deployer.Deploy(ctx, Input{
 		// The request's own choices: a volume it was not allowed to delete is not deleted now either.
 		CommonOptions: CommonOptions{DeleteVolumes: operation.Options.DeleteVolumes, Timeout: operation.Options.Timeout, Force: true,
 			HistoryMax: operation.Options.HistoryMax},
 		Strategy: operation.Options.Strategy,
-		Name:     current.Name, Type: operation.Type, Description: rev.Description, resumed: true,
+		Name:     current.Name, Type: operation.Type, Description: rev.Description, Resumed: true,
 		Package: p, PackageDigest: rev.PackageDigest, Overrides: rev.Values, Values: rev.ValuesAll,
 		Resources: resources, Revision: rev.Number, Existing: &current, Notes: rev.Notes,
 	})

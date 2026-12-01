@@ -141,7 +141,7 @@ func (rp *Repairs) repair(ctx context.Context, name string, force, emptyVolumes 
 	if err != nil {
 		return nil, err
 	}
-	present, err := existing(ctx, rp.runtime, name, applied)
+	present, err := Existing(ctx, rp.runtime, name, applied)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operatio
 	if err := rp.secrets.RestoreSecrets(current.Name, rev.Number, resources); err != nil {
 		return nil, err
 	}
-	plan, _, err := rp.planner.diffLive(ctx, runtime, current.Name, resources, present, "")
+	plan, _, err := rp.planner.DiffLive(ctx, runtime, current.Name, resources, present, "")
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +350,7 @@ func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operatio
 			c.Action = planning.ActionUnchanged
 		}
 	}
-	input := deployInput{Name: current.Name, Type: ReconcileOperation, Revision: current.CurrentRevision, Resources: resources,
+	input := Input{Name: current.Name, Type: ReconcileOperation, Revision: current.CurrentRevision, Resources: resources,
 		Package: pkgOf(rev), Existing: &current}
 	input.Timeout = repairTimeout
 	start := len(operation.Steps)
@@ -358,7 +358,7 @@ func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operatio
 		Release: current.Name, Revision: current.CurrentRevision, Supported: rev.RuntimeSupported,
 		Resources: resources, Plan: plan, Timeout: input.Timeout, PullTimeout: repairPullTimeout,
 		OnStep: func(c planning.Change, st release.Step) error {
-			return rp.revisions.record(ctx, operation, input, c, st)
+			return rp.revisions.Record(ctx, operation, input, c, st)
 		},
 	})
 	return slices.Clone(operation.Steps[start:]), err

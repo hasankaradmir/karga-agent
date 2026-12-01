@@ -19,18 +19,18 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// planner turns a release's desired revision into a plan against what the runtime has.
-type planner struct {
+// Planner turns a release's desired revision into a plan against what the runtime has.
+type Planner struct {
 	journal *journal.Journal
 	env     *deployment.Env
 }
 
-// render loads and renders a package for revision of release name: the archive a client sent, or
+// Render loads and renders a package for revision of release name: the archive a client sent, or
 // else the package at path.
-func (pl *planner) render(ctx context.Context, name, path string, archive []byte, options packages.Options) (deployInput, error) {
-	revision, err := pl.nextRevision(ctx, name)
+func (pl *Planner) Render(ctx context.Context, name, path string, archive []byte, options packages.Options) (Input, error) {
+	revision, err := pl.NextRevision(ctx, name)
 	if err != nil {
-		return deployInput{}, err
+		return Input{}, err
 	}
 	var p *packages.Package
 	if archive != nil {
@@ -39,19 +39,19 @@ func (pl *planner) render(ctx context.Context, name, path string, archive []byte
 		p, err = packages.Load(path)
 	}
 	if err != nil {
-		return deployInput{}, invalid{err}
+		return Input{}, invalid{err}
 	}
 	options.ReleaseName, options.Revision = name, revision
 	options.Host = packages.Host{ReleaseSubnets: pl.env.ReleaseSubnets()}
 	rendered, err := packages.Render(p, options)
 	if err != nil {
-		return deployInput{}, invalid{err}
+		return Input{}, invalid{err}
 	}
-	return deployInput{Name: name, Package: p.Metadata, PackageDigest: p.Digest, Overrides: rendered.Overrides,
+	return Input{Name: name, Package: p.Metadata, PackageDigest: p.Digest, Overrides: rendered.Overrides,
 		Values: rendered.Values, Resources: rendered.Resources(), Revision: revision, SecretPaths: rendered.SecretPaths, Notes: rendered.Notes}, nil
 }
 
-func (pl *planner) nextRevision(ctx context.Context, name string) (int, error) {
+func (pl *Planner) NextRevision(ctx context.Context, name string) (int, error) {
 	history, err := pl.journal.Store.RevisionNumbers(ctx, name)
 	if err != nil {
 		return 0, err
@@ -62,18 +62,18 @@ func (pl *planner) nextRevision(ctx context.Context, name string) (int, error) {
 	return history[len(history)-1] + 1, nil
 }
 
-// planLive plans resources of release name against those of applied the runtime still has. It
+// PlanLive plans resources of release name against those of applied the runtime still has. It
 // returns the anonymous volumes found too.
-func (pl *planner) planLive(ctx context.Context, runtime ports.Runtime, name string, resources []resource.Resource, applied []release.AppliedResource, strategy resource.Strategy) (planning.Plan, planning.Anonymous, error) {
-	live, err := existing(ctx, runtime, name, applied)
+func (pl *Planner) PlanLive(ctx context.Context, runtime ports.Runtime, name string, resources []resource.Resource, applied []release.AppliedResource, strategy resource.Strategy) (planning.Plan, planning.Anonymous, error) {
+	live, err := Existing(ctx, runtime, name, applied)
 	if err != nil {
 		return planning.Plan{}, nil, err
 	}
-	return pl.diffLive(ctx, runtime, name, resources, live, strategy)
+	return pl.DiffLive(ctx, runtime, name, resources, live, strategy)
 }
 
-// diffLive plans resources of release name against live, the applied resources the runtime has.
-func (pl *planner) diffLive(ctx context.Context, runtime ports.Runtime, name string, resources []resource.Resource, live []release.AppliedResource, strategy resource.Strategy) (planning.Plan, planning.Anonymous, error) {
+// DiffLive plans resources of release name against live, the applied resources the runtime has.
+func (pl *Planner) DiffLive(ctx context.Context, runtime ports.Runtime, name string, resources []resource.Resource, live []release.AppliedResource, strategy resource.Strategy) (planning.Plan, planning.Anonymous, error) {
 	anonymous, err := anonymousVolumes(ctx, runtime, name)
 	if err != nil {
 		return planning.Plan{}, nil, err
@@ -83,7 +83,7 @@ func (pl *planner) diffLive(ctx context.Context, runtime ports.Runtime, name str
 }
 
 // replan repairs leftovers of an interrupted replace and, if anything changed, plans again.
-func (pl *planner) replan(ctx context.Context, runtime ports.Runtime, input deployInput, applied []release.AppliedResource, plan planning.Plan) (planning.Plan, error) {
+func (pl *Planner) replan(ctx context.Context, runtime ports.Runtime, input Input, applied []release.AppliedResource, plan planning.Plan) (planning.Plan, error) {
 	repaired, err := pl.env.RepairReplace(ctx, runtime, input.Name, applied)
 	if err != nil || len(repaired) == 0 {
 		return plan, err
@@ -97,14 +97,14 @@ func (pl *planner) replan(ctx context.Context, runtime ports.Runtime, input depl
 	if applied, err = pl.journal.Store.ListResources(ctx, input.Name); err != nil {
 		return plan, err
 	}
-	plan, _, err = pl.planLive(ctx, runtime, input.Name, input.Resources, applied, input.Strategy)
+	plan, _, err = pl.PlanLive(ctx, runtime, input.Name, input.Resources, applied, input.Strategy)
 	return plan, err
 }
 
-// existing drops the recorded workloads, proxies, networks and volumes that no longer exist in the
+// Existing drops the recorded workloads, proxies, networks and volumes that no longer exist in the
 // runtime (removed outside karga, or a state restored on another host), and the workloads whose
 // container was created from another spec (changed outside karga), so the plan creates them again.
-func existing(ctx context.Context, runtime ports.Runtime, name string, applied []release.AppliedResource) ([]release.AppliedResource, error) {
+func Existing(ctx context.Context, runtime ports.Runtime, name string, applied []release.AppliedResource) ([]release.AppliedResource, error) {
 	objects, err := runtime.ListManaged(ctx, name)
 	if err != nil {
 		return nil, err

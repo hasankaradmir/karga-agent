@@ -71,22 +71,18 @@ type Service struct {
 
 // Lifecycle changes releases: install, upgrade, rollback and uninstall.
 type Lifecycle struct {
-	journal     *journal.Journal
-	planner     *planner
-	deployer    *deployer
-	revisions   *revisions
-	secrets     *secrets.Keeper
-	repairs     *release.RepairHistory
-	runtime     ports.Runtime
-	env         *deployment.Env
-	volumeFiles ports.VolumeFiles
+	journal   *journal.Journal
+	planner   *Planner
+	deployer  *Deployer
+	revisions *Revisions
+	secrets   *secrets.Keeper
 }
 
 // Repairs brings releases back to their current revision and pauses their repairs.
 type Repairs struct {
 	journal   *journal.Journal
-	planner   *planner
-	revisions *revisions
+	planner   *Planner
+	revisions *Revisions
 	secrets   *secrets.Keeper
 	repairs   *release.RepairHistory
 	runtime   ports.Runtime
@@ -94,22 +90,21 @@ type Repairs struct {
 	gateway   *gateway.Gateway
 }
 
-// Recovery resumes interrupted operations: deployments and uninstalls through lifecycle, volume
+// Recovery resumes interrupted operations: deployments and uninstalls through the deployer, volume
 // restores and backups through volumes.
 type Recovery struct {
 	journal   *journal.Journal
-	deployer  *deployer
-	revisions *revisions
+	deployer  *Deployer
+	revisions *Revisions
 	secrets   *secrets.Keeper
 	runtime   ports.Runtime
-	lifecycle *Lifecycle
 	volumes   *volumes.Service
 }
 
 // Reads reads releases; it changes nothing.
 type Reads struct {
 	journal      *journal.Journal
-	revisions    *revisions
+	revisions    *Revisions
 	repairs      *release.RepairHistory
 	runtime      ports.Runtime
 	env          *deployment.Env
@@ -175,18 +170,17 @@ func New(deps Deps) (*Service, error) {
 	repairs := &release.RepairHistory{}
 	keeper := secrets.New(secrets.Config{Key: key, Store: deps.Store, ReleaseFiles: deps.Files.Releases, Redact: deps.Redact, Log: deps.Log})
 	env := deployment.NewEnv(deps.Host, deployment.EnvConfig{Files: deps.Files, Secrets: keeper, AllowedCaps: deps.AllowedCaps, Log: deps.Log})
-	plans := &planner{journal: j, env: env}
-	history := &revisions{journal: j, secrets: keeper, runtime: deps.Runtime, releaseFiles: deps.Files.Releases, volumeFiles: deps.Files.Volumes}
-	deploys := &deployer{journal: j, planner: plans, revisions: history, secrets: keeper, repairs: repairs, runtime: deps.Runtime, env: env, notify: deps.Notify}
-	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: keeper, repairs: repairs,
-		runtime: deps.Runtime, env: env, volumeFiles: deps.Files.Volumes}
+	plans := &Planner{journal: j, env: env}
+	history := &Revisions{journal: j, secrets: keeper, runtime: deps.Runtime, releaseFiles: deps.Files.Releases, volumeFiles: deps.Files.Volumes}
+	deploys := &Deployer{journal: j, planner: plans, revisions: history, secrets: keeper, repairs: repairs, runtime: deps.Runtime, env: env, volumeFiles: deps.Files.Volumes, notify: deps.Notify}
+	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: keeper}
 	volumeList := volumes.New(volumes.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Files: deps.Files.Volumes, Redact: deps.Redact, Secrets: keeper})
 	return &Service{
 		Lifecycle: lifecycle,
 		Repairs: &Repairs{journal: j, planner: plans, revisions: history, secrets: keeper, repairs: repairs,
 			runtime: deps.Runtime, env: env, gateway: hostGateway},
 		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: keeper, runtime: deps.Runtime,
-			lifecycle: lifecycle, volumes: volumeList},
+			volumes: volumeList},
 		Reads: &Reads{journal: j, revisions: history, repairs: repairs, runtime: deps.Runtime, env: env,
 			releaseFiles: deps.Files.Releases},
 		Containers: &Containers{store: deps.Store, runtime: deps.Runtime, gateway: hostGateway},
