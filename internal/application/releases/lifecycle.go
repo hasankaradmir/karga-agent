@@ -80,28 +80,9 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress p
 	}
 	options := valuesOptions(req.Values)
 	if req.ReuseValues && existing.CurrentRevision > 0 {
-		current, err := lc.journal.Store.GetRevision(ctx, req.Name, existing.CurrentRevision)
-		if err != nil {
+		if err := lc.reuseValues(ctx, req.Name, existing.CurrentRevision, &options); err != nil {
 			return nil, err
 		}
-		// writeOnly values were never stored: they must be given again.
-		hidden := secrets.MaskedPaths(current.Values)
-		if len(hidden) > 0 {
-			given, err := packages.Overrides(options.Values, nil)
-			if err != nil {
-				return nil, err
-			}
-			var missing []string
-			for _, p := range hidden {
-				if !secrets.HasValue(given, p) {
-					missing = append(missing, strings.Join(p, "."))
-				}
-			}
-			if err := missingWriteOnly(missing); err != nil {
-				return nil, err
-			}
-		}
-		options.Values.Base = secrets.DropValues(current.Values, hidden)
 	}
 	input, err := lc.planner.Render(ctx, req.Name, req.Package, req.Archive, options)
 	if err != nil {
@@ -113,6 +94,38 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress p
 		return nil, err
 	}
 	return lc.deployer.Deploy(ctx, input)
+}
+
+// reuseValues bases options on the values of revision of release name. writeOnly values were
+// never stored: they must be given again.
+func (lc *Lifecycle) reuseValues(ctx context.Context, name string, revision int, options *packages.Options) error {
+	current, err := lc.journal.Store.GetRevision(ctx, name, revision)
+	if err != nil {
+		return err
+	}
+	hidden := secrets.MaskedPaths(current.Values)
+	if len(hidden) > 0 {
+		given, err := packages.Overrides(options.Values, nil)
+		if err != nil {
+			return err
+		}
+		if err := missingWriteOnly(missingWriteOnlyPaths(hidden, given)); err != nil {
+			return err
+		}
+	}
+	options.Values.Base = secrets.DropValues(current.Values, hidden)
+	return nil
+}
+
+// missingWriteOnlyPaths are the writeOnly paths of hidden the given values leave out, dotted.
+func missingWriteOnlyPaths(hidden [][]string, given map[string]any) []string {
+	var missing []string
+	for _, p := range hidden {
+		if !secrets.HasValue(given, p) {
+			missing = append(missing, strings.Join(p, "."))
+		}
+	}
+	return missing
 }
 
 // Rollback re-applies the desired state of an earlier revision as a new revision.

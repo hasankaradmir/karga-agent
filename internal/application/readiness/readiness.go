@@ -92,42 +92,63 @@ func (c *Checker) WaitReady(ctx context.Context, rt ports.Runtime, targets []Tar
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	pending := slices.Clone(targets)
-	probes := map[string]*health.Tracker{}
-	restarts := map[string]int{} // each target's restart count when first seen
-	var last ports.WorkloadStatus
+	w := &waiting{probes: map[string]*health.Tracker{}, restarts: map[string]int{}}
 	start, lastReport := time.Now(), time.Now()
 	for {
-		var still []Target
 		report := time.Since(lastReport) >= c.every
 		if report {
 			lastReport = time.Now()
 		}
-		for _, t := range pending {
-			ready, st, err := c.targetReady(ctx, rt, t, probes, restarts)
-			if err != nil {
-				return targetNames(pending), err
-			}
-			if !ready {
-				still, last = append(still, t), st
-			}
+		still, err := c.look(ctx, rt, w, pending)
+		if err != nil {
+			return targetNames(pending), err
 		}
 		if pending = still; len(pending) == 0 {
 			return nil, nil
 		}
 		if report {
-			reportWaiting(ctx, pending, probes, last, start)
+			reportWaiting(ctx, pending, w.probes, w.last, start)
 		}
 		select {
 		case <-ctx.Done():
 			return targetNames(pending), ctx.Err()
 		case <-deadline.C:
-			if tr := probes[last.Name]; tr != nil && tr.LastErr != nil {
-				return targetNames(pending), fmt.Errorf("workload %s not ready after %s: %w", last.Name, timeout, tr.LastErr)
-			}
-			return targetNames(pending), fmt.Errorf("workload %s not ready after %s (state %q, health %q)", last.Name, timeout, last.State, last.Health)
+			return targetNames(pending), w.notReady(timeout)
 		case <-time.After(c.poll):
 		}
 	}
+}
+
+// waiting is what a wait keeps between its looks: each target's checks and restart count when
+// first seen, and the status of the last target not ready.
+type waiting struct {
+	probes   map[string]*health.Tracker
+	restarts map[string]int
+	last     ports.WorkloadStatus
+}
+
+// look looks at each pending target once and returns those not ready yet.
+func (c *Checker) look(ctx context.Context, rt ports.Runtime, w *waiting, pending []Target) ([]Target, error) {
+	var still []Target
+	for _, t := range pending {
+		ready, st, err := c.targetReady(ctx, rt, t, w.probes, w.restarts)
+		if err != nil {
+			return nil, err
+		}
+		if !ready {
+			still, w.last = append(still, t), st
+		}
+	}
+	return still, nil
+}
+
+// notReady is the error of a wait that timed out: the last check's error of the last target not
+// ready, or its state and health.
+func (w *waiting) notReady(timeout time.Duration) error {
+	if tr := w.probes[w.last.Name]; tr != nil && tr.LastErr != nil {
+		return fmt.Errorf("workload %s not ready after %s: %w", w.last.Name, timeout, tr.LastErr)
+	}
+	return fmt.Errorf("workload %s not ready after %s (state %q, health %q)", w.last.Name, timeout, w.last.State, w.last.Health)
 }
 
 // targetReady reports whether target t is ready, and its status; an error says it never will be

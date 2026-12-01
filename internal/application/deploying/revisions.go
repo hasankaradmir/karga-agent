@@ -152,6 +152,20 @@ func (rv *Revisions) prune(ctx context.Context, name string, historyMax int) err
 // the host, karga cannot pull it again) stays, and so does one a container uses (Docker refuses).
 // Nothing here fails the deployment.
 func (rv *Revisions) removeImages(ctx context.Context, gone []release.Revision) {
+	candidates := candidateImages(gone)
+	if len(candidates) == 0 || !rv.dropKept(ctx, candidates) {
+		return
+	}
+	for ref, never := range candidates {
+		if !never {
+			rv.removeImage(ctx, ref)
+		}
+	}
+}
+
+// candidateImages are the images of the revisions gone; true marks one with pullPolicy never in
+// any of them.
+func candidateImages(gone []release.Revision) map[string]bool {
 	candidates := map[string]bool{}
 	for _, revision := range gone {
 		imgs, _ := imagesOf(revision) // unreadable: nothing to remove
@@ -159,43 +173,46 @@ func (rv *Revisions) removeImages(ctx context.Context, gone []release.Revision) 
 			candidates[ref] = candidates[ref] || policy == "never"
 		}
 	}
-	if len(candidates) == 0 {
-		return
-	}
+	return candidates
+}
+
+// dropKept takes the images a revision kept uses, of any release, out of candidates. It logs and
+// returns false when what the revisions keep cannot be told.
+func (rv *Revisions) dropKept(ctx context.Context, candidates map[string]bool) bool {
 	stored, err := rv.journal.Store.ListReleases(ctx)
 	if err != nil {
 		rv.journal.Log.Warn("image cleanup", "error", err)
-		return
+		return false
 	}
 	for _, current := range stored {
 		history, err := rv.journal.Store.ListRevisions(ctx, current.Name)
 		if err != nil {
 			rv.journal.Log.Warn("image cleanup", "release", current.Name, "error", err)
-			return // what it keeps is unknown
+			return false // what it keeps is unknown
 		}
 		for _, revision := range history {
 			imgs, err := imagesOf(revision)
 			if err != nil {
 				rv.journal.Log.Warn("image cleanup", "release", current.Name, "revision", revision.Number, "error", err)
-				return
+				return false
 			}
 			for ref := range imgs {
 				delete(candidates, ref)
 			}
 		}
 	}
-	for ref, never := range candidates {
-		if never {
-			continue
-		}
-		switch err := rv.runtime.RemoveImage(ctx, ref); {
-		case errors.Is(err, ports.ErrConflict):
-			rv.journal.Log.Debug("image cleanup: in use", "image", ref)
-		case err != nil:
-			rv.journal.Log.Warn("image cleanup", "image", ref, "error", err)
-		default:
-			rv.journal.Log.Info("removed an image no revision uses", "image", ref)
-		}
+	return true
+}
+
+// removeImage removes image ref, unless a container uses it; it logs what happened.
+func (rv *Revisions) removeImage(ctx context.Context, ref string) {
+	switch err := rv.runtime.RemoveImage(ctx, ref); {
+	case errors.Is(err, ports.ErrConflict):
+		rv.journal.Log.Debug("image cleanup: in use", "image", ref)
+	case err != nil:
+		rv.journal.Log.Warn("image cleanup", "image", ref, "error", err)
+	default:
+		rv.journal.Log.Info("removed an image no revision uses", "image", ref)
 	}
 }
 
