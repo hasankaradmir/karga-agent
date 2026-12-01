@@ -38,3 +38,5 @@ karga-agent before its first release: the per-host server of karga (D49).
   `application/readiness`, which status and repairs use without the deployment executor.
   The edge network is `application/edge`; the gateway lock is `journal.LockGateway`.
   Who may claim a gateway listener, route or certificate is a domain rule (`gateway.Claims`).
+  Volume backups and restores are separate use cases (`application/backups`, `application/restores`),
+  sharing `application/mounting`.

@@ -1,12 +1,13 @@
 // Restore points: the files a restore replaced, kept so that an undo-restore can put them back.
 
-package volumes
+package restores
 
 import (
 	"context"
 	"fmt"
 	"io"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/backups"
 	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -37,6 +38,6 @@ func (s *Service) roomForRestorePoint(from string) error {
 // once the copy is complete.
 func (s *Service) saveRestorePoint(ctx context.Context, in restoreInput, src mounts.Mounter) (string, error) {
 	return s.files.SaveRestorePoint(in.Release, in.Volume, func(w io.Writer) error {
-		return s.write(ctx, VolumeBackupRequest{Release: in.Release, Volume: in.Volume}, src, w)
+		return backups.Write(ctx, s.runtime, s.journal.Now, in.Release, in.Volume, src, w)
 	})
 }

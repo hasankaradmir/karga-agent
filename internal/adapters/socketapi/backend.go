@@ -10,13 +10,15 @@ import (
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/backups"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/mounting"
 	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
 	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
-	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
+	"github.com/hasankaradmir/karga-agent/internal/application/restores"
 	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -30,7 +32,8 @@ type Backend struct {
 	repairs    *repairs.Repairs
 	reads      *releases.Reads
 	containers *releases.Containers
-	volumes    *volumes.Service
+	backups    *backups.Service
+	restores   *restores.Service
 	gateway    *gatewaysettings.Service
 	streams    context.Context
 	watch      func(ctx context.Context, name string, limit int, send func(release.Operation) error) error
@@ -39,7 +42,7 @@ type Backend struct {
 // NewBackend serves svc. Log streams and exec sessions end when streams does (the server stops):
 // they would hold its shutdown, which waits for running operations, for nothing.
 func NewBackend(svc *releases.Service, streams context.Context) Backend {
-	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams, watch: svc.Watch}
+	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, backups: svc.Backups, restores: svc.Restores, gateway: svc.Gateway, streams: streams, watch: svc.Watch}
 }
 
 // stream is ctx, also canceled when the server stops.
@@ -192,24 +195,24 @@ func (b Backend) Exec(ctx context.Context, req api.ExecRequest) (int, error) {
 
 // BackupVolume implements api.Backend.
 func (b Backend) BackupVolume(ctx context.Context, req api.VolumeBackupRequest, w io.Writer) (*api.VolumeResult, error) {
-	res, err := b.volumes.Backup(wait(ctx), volumes.VolumeBackupRequest{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
+	res, err := b.backups.Backup(wait(ctx), backups.Request{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
 // RestoreVolume implements api.Backend.
 func (b Backend) RestoreVolume(ctx context.Context, req api.VolumeRestoreRequest, r io.Reader, progress func(api.Event)) (*api.VolumeResult, error) {
-	res, err := b.volumes.Restore(wait(ctx), volumes.VolumeRestoreRequest{Release: req.Release, Volume: req.Volume, Force: req.Force,
+	res, err := b.restores.Restore(wait(ctx), restores.Request{Release: req.Release, Volume: req.Volume, Force: req.Force,
 		Merge: req.Merge, NoRestorePoint: req.NoRestorePoint, Name: req.Name}, r, events(progress))
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
 // UndoRestoreVolume implements api.Backend.
 func (b Backend) UndoRestoreVolume(ctx context.Context, req api.VolumeUndoRestoreRequest, progress func(api.Event)) (*api.VolumeResult, error) {
-	res, err := b.volumes.UndoRestore(wait(ctx), req.Release, req.Volume, events(progress))
+	res, err := b.restores.UndoRestore(wait(ctx), req.Release, req.Volume, events(progress))
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
-func wireVolume(rel, vol string, res *volumes.VolumeResult) *api.VolumeResult {
+func wireVolume(rel, vol string, res *mounting.Result) *api.VolumeResult {
 	if res == nil {
 		return nil
 	}

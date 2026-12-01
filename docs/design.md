@@ -93,7 +93,11 @@ internal/application/secrets    secret material: keyed digests, the Secret value
                                 their restore, the log redactor, masked operations and writeOnly values
 internal/application/journal    operations as recorded (begin, finish), per-release locks and the
                                 gateway lock order, the actor and agent of a request
-internal/application/volumes    volume backup, restore, restore points, their resume
+internal/application/backups    volume backups (the archive format) and starting again what an
+                                interrupted one stopped
+internal/application/restores   volume restores, restore points and undo, finishing an interrupted one
+internal/application/mounting   what both share: the workloads mounting a volume, stopping and
+                                starting them in dependsOn order
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
 internal/application/readiness  whether workloads are ready and healthy: the deployment's wait, the
                                 one-off check status and repairs make (readiness.Checker)

@@ -11,15 +11,17 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/application/recovery"
 	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
+	"github.com/hasankaradmir/karga-agent/internal/application/restores"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/backups"
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/events"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/mounting"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
-	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -47,8 +49,9 @@ type Service struct {
 	Reads *Reads
 	// Containers reach into a release's containers: logs and exec.
 	Containers *Containers
-	// Volumes backs up and restores a release's volumes.
-	Volumes *volumes.Service
+	// Backups copies a release's volumes out; Restores writes backups into them.
+	Backups  *backups.Service
+	Restores *restores.Service
 	// Gateway reads and changes the gateway.
 	Gateway *gatewaysettings.Service
 
@@ -145,17 +148,20 @@ func New(deps Deps) (*Service, error) {
 		ReleaseFiles: deps.Files.Releases, VolumeFiles: deps.Files.Volumes, Notify: deps.Notify})
 	plans, history, deploys := steps.Planner, steps.Revisions, steps.Deployer
 	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: keeper}
-	volumeList := volumes.New(volumes.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Files: deps.Files.Volumes, Redact: deps.Redact, Secrets: keeper})
+	mounted := mounting.New(deps.Store, deps.Runtime, env)
+	volumeBackups := backups.New(backups.Deps{Journal: j, Runtime: deps.Runtime, Volumes: mounted, Files: deps.Files.Volumes})
+	volumeRestores := restores.New(restores.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Volumes: mounted, Files: deps.Files.Volumes, Secrets: keeper})
 	return &Service{
 		Lifecycle: lifecycle,
 		Repairs: repairs.New(repairs.Deps{Journal: j, Planner: plans, Revisions: history, Secrets: keeper, History: repairHistory,
 			Runtime: deps.Runtime, Env: env, Readiness: env.Readiness(), Gateway: sharedGateway, Timeout: deps.RepairTimeout, PullTimeout: deps.RepairPullTimeout}),
 		Recovery: recovery.New(recovery.Deps{Journal: j, Deployer: deploys, Revisions: history, Secrets: keeper, Runtime: deps.Runtime,
-			Volumes: volumeList, Retry: deps.ResumeRetry}),
+			Backups: volumeBackups, Restores: volumeRestores, Retry: deps.ResumeRetry}),
 		Reads: &Reads{journal: j, revisions: history, repairs: repairHistory, runtime: deps.Runtime, env: env, readiness: env.Readiness(),
 			releaseFiles: deps.Files.Releases},
 		Containers: &Containers{store: deps.Store, runtime: deps.Runtime, gateway: sharedGateway},
-		Volumes:    volumeList,
+		Backups:    volumeBackups,
+		Restores:   volumeRestores,
 		Gateway: gatewaysettings.New(sharedGateway, gateway.Files{Gateway: deps.Files.Gateway, Settings: deps.Files.GatewaySettings, Releases: deps.Files.Releases},
 			deps.Runtime, deps.Log, journal.ActorOf),
 		journal: j, secrets: keeper, events: broker,
