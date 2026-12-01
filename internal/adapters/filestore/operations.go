@@ -296,26 +296,41 @@ func (s *Store) RunningOperations(context.Context) ([]release.Operation, error) 
 // ListOperations implements ports.StateStore: newest first, at most limit (default 100), only those
 // with an id above afterID, of release rel or of every release (""). Only those listed are read.
 func (s *Store) ListOperations(_ context.Context, rel string, afterID int64, limit int) ([]release.Operation, error) {
-	if rel != "" {
-		if err := checkRelease(rel); err != nil {
-			return nil, err
-		}
+	rels, err := s.releasesToList(rel)
+	if err != nil {
+		return nil, err
 	}
 	if limit <= 0 {
 		limit = 100
 	}
-	rels := []string{rel}
-	if rel == "" {
-		var err error
-		if rels, err = s.dirs("operations"); err != nil {
+	refs, err := s.refsAfter(rels, afterID)
+	if err != nil {
+		return nil, err
+	}
+	// every release's: an unreadable file hides its own only ('karga events <release>' says why)
+	return s.readRefs(refs, limit, rel == "")
+}
+
+// opRef names one operation file: its release and id.
+type opRef struct {
+	rel string
+	id  int64
+}
+
+// releasesToList are the releases ListOperations reads: rel, or every release with operations ("").
+func (s *Store) releasesToList(rel string) ([]string, error) {
+	if rel != "" {
+		if err := checkRelease(rel); err != nil {
 			return nil, err
 		}
+		return []string{rel}, nil
 	}
-	type ref struct {
-		rel string
-		id  int64
-	}
-	var refs []ref
+	return s.dirs("operations")
+}
+
+// refsAfter are the operations of rels with an id above afterID, newest first.
+func (s *Store) refsAfter(rels []string, afterID int64) ([]opRef, error) {
+	var refs []opRef
 	for _, r := range rels {
 		ids, err := s.ids(r)
 		if err != nil {
@@ -323,19 +338,25 @@ func (s *Store) ListOperations(_ context.Context, rel string, afterID int64, lim
 		}
 		for _, id := range ids {
 			if id > afterID {
-				refs = append(refs, ref{r, id})
+				refs = append(refs, opRef{r, id})
 			}
 		}
 	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].id > refs[j].id })
+	return refs, nil
+}
+
+// readRefs reads the operations of refs, at most limit; skipUnreadable leaves out one that cannot be
+// read instead of failing.
+func (s *Store) readRefs(refs []opRef, limit int, skipUnreadable bool) ([]release.Operation, error) {
 	var out []release.Operation
 	for _, r := range refs {
 		if len(out) == limit {
 			break
 		}
 		op, err := s.readOp(r.rel, r.id)
-		if err != nil && rel == "" {
-			continue // every release's: an unreadable file hides its own only ('karga events <release>' says why)
+		if err != nil && skipUnreadable {
+			continue
 		}
 		if err != nil {
 			return nil, err
