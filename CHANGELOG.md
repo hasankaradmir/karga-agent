@@ -29,4 +29,4 @@ karga-agent before its first release: the per-host server of karga (D49).
   `karga-agent` systemd unit).
 - **Code layout:** domain, application, ports and adapters (ADR-0020); the release service's use
   cases hold only what they use; secret material is kept in one package
-  (`application/secrets`).
+  (`application/secrets`); repairs, recovery and the deploy steps they share have their own packages.

@@ -32,7 +32,8 @@ type env struct {
 	home string
 }
 
-func newEnv(t *testing.T) *env {
+// newEnv is a release service on a fake runtime; options change its Deps.
+func newEnv(t *testing.T, options ...func(*Deps)) *env {
 	t.Helper()
 	home := t.TempDir()
 	store, err := filestore.Open(home)
@@ -47,7 +48,11 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
+	deps := Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)}
+	for _, option := range options {
+		option(&deps)
+	}
+	svc, err := New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

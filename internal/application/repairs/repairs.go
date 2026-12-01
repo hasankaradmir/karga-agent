@@ -1,4 +1,8 @@
-package releases
+// Package repairs brings releases back to their current revision without a new one (ADR-0012):
+// what is missing in the runtime is created again, a stopped or unhealthy container restarted, the
+// gateway synced; each repair backs off on its own and is given up on after repeated failures. The
+// reconciler decides when; karga reconcile and pause/resume ask for it.
+package repairs
 
 import (
 	"context"
@@ -8,11 +12,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -34,14 +39,14 @@ import (
 // ReconcileOperation is the operation type of reconciliation.
 const ReconcileOperation = release.OpReconcile
 
-// repairTimeout bounds how long a repair waits for what it recreated: the loop repairs one release
+// DefaultTimeout bounds how long a repair waits for what it recreated: the loop repairs one release
 // at a time, so one that does not come up must not hold up the others for long; it is tried again
 // later, with growing pauses.
-var repairTimeout = time.Minute
+const DefaultTimeout = time.Minute
 
-// repairPullTimeout bounds each image pull of a repair, for the same reason (SA-11): a registry
+// DefaultPullTimeout bounds each image pull of a repair, for the same reason (SA-11): a registry
 // that hangs would hold the loop for as long as the runtime's own limit (30 minutes).
-var repairPullTimeout = 5 * time.Minute
+const DefaultPullTimeout = 5 * time.Minute
 
 // NextRepair is when a failed repair of release name may be tried again (zero if none waits): a
 // loop that reacts to events only must come back then, as no event may follow.
@@ -57,7 +62,7 @@ type planned struct {
 	recreate     bool
 	// failed is the applied state of a workload whose last apply failed (its digest is empty).
 	failed *release.AppliedResource
-	// limit bounds do (repairTimeout when zero): a hung step must not hold up the loop.
+	// limit bounds do (the repair timeout when zero): a hung step must not hold up the loop.
 	limit time.Duration
 }
 
@@ -80,11 +85,11 @@ func (rp *Repairs) syncGateway(ctx context.Context) error {
 	return err
 }
 
-// run does p within its limit.
-func (repair planned) run(ctx context.Context) error {
+// run does the repair within its limit, or within fallback when it has none.
+func (repair planned) run(ctx context.Context, fallback time.Duration) error {
 	limit := repair.limit
 	if limit == 0 {
-		limit = repairTimeout
+		limit = fallback
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -116,7 +121,7 @@ func (rp *Repairs) repair(ctx context.Context, name string, force, emptyVolumes 
 	// What is observed below is acted on: nothing else may change the release meanwhile. A busy
 	// release is skipped; the command working on it leaves it as it should be.
 	unlock, err := rp.journal.Locks.TryLock(name)
-	if errors.Is(err, ErrLocked) {
+	if errors.Is(err, journal.ErrLocked) {
 		return &ReconcileResult{Release: name, Skipped: SkippedBusy}, nil
 	}
 	if err != nil {
@@ -141,7 +146,7 @@ func (rp *Repairs) repair(ctx context.Context, name string, force, emptyVolumes 
 	if err != nil {
 		return nil, err
 	}
-	present, err := existing(ctx, rp.runtime, name, applied)
+	present, err := deploying.Existing(ctx, rp.runtime, name, applied)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +157,7 @@ func (rp *Repairs) repair(ctx context.Context, name string, force, emptyVolumes 
 	}
 	operation, err := rp.journal.Begin(ctx, name, ReconcileOperation, current.CurrentRevision, false, release.Options{})
 	if err != nil {
-		if errors.Is(err, ErrInterrupted) { // the lock is held (tryLock above): begin cannot be locked out
+		if errors.Is(err, journal.ErrInterrupted) { // the lock is held (tryLock above): begin cannot be locked out
 			result.Skipped = "an interrupted operation waits to be resumed"
 			return result, nil
 		}
@@ -284,7 +289,7 @@ func (rp *Repairs) gatewayRepair(ctx context.Context, name string) (planned, boo
 	}
 	if err != nil {
 		// A sync may pull the gateway's image.
-		return planned{key: release.RepairKey{Release: name, What: "gateway"}, kind: "Gateway", name: gateway.ContainerName, action: "sync", do: rp.syncGateway, limit: repairPullTimeout}, true
+		return planned{key: release.RepairKey{Release: name, What: "gateway"}, kind: "Gateway", name: gateway.ContainerName, action: "sync", do: rp.syncGateway, limit: rp.pullTimeout}, true
 	}
 	return planned{}, false
 }
@@ -309,7 +314,7 @@ func (rp *Repairs) act(ctx context.Context, operation *release.Operation, curren
 	recreated, rerr := false, error(nil)
 	for _, repair := range todo {
 		if !repair.recreate {
-			step(repair, repair.run(ctx))
+			step(repair, repair.run(ctx, rp.timeout))
 			continue
 		}
 		if !recreated { // one plan recreates everything missing; each resource records the result
@@ -341,7 +346,7 @@ func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operatio
 	if err := rp.secrets.RestoreSecrets(current.Name, rev.Number, resources); err != nil {
 		return nil, err
 	}
-	plan, _, err := rp.planner.diffLive(ctx, runtime, current.Name, resources, present, "")
+	plan, _, err := rp.planner.DiffLive(ctx, runtime, current.Name, resources, present, "")
 	if err != nil {
 		return nil, err
 	}
@@ -350,15 +355,15 @@ func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operatio
 			c.Action = planning.ActionUnchanged
 		}
 	}
-	input := deployInput{Name: current.Name, Type: ReconcileOperation, Revision: current.CurrentRevision, Resources: resources,
-		Package: pkgOf(rev), Existing: &current}
-	input.Timeout = repairTimeout
+	input := deploying.Input{Name: current.Name, Type: ReconcileOperation, Revision: current.CurrentRevision, Resources: resources,
+		Package: deploying.PackageOf(rev), Existing: &current}
+	input.Timeout = rp.timeout
 	start := len(operation.Steps)
 	err = rp.env.Execute(ctx, runtime, deployment.ExecRequest{
 		Release: current.Name, Revision: current.CurrentRevision, Supported: rev.RuntimeSupported,
-		Resources: resources, Plan: plan, Timeout: input.Timeout, PullTimeout: repairPullTimeout,
+		Resources: resources, Plan: plan, Timeout: input.Timeout, PullTimeout: rp.pullTimeout,
 		OnStep: func(c planning.Change, st release.Step) error {
-			return rp.revisions.record(ctx, operation, input, c, st)
+			return rp.revisions.Record(ctx, operation, input, c, st)
 		},
 	})
 	return slices.Clone(operation.Steps[start:]), err
@@ -378,11 +383,6 @@ func (rp *Repairs) healed(ctx context.Context, runtime ports.Runtime, releaseNam
 	if err := rp.journal.Store.SaveResource(context.WithoutCancel(ctx), releaseName, applied); err != nil {
 		rp.journal.Log.Warn("reconcile: record repaired workload", "release", releaseName, "workload", applied.Name, "error", err)
 	}
-}
-
-// pkgOf is the package metadata a revision records.
-func pkgOf(rev release.Revision) packages.Metadata {
-	return packages.Metadata{Name: rev.PackageName, Version: rev.PackageVersion, Runtime: packages.Runtime{Supported: rev.RuntimeSupported}}
 }
 
 // Pause stops (or with paused false, resumes) reconciliation of a release.

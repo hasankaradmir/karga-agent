@@ -1,4 +1,4 @@
-package releases
+package deploying
 
 import (
 	"context"
@@ -18,22 +18,24 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// deployer applies a desired revision: it plans, records the revision and runs the plan as one
+// Deployer applies a desired revision: it plans, records the revision and runs the plan as one
 // operation, and settles the outcome.
-type deployer struct {
+type Deployer struct {
 	journal   *journal.Journal
-	planner   *planner
-	revisions *revisions
+	planner   *Planner
+	revisions *Revisions
 	secrets   *secrets.Keeper
 	repairs   *release.RepairHistory
 	runtime   ports.Runtime
 	env       *deployment.Env
+	// volumeFiles hold the volumes' restore points, which go with their volumes on an uninstall.
+	volumeFiles ports.VolumeFiles
 	// notify is told the name of a release an install, upgrade or rollback changed.
 	notify func(name string)
 }
 
-// deployInput is a desired revision, from install, upgrade or rollback.
-type deployInput struct {
+// Input is a desired revision, from install, upgrade or rollback.
+type Input struct {
 	CommonOptions
 	Name          string
 	Type          string // install, upgrade, rollback
@@ -56,21 +58,21 @@ type deployInput struct {
 	Progress func(deployment.Event)
 	// warn receives problems that do not stop the deployment (they become the result's warnings).
 	warn func(string)
-	// resumed deploys a revision that is already recorded, for an operation a stopped karga-agent left.
-	resumed bool
-	// unchanged is an upgrade with the package and values of the deployed revision: with nothing to
+	// Resumed deploys a revision that is already recorded, for an operation a stopped karga-agent left.
+	Resumed bool
+	// Unchanged is an upgrade with the package and values of the deployed revision: with nothing to
 	// change on the runtime either, it is no new revision (NoOp).
-	unchanged bool
+	Unchanged bool
 }
 
-// deploy plans the desired revision against the applied state and executes it.
-func (dp *deployer) deploy(ctx context.Context, input deployInput) (*Result, error) {
+// Deploy plans the desired revision against the applied state and executes it.
+func (dp *Deployer) Deploy(ctx context.Context, input Input) (*Result, error) {
 	applied, err := dp.journal.Store.ListResources(ctx, input.Name)
 	if err != nil {
 		return nil, err
 	}
 	runtime := dp.runtime
-	plan, anonymous, err := dp.planner.planLive(ctx, runtime, input.Name, input.Resources, applied, input.Strategy)
+	plan, anonymous, err := dp.planner.PlanLive(ctx, runtime, input.Name, input.Resources, applied, input.Strategy)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +81,7 @@ func (dp *deployer) deploy(ctx context.Context, input deployInput) (*Result, err
 	if input.Existing != nil {
 		result.From = input.Existing.CurrentRevision
 	}
-	if release.UpgradeIsNoOp(input.unchanged, input.Force, plan.HasChanges()) {
+	if release.UpgradeIsNoOp(input.Unchanged, input.Force, plan.HasChanges()) {
 		current := input.Existing.CurrentRevision
 		result.Revision, result.NoOp, result.Status = current, true, string(input.Existing.Status)
 		return result, nil
@@ -97,7 +99,7 @@ func (dp *deployer) deploy(ctx context.Context, input deployInput) (*Result, err
 	}
 
 	operationType := input.Type
-	if input.resumed {
+	if input.Resumed {
 		operationType = ResumeOperation
 	}
 	operation, err := dp.journal.Begin(ctx, input.Name, operationType, input.Revision, input.Force,
@@ -132,7 +134,7 @@ func (dp *deployer) deploy(ctx context.Context, input deployInput) (*Result, err
 // failed is the error of a deployment that failed with err, with a hint of what is serving now
 // and what to do; result gets the release's status. Failed revisions count against the history too,
 // or retrying a broken upgrade would fill the disk.
-func (dp *deployer) failed(ctx context.Context, input deployInput, result *Result, err error) error {
+func (dp *Deployer) failed(ctx context.Context, input Input, result *Result, err error) error {
 	result.Status = string(release.StatusFailed)
 	hint := fmt.Sprintf("revision %d failed", input.Revision)
 	var execErr *deployment.ExecError
@@ -144,7 +146,7 @@ func (dp *deployer) failed(ctx context.Context, input deployInput, result *Resul
 		hint += downHint(execErr.Down, input.Name, result.From)
 	case result.From > 0:
 		hint += fmt.Sprintf("; revision %d stays current. Inspect with 'karga status %s' (and 'docker logs'), then fix and upgrade or run 'karga rollback %s'", result.From, input.Name, input.Name)
-	case dp.revisions.discard(context.WithoutCancel(ctx), input.Name):
+	case dp.revisions.Discard(context.WithoutCancel(ctx), input.Name):
 		hint += "; nothing was installed. Fix the problem and run 'karga install' again"
 	default:
 		hint += fmt.Sprintf("; fix the problem and run 'karga install' again, or remove the failed release with 'karga uninstall %s'", input.Name)
@@ -157,7 +159,7 @@ func (dp *deployer) failed(ctx context.Context, input deployInput, result *Resul
 
 // run records the release and its new revision, executes plan step by step (each step recorded as
 // it ends) and settles the revision as deployed or failed.
-func (dp *deployer) run(ctx context.Context, runtime ports.Runtime, operation *release.Operation, input deployInput, plan planning.Plan) error {
+func (dp *Deployer) run(ctx context.Context, runtime ports.Runtime, operation *release.Operation, input Input, plan planning.Plan) error {
 	now := dp.journal.Now()
 	current := release.Release{Name: input.Name, PackageName: input.Package.Name, PackageVersion: input.Package.Version,
 		Status: release.StatusPending, CreatedAt: now, UpdatedAt: now}
@@ -186,7 +188,7 @@ func (dp *deployer) run(ctx context.Context, runtime ports.Runtime, operation *r
 		if err := tx.SaveRelease(ctx, current); err != nil {
 			return err
 		}
-		if input.resumed { // a resumed operation's revision is already recorded
+		if input.Resumed { // a resumed operation's revision is already recorded
 			return nil
 		}
 		return tx.CreateRevision(ctx, release.Revision{
@@ -204,7 +206,7 @@ func (dp *deployer) run(ctx context.Context, runtime ports.Runtime, operation *r
 		Release: input.Name, Revision: input.Revision, Supported: input.Package.Runtime.Supported,
 		Resources: input.Resources, Plan: plan, Timeout: input.Timeout,
 		OnStep: func(c planning.Change, st release.Step) error {
-			return dp.revisions.record(ctx, operation, input, c, st)
+			return dp.revisions.Record(ctx, operation, input, c, st)
 		},
 		OnProgress: input.Progress,
 		OnWarning:  input.warn,
@@ -232,4 +234,84 @@ func downHint(down []string, name string, from int) string {
 		what = fmt.Sprintf("workloads %s are down: their revision %d containers were", strings.Join(down, ", "), from)
 	}
 	return fmt.Sprintf(" and %s replaced. Run 'karga rollback %s %d' to start revision %d again", what, name, from, from)
+}
+
+// UninstallRelease removes a release's workloads and networks as one operation; volumes are kept
+// unless DeleteVolumes or retention: delete. With KeepHistory the revisions stay and the release is
+// marked uninstalled. The caller holds the release's lock.
+func (dp *Deployer) UninstallRelease(ctx context.Context, req UninstallRequest) (*Result, error) {
+	existing, err := dp.revisions.GetRelease(ctx, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, fmt.Errorf("release %s: %w", req.Name, ports.ErrNotFound)
+	}
+	if existing.Status == release.StatusUninstalled {
+		return nil, fmt.Errorf("%w: release %s is already uninstalled", ports.ErrConflict, req.Name)
+	}
+	runtime := dp.runtime
+	result := &Result{Release: req.Name, Revision: existing.CurrentRevision, From: existing.CurrentRevision, DryRun: req.DryRun}
+	if req.DryRun {
+		result.Status = string(existing.Status)
+		result.Plan, err = dp.env.DeletePlan(ctx, runtime, req.Name, req.DeleteVolumes)
+		return result, err
+	}
+	operation, err := dp.journal.Begin(ctx, req.Name, release.OpUninstall, existing.CurrentRevision, req.Force,
+		release.Options{DeleteVolumes: req.DeleteVolumes, KeepHistory: req.KeepHistory})
+	if err != nil {
+		return nil, err
+	}
+	err = dp.uninstall(ctx, runtime, *existing, req)
+	dp.journal.Finish(ctx, operation, err)
+	if err != nil {
+		return nil, err
+	}
+	result.Status = string(release.StatusUninstalled)
+	return result, nil
+}
+
+// uninstall removes what release current runs and its state.
+func (dp *Deployer) uninstall(ctx context.Context, runtime ports.Runtime, current release.Release, req UninstallRequest) error {
+	current.ClearInterrupted()
+	if err := current.StartUninstall(); err != nil {
+		return err
+	}
+	current.UpdatedAt = dp.journal.Now()
+	if err := dp.journal.Store.SaveRelease(ctx, current); err != nil {
+		return err
+	}
+	background := context.WithoutCancel(ctx)
+	if err := dp.env.Delete(ctx, runtime, req.Name, req.DeleteVolumes); err != nil {
+		current.Broke()
+		return errors.Join(err, dp.journal.Store.SaveRelease(background, current))
+	}
+	// The release is gone: a gateway that cannot drop its routes now does at its next sync.
+	if err := dp.env.SyncGateway(ctx, runtime); err != nil {
+		dp.journal.Log.Warn("uninstall: sync the gateway", "release", req.Name, "error", err)
+	}
+	dp.repairs.Reset(req.Name) // what was repaired, or given up on, is no more
+	if req.DeleteVolumes {
+		// The volumes' restore points go with them.
+		if err := dp.volumeFiles.RemoveRestorePoints(req.Name); err != nil {
+			return err
+		}
+	}
+	if !req.KeepHistory {
+		return dp.journal.Store.DeleteRelease(background, req.Name)
+	}
+	current.Uninstalled()
+	current.UpdatedAt = dp.journal.Now()
+	return dp.journal.Store.InTx(background, func(tx ports.StateStore) error {
+		applied, err := tx.ListResources(background, req.Name)
+		if err != nil {
+			return err
+		}
+		for _, a := range applied {
+			if err := tx.DeleteResource(background, req.Name, a.Kind, a.Name); err != nil {
+				return err
+			}
+		}
+		return tx.SaveRelease(background, current)
+	})
 }

@@ -1,4 +1,4 @@
-package releases
+package deploying
 
 import (
 	"context"
@@ -15,9 +15,9 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// revisions keeps a release's recorded state: the applied resources step by step, the outcome of
+// Revisions keeps a release's recorded state: the applied resources step by step, the outcome of
 // a revision, and the history it prunes.
-type revisions struct {
+type Revisions struct {
 	journal      *journal.Journal
 	secrets      *secrets.Keeper
 	runtime      ports.Runtime
@@ -25,7 +25,7 @@ type revisions struct {
 	volumeFiles  ports.VolumeFiles
 }
 
-func (rv *revisions) getRelease(ctx context.Context, name string) (*release.Release, error) {
+func (rv *Revisions) GetRelease(ctx context.Context, name string) (*release.Release, error) {
 	current, err := rv.journal.Store.GetRelease(ctx, name)
 	if errors.Is(err, ports.ErrNotFound) {
 		return nil, nil
@@ -36,8 +36,8 @@ func (rv *revisions) getRelease(ctx context.Context, name string) (*release.Rele
 	return &current, nil
 }
 
-// sameAsCurrent reports whether existing is deployed with in's package and values (release.Unchanged).
-func (rv *revisions) sameAsCurrent(ctx context.Context, existing *release.Release, input deployInput) (bool, error) {
+// SameAsCurrent reports whether existing is deployed with in's package and values (release.Unchanged).
+func (rv *Revisions) SameAsCurrent(ctx context.Context, existing *release.Release, input Input) (bool, error) {
 	if existing == nil || existing.Status != release.StatusDeployed {
 		return false, nil
 	}
@@ -52,8 +52,8 @@ func (rv *revisions) sameAsCurrent(ctx context.Context, existing *release.Releas
 	return release.Unchanged(existing, current, input.PackageDigest, valuesDigest), nil
 }
 
-// revisionOrCurrent resolves revision 0 to the current revision.
-func (rv *revisions) revisionOrCurrent(ctx context.Context, name string, number int) (release.Revision, error) {
+// RevisionOrCurrent resolves revision 0 to the current revision.
+func (rv *Revisions) RevisionOrCurrent(ctx context.Context, name string, number int) (release.Revision, error) {
 	if number == 0 {
 		current, err := rv.journal.Store.GetRelease(ctx, name)
 		if err != nil {
@@ -66,10 +66,10 @@ func (rv *revisions) revisionOrCurrent(ctx context.Context, name string, number 
 	return rv.journal.Store.GetRevision(ctx, name, number)
 }
 
-// record persists one executor step: progress on the operation and the applied state of the resource.
+// Record persists one executor step: progress on the operation and the applied state of the resource.
 // A failed workload is stored with an empty digest so the next plan recreates it; a kept-previous
 // step (failed replace) leaves the applied state alone.
-func (rv *revisions) record(ctx context.Context, operation *release.Operation, input deployInput, change planning.Change, step release.Step) error {
+func (rv *Revisions) Record(ctx context.Context, operation *release.Operation, input Input, change planning.Change, step release.Step) error {
 	ctx = context.WithoutCancel(ctx)
 	operation.Steps = append(operation.Steps, step)
 	rv.journal.Log.Debug("step", "operation_id", operation.ID, "release", input.Name, "resource", string(change.Kind)+"/"+change.Name, "action", step.Action, "status", step.Status)
@@ -103,7 +103,7 @@ func (rv *revisions) record(ctx context.Context, operation *release.Operation, i
 }
 
 // settle records the outcome of a revision and the release it leaves, together.
-func (rv *revisions) settle(ctx context.Context, current release.Release, revision int, status release.RevisionStatus, description string) error {
+func (rv *Revisions) settle(ctx context.Context, current release.Release, revision int, status release.RevisionStatus, description string) error {
 	return rv.journal.Store.InTx(ctx, func(tx ports.StateStore) error {
 		if err := tx.UpdateRevisionStatus(ctx, current.Name, revision, status, description); err != nil {
 			return err
@@ -114,7 +114,7 @@ func (rv *revisions) settle(ctx context.Context, current release.Release, revisi
 
 // prune keeps the newest historyMax revisions. The current revision and any revision whose files are still
 // mounted by an applied resource are never removed (D13).
-func (rv *revisions) prune(ctx context.Context, name string, historyMax int) error {
+func (rv *Revisions) prune(ctx context.Context, name string, historyMax int) error {
 	if historyMax <= 0 {
 		return nil
 	}
@@ -151,7 +151,7 @@ func (rv *revisions) prune(ctx context.Context, name string, historyMax int) err
 // release (SA-18): a rollback still finds its image. An image with pullPolicy never (built on
 // the host, karga cannot pull it again) stays, and so does one a container uses (Docker refuses).
 // Nothing here fails the deployment.
-func (rv *revisions) removeImages(ctx context.Context, gone []release.Revision) {
+func (rv *Revisions) removeImages(ctx context.Context, gone []release.Revision) {
 	candidates := map[string]bool{}
 	for _, revision := range gone {
 		imgs, _ := imagesOf(revision) // unreadable: nothing to remove
@@ -214,10 +214,10 @@ func imagesOf(revision release.Revision) (map[string]string, error) {
 	return out, nil
 }
 
-// discard removes a release that never had a deployed revision and owns nothing in the runtime (an
+// Discard removes a release that never had a deployed revision and owns nothing in the runtime (an
 // install that failed before creating anything), with its files, so it does not linger as a failed
 // release nor leave its secrets on disk.
-func (rv *revisions) discard(ctx context.Context, name string) bool {
+func (rv *Revisions) Discard(ctx context.Context, name string) bool {
 	applied, err := rv.journal.Store.ListResources(ctx, name)
 	if err != nil || len(applied) > 0 {
 		return false

@@ -46,7 +46,7 @@ func (rd *Reads) History(ctx context.Context, name string) ([]release.Revision, 
 
 // Values returns the user overrides of a revision (0 = current), or with all the merged values.
 func (rd *Reads) Values(ctx context.Context, name string, revision int, all bool) (map[string]any, error) {
-	rev, err := rd.revisions.revisionOrCurrent(ctx, name, revision)
+	rev, err := rd.revisions.RevisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func (rd *Reads) Values(ctx context.Context, name string, revision int, all bool
 // Manifest returns a revision's resources with secret values shown as <redacted>.
 // Notes returns the rendered NOTES.txt of a revision (0: the current one), "" if the package has none.
 func (rd *Reads) Notes(ctx context.Context, name string, revision int) (string, error) {
-	rev, err := rd.revisions.revisionOrCurrent(ctx, name, revision)
+	rev, err := rd.revisions.RevisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return "", err
 	}
@@ -67,7 +67,7 @@ func (rd *Reads) Notes(ctx context.Context, name string, revision int) (string, 
 }
 
 func (rd *Reads) Manifest(ctx context.Context, name string, revision int) ([]resource.Resource, error) {
-	rev, err := rd.revisions.revisionOrCurrent(ctx, name, revision)
+	rev, err := rd.revisions.RevisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +214,7 @@ func (rd *Reads) Diff(ctx context.Context, name string, from, to int) (*Revision
 	if err != nil {
 		return nil, err
 	}
-	b, err := rd.revisions.revisionOrCurrent(ctx, name, to)
+	b, err := rd.revisions.RevisionOrCurrent(ctx, name, to)
 	if err != nil {
 		return nil, err
 	}

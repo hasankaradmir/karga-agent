@@ -83,6 +83,38 @@ linters:
             - pkg: github.com/hasankaradmir/karga-sdk/api
               desc: only internal/adapters/socketapi knows the API
 
+        # The deploy steps serve the release use cases and call none of them.
+        deploying:
+          files:
+            - "**/internal/application/deploying/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
+              desc: the deploy steps call no use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/repairs
+              desc: the deploy steps call no use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/recovery
+              desc: the deploy steps call no use case
+        # Repairs build on the deploy steps; they call no other use case.
+        repairs:
+          files:
+            - "**/internal/application/repairs/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
+              desc: repairs call no other use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/recovery
+              desc: repairs call no other use case
+        # Recovery builds on the deploy steps and the volume service; it calls no other use case.
+        recovery:
+          files:
+            - "**/internal/application/recovery/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
+              desc: recovery calls no other use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/repairs
+              desc: recovery calls no other use case
         # Secret material is kept in one package any use case can rely on: it builds on the domain and
         # the ports only, never on another use case.
         secrets:

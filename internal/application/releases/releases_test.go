@@ -430,7 +430,7 @@ func TestStateKeyAndKeyedDigests(t *testing.T) {
 		t.Fatalf("values digest not keyed: %q %v", rev.ValuesDigest, err)
 	}
 	// Another key gives another digest; the same key the same one.
-	a := e.svc.Lifecycle.env.Digest([]byte("pw"))
+	a := e.svc.Reads.env.Digest([]byte("pw"))
 	with := func(key []byte) *secrets.Keeper { return secrets.New(secrets.Config{Key: key}) }
 	if with([]byte("another-key-of-16b")).Digest([]byte("pw")) == a {
 		t.Fatal("digest does not depend on the key")
@@ -621,7 +621,7 @@ func TestRegisterSecretsAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Lifecycle.env.Host(), Files: homefs.Files(e.home),
+	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Reads.env.Host(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)
@@ -659,7 +659,7 @@ func TestRegisterSecretsOfAFailedRevision(t *testing.T) {
 		t.Fatal("upgrade did not fail")
 	}
 	var got []string
-	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Lifecycle.env.Host(), Files: homefs.Files(e.home),
+	restarted, err := New(Deps{Store: e.svc.journal.Store, Runtime: e.rt, Host: e.svc.Reads.env.Host(), Files: homefs.Files(e.home),
 		Redact: func(v string) { got = append(got, v) }})
 	if err != nil {
 		t.Fatal(err)

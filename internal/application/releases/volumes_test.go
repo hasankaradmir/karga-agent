@@ -343,9 +343,7 @@ func TestVolumeRestoreResumes(t *testing.T) {
 		}
 	}
 	e.rt.Calls = nil
-	if err := e.svc.Recovery.resumeRelease(ctx, "vol"); err != nil {
-		t.Fatal(err)
-	}
+	<-e.svc.Recovery.Resume(ctx)
 	if got := volumeFiles(e); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("after resume: %v", got)
 	}
@@ -380,9 +378,7 @@ func TestVolumeRestoreResumeKeepsBackupOnEarlyError(t *testing.T) {
 	}
 	statfs := e.svc.Volumes.FreeSpace
 	e.svc.Volumes.FreeSpace = func() (uint64, error) { return 0, errors.New("statfs: input/output error") }
-	if err := e.svc.Recovery.resumeRelease(ctx, "vol"); err == nil {
-		t.Fatal("resume did not fail")
-	}
+	<-e.svc.Recovery.Resume(ctx) // fails before it begins: logged, the operation stays running
 	if _, err := os.Stat(from); err != nil {
 		t.Fatalf("the kept backup is gone: %v", err)
 	}
@@ -391,9 +387,7 @@ func TestVolumeRestoreResumeKeepsBackupOnEarlyError(t *testing.T) {
 	}
 
 	e.svc.Volumes.FreeSpace = statfs
-	if err := e.svc.Recovery.resumeRelease(ctx, "vol"); err != nil {
-		t.Fatal(err)
-	}
+	<-e.svc.Recovery.Resume(ctx)
 	if got := volumeFiles(e); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("after resume: %v", got)
 	}
@@ -410,9 +404,7 @@ func TestVolumeRestoreResumeWithoutBackup(t *testing.T) {
 	if _, err := e.svc.journal.Begin(ctx, "vol", "volume-restore", 1, false, release.Options{Restore: &release.RestoreOptions{Volume: "data", From: "/nonexistent"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.Recovery.resumeRelease(ctx, "vol"); err != nil {
-		t.Fatal(err)
-	}
+	<-e.svc.Recovery.Resume(ctx)
 	if current, _ := e.svc.journal.Store.GetRelease(ctx, "vol"); !current.Paused {
 		t.Fatalf("release not paused: %+v", current)
 	}

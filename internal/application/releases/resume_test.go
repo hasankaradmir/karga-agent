@@ -235,14 +235,12 @@ func TestOperationsRecordTheirUser(t *testing.T) {
 // Resume holds the releases it resumes from the start, resumes them in the background, and tries
 // again while the runtime is unavailable (karga-agent started before Docker).
 func TestResumeWaitsForTheRuntime(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, func(d *Deps) { d.ResumeRetry = 20 * time.Millisecond })
 	must[*Result](t)(e.install())
 	must[*Result](t)(e.upgrade("image.tag=7.2"))
 	e.crash("upgrade", 2, release.StatusUpgrading)
 	delete(e.rt.Workloads, e.rt.Name("cache-redis"))
 	e.rt.Fail = map[string]error{"Info:": fmt.Errorf("docker is starting: %w", ports.ErrUnavailable)}
-	resumeRetry = 20 * time.Millisecond
-	t.Cleanup(func() { resumeRetry = 5 * time.Second })
 
 	done := e.svc.Recovery.Resume(context.Background())
 	// The release is held: a command waits for its resume instead of meeting it interrupted.

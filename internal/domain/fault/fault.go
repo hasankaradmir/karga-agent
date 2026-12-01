@@ -6,3 +6,13 @@ import "errors"
 
 // ErrInvalid marks what the caller asked for as not valid (a setting, a document, a request).
 var ErrInvalid = errors.New("invalid")
+
+// Invalid marks err as the caller's (a package that does not render, values that do not validate):
+// errors.Is finds ErrInvalid in it, and its message is unchanged.
+func Invalid(err error) error { return invalid{err} }
+
+type invalid struct{ error }
+
+func (e invalid) Unwrap() error { return e.error }
+
+func (invalid) Is(target error) bool { return target == ErrInvalid }

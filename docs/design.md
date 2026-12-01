@@ -80,14 +80,15 @@ reconciler`, the queue and the loop; `releases.Repairs.Repair`, the repairs; `re
 cmd/karga-agent                entry point
 internal/bootstrap              the composition root: takes KARGA_HOME, builds the adapters and the
                                 services, serves the socket, runs the reconciler, shuts down in order
-internal/application/releases   the release service, built once by New(Deps): its use cases Lifecycle
-                                (install, upgrade, rollback, uninstall), Repairs (reconcile, pause),
-                                Recovery (resume at start), Reads (status, history, operations) and
-                                Containers (logs, exec), each holding only what it uses, over four
-                                helpers: planner (render, plan), deployer (an operation that applies a
-                                revision), revisions (what is recorded: steps, outcomes, history) and
-                                secretFiles (digests, Secret files, the redactor); it builds Volumes
-                                and Gateway
+internal/application/releases   the release service, built once by New(Deps): the use cases Lifecycle
+                                (install, upgrade, rollback, uninstall), Reads (status, history,
+                                operations) and Containers (logs, exec), each holding only what it
+                                uses; it builds Repairs, Recovery, Volumes and Gateway
+internal/application/deploying  the deploy steps the use cases share: Planner (render, plan), Deployer
+                                (an operation that applies a revision or uninstalls a release) and
+                                Revisions (what is recorded: steps, outcomes, history)
+internal/application/repairs    repairs to the current revision (the reconciler's), pause and resume
+internal/application/recovery   at start, finishing or aborting the operations a stop left running
 internal/application/secrets    secret material: keyed digests, the Secret values a revision wrote and
                                 their restore, the log redactor, masked operations and writeOnly values
 internal/application/journal    operations as recorded (begin, finish), per-release locks and the

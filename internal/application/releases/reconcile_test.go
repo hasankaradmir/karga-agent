@@ -378,19 +378,17 @@ func TestStatusShowsOnlyThisInstallsRepairs(t *testing.T) {
 }
 
 // TestRepairPullHasATimeout: a repair whose image pull does not end gives up after
-// repairPullTimeout, so the loop goes on with the other releases (SA-11).
+// the repair pull timeout, so the loop goes on with the other releases (SA-11).
 // A one-step repair (a start, a restart, a gateway sync) has a deadline too: a daemon that does
 // not answer must not hold up the loop, which repairs one release at a time.
 func TestRepairStepHasATimeout(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, func(d *Deps) { d.RepairTimeout = 50 * time.Millisecond })
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	if err := e.rt.StopWorkload(ctx, e.rt.Name("cache-redis"), 0); err != nil {
 		t.Fatal(err)
 	}
 	e.rt.SetHangStarts(true)
-	defer func(d time.Duration) { repairTimeout = d }(repairTimeout)
-	repairTimeout = 50 * time.Millisecond
 	done := make(chan *ReconcileResult, 1)
 	go func() {
 		result, _ := e.svc.Repairs.Repair(ctx, "cache", true)
@@ -407,7 +405,7 @@ func TestRepairStepHasATimeout(t *testing.T) {
 }
 
 func TestRepairPullHasATimeout(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, func(d *Deps) { d.RepairPullTimeout = 50 * time.Millisecond })
 	ctx := context.Background()
 	must[*Result](t)(e.install())
 	if err := e.rt.DeleteWorkload(ctx, e.rt.Name("cache-redis")); err != nil {
@@ -415,8 +413,6 @@ func TestRepairPullHasATimeout(t *testing.T) {
 	}
 	clear(e.rt.Images) // the repair has to pull
 	e.rt.SetHangPulls(true)
-	defer func(d time.Duration) { repairPullTimeout = d }(repairPullTimeout)
-	repairPullTimeout = 50 * time.Millisecond
 	done := make(chan error, 1)
 	go func() {
 		_, err := e.svc.Repairs.Repair(ctx, "cache", true)
@@ -437,7 +433,7 @@ func TestRepairPullHasATimeout(t *testing.T) {
 // revision's alias. The proxy is pointed at the new container once it runs, not after its health
 // check: it is the only one, and traffic went nowhere for the whole wait.
 func TestRepairRoutesTheProxyOnceTheWorkloadRuns(t *testing.T) {
-	e := newEnv(t)
+	e := newEnv(t, func(d *Deps) { d.RepairTimeout = time.Second })
 	ctx := context.Background()
 	must[*Result](t)(e.install("service.enabled=true"))
 	must[*Result](t)(e.upgrade("service.enabled=true", "service.port=6380")) // revision 2; redis keeps r1
@@ -449,8 +445,6 @@ func TestRepairRoutesTheProxyOnceTheWorkloadRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.rt.Health = ports.HealthStarting // the new container is not ready during the repair
-	defer func(d time.Duration) { repairTimeout = d }(repairTimeout)
-	repairTimeout = time.Second
 	routed := make(chan bool, 1)
 	done := make(chan struct{})
 	go func() {
