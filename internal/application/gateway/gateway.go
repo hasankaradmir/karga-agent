@@ -256,23 +256,19 @@ func (g *Gateway) Current(ctx context.Context) (string, error) {
 }
 
 func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error) {
-	rt := g.rt
 	targets, err := g.targetsOf(ctx, self)
 	if err != nil {
 		return nil, err
 	}
 	dir := g.files.Gateway.Dir()
 	exposed := slices.ContainsFunc(targets, func(t Target) bool { return len(t.Routes) > 0 })
-	gws, err := gateways(ctx, rt)
+	gws, err := gateways(ctx, g.rt)
 	if err != nil {
 		return nil, err
 	}
 	// The machine has one gateway. Another KARGA_HOME's is never replaced nor removed: two servers
 	// would replace each other's for ever (one karga-agent per host).
-	for _, o := range gws {
-		if strings.HasPrefix(o.Labels[labelSource], dir+" ") {
-			continue
-		}
+	if o, ok := foreignGateway(gws, dir); ok {
 		if !exposed {
 			return nil, g.files.Gateway.RemoveDir(dir)
 		}
@@ -281,12 +277,7 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 			ports.ErrConflict, o.Name, filepath.Dir(other))
 	}
 	if !exposed {
-		for _, o := range gws {
-			if err := ports.RemoveWorkload(ctx, rt, o.Name); err != nil && !errors.Is(err, ports.ErrNotFound) {
-				return nil, err
-			}
-		}
-		return nil, g.files.Gateway.RemoveDir(dir)
+		return nil, g.removeAll(ctx, gws, dir)
 	}
 	settings, err := ReadSettings(g.files.Settings)
 	if err != nil {
@@ -296,29 +287,59 @@ func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error)
 		return nil, err
 	}
 	want := request(g.platform.Proxies, dir)
-	var old []string
-	have := false
-	for _, o := range gws {
-		if o.Name == want.Name {
-			have = true
-		} else {
-			old = append(old, o.Name)
-		}
-	}
+	have, old := splitGateways(gws, want.Name)
 	if !have {
 		if err := g.create(ctx, want); err != nil {
 			return nil, err
 		}
 	}
-	if st, err := rt.GetWorkload(ctx, want.Name); err != nil || st.State != ports.StateRunning {
-		if err := rt.StartWorkload(ctx, want.Name); err != nil {
-			return targets, err
-		}
+	if err := g.startIfStopped(ctx, want.Name); err != nil {
+		return targets, err
 	}
 	if len(old) == 0 {
 		return targets, nil
 	}
 	return targets, g.handOver(ctx, settings, targets, want.Name, have, old)
+}
+
+// foreignGateway is the first of gws another KARGA_HOME's karga-agent made (its source is not dir).
+func foreignGateway(gws []ports.Object, dir string) (ports.Object, bool) {
+	for _, o := range gws {
+		if !strings.HasPrefix(o.Labels[labelSource], dir+" ") {
+			return o, true
+		}
+	}
+	return ports.Object{}, false
+}
+
+// removeAll removes every gateway container of gws, then the gateway directory dir.
+func (g *Gateway) removeAll(ctx context.Context, gws []ports.Object, dir string) error {
+	for _, o := range gws {
+		if err := ports.RemoveWorkload(ctx, g.rt, o.Name); err != nil && !errors.Is(err, ports.ErrNotFound) {
+			return err
+		}
+	}
+	return g.files.Gateway.RemoveDir(dir)
+}
+
+// splitGateways tells whether gws holds the container want, and names the others.
+func splitGateways(gws []ports.Object, want string) (have bool, old []string) {
+	for _, o := range gws {
+		if o.Name == want {
+			have = true
+		} else {
+			old = append(old, o.Name)
+		}
+	}
+	return have, old
+}
+
+// startIfStopped starts the gateway container name unless it runs.
+func (g *Gateway) startIfStopped(ctx context.Context, name string) error {
+	if st, err := g.rt.GetWorkload(ctx, name); err != nil || st.State != ports.StateRunning {
+		return g.rt.StartWorkload(ctx, name)
+	}
+	return nil
 }
 
 // targetsOf is what the gateway routes to. Another release's certificate that cannot be read leaves

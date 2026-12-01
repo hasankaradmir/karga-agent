@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -564,4 +565,47 @@ func filesOf(home string) Files {
 func writeSettings(home string, s gatewaydomain.Settings) error {
 	_, err := homefs.Gateway{Home: home}.WriteRevision(s, "", "settings")
 	return err
+}
+
+// PlanSettings reports its problems in a fixed order: the settings' own, then listeners removed or
+// changed while in use, then ports another process holds; its risk names what goes, then what opens.
+func TestPlanSettingsOrder(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	busy := held.Addr().(*net.TCPAddr).Port
+	tcp := func(name string, port int) gatewaydomain.Listener {
+		return gatewaydomain.Listener{Name: name, Port: port, Protocol: gatewaydomain.ProtocolTCP}
+	}
+	applied := gatewaydomain.Settings{Listen: []string{"127.0.0.1"},
+		Listeners: append(gatewaydomain.DefaultListeners(), tcp("pg", 5432), tcp("q", 6000), tcp("r", 6001), tcp("old", 7000))}
+	if err := writeSettings(home, applied); err != nil {
+		t.Fatal(err)
+	}
+	rt := fakeruntime.New("img")
+	proxyOf(t, rt, home, "a", nil, []Route{{Service: "db", Port: 5432, Listener: "pg"}, {Service: "q", Port: 6000, Listener: "q"},
+		{Service: "r", Port: 6001, Listener: "r"}})
+	edited := gatewaydomain.Settings{Listen: []string{"127.0.0.1", "0.0.0.0"},
+		Listeners: append(gatewaydomain.DefaultListeners(), gatewaydomain.Listener{Name: "q", Port: 6000, Protocol: gatewaydomain.ProtocolHTTP},
+			tcp("r", busy), tcp("dup", 9000), tcp("dup", 9001))}
+	plan, err := New(rt, testPlatform(false), filesOf(home)).PlanSettings(ctx, edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := "127.0.0.1:" + strconv.Itoa(busy)
+	want := []string{`listener "dup" is defined twice`, "listener pg is used by a/db; remove those exposures first",
+		"listener q is used by a/q; its protocol cannot change", "listener r: " + taken + " is taken by another process on this host"}
+	if !slices.Equal(plan.Problems, want) {
+		t.Errorf("problems:\n got %q\nwant %q", plan.Problems, want)
+	}
+	wantRisk := "this removes listener old; every exposed service becomes reachable on 0.0.0.0, from other machines too; " +
+		"listener r opens 0.0.0.0:" + strconv.Itoa(busy) + " to other machines; listener dup opens 0.0.0.0:9000 to other machines; " +
+		"listener dup opens 0.0.0.0:9001 to other machines"
+	if plan.Risk != wantRisk {
+		t.Errorf("risk:\n got %q\nwant %q", plan.Risk, wantRisk)
+	}
 }

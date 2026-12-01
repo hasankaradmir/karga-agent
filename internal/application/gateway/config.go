@@ -52,58 +52,82 @@ func buildConfig(settings gatewaydomain.Settings, targets []Target, mountPath st
 			if _, published := t.upstream(r.Service, r.Port); !ok || !published {
 				continue
 			}
-			u := uses[l.Name]
-			if u == nil {
-				u = &use{certs: map[string]ports.ProxyCert{}, seen: map[string]bool{}}
-				uses[l.Name] = u
-			}
-			cluster := Cluster(t.Release, r.Service, r.Port)
-			switch {
-			case l.Protocol == gatewaydomain.ProtocolTCP:
-				if u.tcp == "" {
-					u.tcp = cluster
-					if l.ProxyProtocol != "" {
-						// Its own cluster: the service port may be exposed elsewhere without the header.
-						u.tcp = cluster + "_pp" + l.ProxyProtocol
-						cfg.Clusters = append(cfg.Clusters, ports.ProxyCluster{Name: u.tcp, Host: t.IP, Port: r.Port, ProxyProtocol: l.ProxyProtocol})
-					}
-				}
-			case !u.seen[r.key()]:
-				u.seen[r.key()] = true
-				u.routes = append(u.routes, ports.ProxyRoute{Host: r.Host, Path: r.Path, Exact: r.PathType == resource.PathExact, To: r.To, Cluster: cluster})
-				if _, ok := u.certs[r.Host]; l.Protocol == gatewaydomain.ProtocolHTTPS && !ok {
-					n := mountPath + "/certs/" + certName(t.Release, l.Name, r.Host, r.CertDir)
-					u.certs[r.Host] = ports.ProxyCert{Chain: n + ".crt", Key: n + ".key"}
-				}
-			}
+			useOf(uses, l.Name).add(&cfg, l, t, r, mountPath)
 		}
 	}
 	for _, l := range settings.Listeners {
-		u := uses[l.Name]
-		var redirects map[string]int
-		if l.Protocol == gatewaydomain.ProtocolHTTP && l.RedirectHTTPS {
-			redirects = redirectHosts(settings, uses, u)
-		}
-		if u == nil && len(redirects) == 0 {
-			continue
-		}
-		lim, _ := l.Limits() // validated when the settings were written
-		for _, ip := range settings.Listen {
-			if l.Protocol == gatewaydomain.ProtocolTCP {
-				cfg.TCP = append(cfg.TCP, ports.ProxyTCPListener{Address: ip, Port: l.Port, Cluster: u.tcp, IdleTimeout: lim.IdleTimeout})
-			} else {
-				hl := ports.ProxyHTTPListener{Address: ip, Port: l.Port, Redirects: redirects, Limits: ports.ProxyHTTPLimits(lim)}
-				if u != nil {
-					hl.Routes = u.routes
-					if l.Protocol == gatewaydomain.ProtocolHTTPS {
-						hl.Certs = u.certs
-					}
-				}
-				cfg.HTTP = append(cfg.HTTP, hl)
-			}
-		}
+		appendListeners(&cfg, settings, l, uses)
 	}
 	return cfg
+}
+
+// useOf is what listener has attached so far, made on first use.
+func useOf(uses map[string]*use, listener string) *use {
+	u := uses[listener]
+	if u == nil {
+		u = &use{certs: map[string]ports.ProxyCert{}, seen: map[string]bool{}}
+		uses[listener] = u
+	}
+	return u
+}
+
+// add attaches route r of target t to listener l: a tcp listener goes to its first service, an
+// http(s) one gets each host and path once, and each https host its certificate.
+func (u *use) add(cfg *ports.ProxyConfig, l gatewaydomain.Listener, t Target, r Route, mountPath string) {
+	cluster := Cluster(t.Release, r.Service, r.Port)
+	switch {
+	case l.Protocol == gatewaydomain.ProtocolTCP:
+		u.addTCP(cfg, l, t.IP, r.Port, cluster)
+	case !u.seen[r.key()]:
+		u.seen[r.key()] = true
+		u.routes = append(u.routes, ports.ProxyRoute{Host: r.Host, Path: r.Path, Exact: r.PathType == resource.PathExact, To: r.To, Cluster: cluster})
+		if _, ok := u.certs[r.Host]; l.Protocol == gatewaydomain.ProtocolHTTPS && !ok {
+			n := mountPath + "/certs/" + certName(t.Release, l.Name, r.Host, r.CertDir)
+			u.certs[r.Host] = ports.ProxyCert{Chain: n + ".crt", Key: n + ".key"}
+		}
+	}
+}
+
+// addTCP gives tcp listener l the cluster of its first service; with a PROXY protocol header, a
+// cluster of its own that sends it.
+func (u *use) addTCP(cfg *ports.ProxyConfig, l gatewaydomain.Listener, ip string, port int, cluster string) {
+	if u.tcp != "" {
+		return
+	}
+	u.tcp = cluster
+	if l.ProxyProtocol == "" {
+		return
+	}
+	// Its own cluster: the service port may be exposed elsewhere without the header.
+	u.tcp = cluster + "_pp" + l.ProxyProtocol
+	cfg.Clusters = append(cfg.Clusters, ports.ProxyCluster{Name: u.tcp, Host: ip, Port: port, ProxyProtocol: l.ProxyProtocol})
+}
+
+// appendListeners opens listener l on every listen address, if it is used or redirects to HTTPS.
+func appendListeners(cfg *ports.ProxyConfig, settings gatewaydomain.Settings, l gatewaydomain.Listener, uses map[string]*use) {
+	u := uses[l.Name]
+	var redirects map[string]int
+	if l.Protocol == gatewaydomain.ProtocolHTTP && l.RedirectHTTPS {
+		redirects = redirectHosts(settings, uses, u)
+	}
+	if u == nil && len(redirects) == 0 {
+		return
+	}
+	lim, _ := l.Limits() // validated when the settings were written
+	for _, ip := range settings.Listen {
+		if l.Protocol == gatewaydomain.ProtocolTCP {
+			cfg.TCP = append(cfg.TCP, ports.ProxyTCPListener{Address: ip, Port: l.Port, Cluster: u.tcp, IdleTimeout: lim.IdleTimeout})
+			continue
+		}
+		hl := ports.ProxyHTTPListener{Address: ip, Port: l.Port, Redirects: redirects, Limits: ports.ProxyHTTPLimits(lim)}
+		if u != nil {
+			hl.Routes = u.routes
+			if l.Protocol == gatewaydomain.ProtocolHTTPS {
+				hl.Certs = u.certs
+			}
+		}
+		cfg.HTTP = append(cfg.HTTP, hl)
+	}
 }
 
 // redirectHosts returns the hosts served on an https listener but not on the http listener u, each
