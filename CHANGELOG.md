@@ -9,7 +9,8 @@ The history before it is in git.
 karga-agent before its first release: the per-host server of karga (D49).
 
 - **Releases:** install, upgrade, rollback and uninstall of packages rendered with karga-sdk; every
-  change is an immutable revision; plans with `recreate` and `replace` strategies; dry runs.
+  change is an immutable revision; plans with `recreate` and `replace` strategies; dry runs. A workload
+  that does not get ready is named in the error, not the workload that waited for it.
 - **Repairs:** a reconciler keeps every release as declared (removed, stopped, unhealthy or
   hand-changed containers), with back-off, give-up and pause/resume. Each missing resource backs
   off on its own: a workload removed right after another was recreated is recreated at once.

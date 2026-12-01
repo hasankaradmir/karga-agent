@@ -42,8 +42,9 @@ func TestDependsOnFailedDependency(t *testing.T) {
 	r, _ := newProxyRequest(t)
 	r.req.Resources = dependentManifest(r.port())
 	r.rt.Health = ports.HealthUnhealthy
-	if err := r.run(); err == nil {
-		t.Fatal("expected failure")
+	// The error is redis's, by its name: app only waited for it (Nextcloud B2).
+	if err := r.run(); err == nil || !strings.HasPrefix(err.Error(), "workload cache-redis-") || strings.Contains(err.Error(), `"app"`) {
+		t.Fatalf("want redis's error, got %v", err)
 	}
 	if slices.Contains(r.rt.Calls, "CreateWorkload:cache-app") {
 		t.Fatalf("app started although redis never got ready: %v", r.rt.Calls)
