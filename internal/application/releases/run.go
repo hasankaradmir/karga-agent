@@ -77,8 +77,7 @@ func (dp *deployer) deploy(ctx context.Context, input deployInput) (*Result, err
 	if input.Existing != nil {
 		result.From = input.Existing.CurrentRevision
 	}
-	if input.unchanged && !input.Force && !plan.HasChanges() {
-		// A revision would only move the release away from the one its workloads were created from.
+	if release.UpgradeIsNoOp(input.unchanged, input.Force, plan.HasChanges()) {
 		current := input.Existing.CurrentRevision
 		result.Revision, result.NoOp, result.Status = current, true, string(input.Existing.Status)
 		return result, nil

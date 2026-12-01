@@ -185,3 +185,10 @@ func Unchanged(existing *Release, current Revision, packageDigest, valuesDigest 
 	return existing != nil && existing.Status == StatusDeployed &&
 		current.PackageDigest == packageDigest && current.ValuesDigest == valuesDigest
 }
+
+// UpgradeIsNoOp reports whether an upgrade opens no revision: its package and values are those in
+// force (unchanged, see Unchanged), it is not forced, and the plan changes nothing on the runtime.
+// A revision would only move the release away from the one its workloads were created from.
+func UpgradeIsNoOp(unchanged, force, planHasChanges bool) bool {
+	return unchanged && !force && !planHasChanges
+}
