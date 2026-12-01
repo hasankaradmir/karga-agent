@@ -271,25 +271,31 @@ func (l *Loop) watch(ctx context.Context) {
 		if err != nil {
 			l.warn("events", "reconcile: runtime events", err.Error())
 		} else {
-			began := time.Now()
-			for e := range events {
-				if e.Err == nil {
-					l.clear("events", "reconcile: runtime events work again")
-				} else if ctx.Err() == nil {
-					if time.Since(began) > time.Minute {
-						l.clear("events", "") // a stream that ran a while: a new outage, not the same one
-					}
-					l.warn("events", "reconcile: runtime events stopped", e.Err.Error())
-				}
-				if e.Release != "" && e.Action != "start" {
-					l.q.Notify(e.Release)
-				}
-			}
+			l.consume(ctx, events)
 			l.q.Notify("") // the stream broke: Docker may have restarted, look at everything
 		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+// consume turns the events of one stream into reconciliations until the stream ends, and says
+// when it works again or stops.
+func (l *Loop) consume(ctx context.Context, events <-chan ports.RuntimeEvent) {
+	began := time.Now()
+	for e := range events {
+		if e.Err == nil {
+			l.clear("events", "reconcile: runtime events work again")
+		} else if ctx.Err() == nil {
+			if time.Since(began) > time.Minute {
+				l.clear("events", "") // a stream that ran a while: a new outage, not the same one
+			}
+			l.warn("events", "reconcile: runtime events stopped", e.Err.Error())
+		}
+		if e.Release != "" && e.Action != "start" {
+			l.q.Notify(e.Release)
 		}
 	}
 }

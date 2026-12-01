@@ -78,18 +78,35 @@ func (s *Service) recreatePlan(ctx context.Context, rel, volume string) (ports.V
 				vol = deployment.VolumeRequest(rel, a.Revision, a.Name, spec)
 			}
 		case *resource.WorkloadSpec:
-			if !slices.ContainsFunc(spec.Mounts, func(m resource.Mount) bool { return m.Volume == volume }) {
+			if !mountsVolume(spec, volume) {
 				continue
 			}
-			if paths[a.Revision] == nil {
-				if paths[a.Revision], err = s.revisionFiles(ctx, rel, a.Revision); err != nil {
-					return vol, nil, err
-				}
+			files, err := s.cachedFiles(ctx, rel, a.Revision, paths)
+			if err != nil {
+				return vol, nil, err
 			}
-			out = append(out, deployment.Mounter{Name: a.Name, Container: a.RuntimeName, Digest: a.Digest, Revision: a.Revision, Spec: spec, Paths: paths[a.Revision]})
+			out = append(out, deployment.Mounter{Name: a.Name, Container: a.RuntimeName, Digest: a.Digest, Revision: a.Revision, Spec: spec, Paths: files})
 		}
 	}
 	return vol, out, nil
+}
+
+// mountsVolume reports whether workload spec mounts volume.
+func mountsVolume(spec *resource.WorkloadSpec, volume string) bool {
+	return slices.ContainsFunc(spec.Mounts, func(m resource.Mount) bool { return m.Volume == volume })
+}
+
+// cachedFiles is revisionFiles of revision, made once per revision in cache.
+func (s *Service) cachedFiles(ctx context.Context, rel string, revision int, cache map[int]map[planning.Key]string) (map[planning.Key]string, error) {
+	if files := cache[revision]; files != nil {
+		return files, nil
+	}
+	files, err := s.revisionFiles(ctx, rel, revision)
+	if err != nil {
+		return nil, err
+	}
+	cache[revision] = files
+	return files, nil
 }
 
 // revisionFiles materializes a revision's Config and Secret files again (they are its own: the
