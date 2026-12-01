@@ -23,64 +23,64 @@ type secretFiles struct {
 }
 
 // digestJSON is the keyed digest of v's JSON: values and manifests may hold secret material.
-func (s *secretFiles) digestJSON(v any) (string, []byte, error) {
+func (sf *secretFiles) digestJSON(v any) (string, []byte, error) {
 	js, err := json.Marshal(v)
 	if err != nil {
 		return "", nil, err
 	}
-	return s.env.Digest(js), js, nil
+	return sf.env.Digest(js), js, nil
 }
 
 // RegisterSecrets gives the log redactor the Secret values of every revision of every release kept
 // on disk, as Materialize wrote them. karga-agent calls it when it starts, so values are masked before
 // any release is applied again. A revision without secret files (none, or pruned) is skipped.
-func (s *Service) RegisterSecrets(ctx context.Context) { s.secrets.registerSecrets(ctx) }
+func (svc *Service) RegisterSecrets(ctx context.Context) { svc.secrets.registerSecrets(ctx) }
 
-func (s *secretFiles) registerSecrets(ctx context.Context) {
-	rels, err := s.journal.Store.ListReleases(ctx)
+func (sf *secretFiles) registerSecrets(ctx context.Context) {
+	stored, err := sf.journal.Store.ListReleases(ctx)
 	if err != nil {
-		s.journal.Log.Warn("register secrets: list releases", "error", err)
+		sf.journal.Log.Warn("register secrets: list releases", "error", err)
 		return
 	}
-	for _, rel := range rels {
+	for _, current := range stored {
 		// Every revision on disk, not only the current one: a failed upgrade's values may be in its
 		// errors and logs too.
-		values, err := s.releaseFiles.SecretValues(rel.Name)
+		values, err := sf.releaseFiles.SecretValues(current.Name)
 		if err != nil {
-			s.journal.Log.Warn("register secrets: read", "release", rel.Name, "error", err)
+			sf.journal.Log.Warn("register secrets: read", "release", current.Name, "error", err)
 		}
 		for _, b := range values {
-			s.redact(string(b))
+			sf.redact(string(b))
 		}
 	}
 }
 
 // encodeManifest stores resources as a JSON array with secret values replaced by digests.
-func (s *secretFiles) encodeManifest(rs []resource.Resource) (json.RawMessage, string, error) {
-	redacted := make([]resource.Resource, len(rs))
-	for i, r := range rs {
-		redacted[i] = planning.Redacted(r, s.env.Digest)
+func (sf *secretFiles) encodeManifest(resources []resource.Resource) (json.RawMessage, string, error) {
+	redacted := make([]resource.Resource, len(resources))
+	for i, r := range resources {
+		redacted[i] = planning.Redacted(r, sf.env.Digest)
 	}
-	d, js, err := s.digestJSON(redacted)
+	d, js, err := sf.digestJSON(redacted)
 	return js, d, err
 }
 
 // RestoreSecrets fills secret values from the files materialized for that revision.
-func (s *secretFiles) RestoreSecrets(rel string, revision int, rs []resource.Resource) error {
-	for i, r := range rs {
+func (sf *secretFiles) RestoreSecrets(current string, revision int, resources []resource.Resource) error {
+	for i, r := range resources {
 		sec, ok := r.Spec.(*resource.SecretSpec)
 		if !ok {
 			continue
 		}
 		values := map[string]string{}
 		for k := range sec.Values {
-			b, err := s.releaseFiles.SecretValue(rel, revision, r.Metadata.Name, k)
+			b, err := sf.releaseFiles.SecretValue(current, revision, r.Metadata.Name, k)
 			if err != nil {
 				return fmt.Errorf("revision %d: secret %q is no longer available (it may have been pruned): %w", revision, r.Metadata.Name, err)
 			}
 			values[k] = string(b)
 		}
-		rs[i].Spec = &resource.SecretSpec{Values: values}
+		resources[i].Spec = &resource.SecretSpec{Values: values}
 	}
 	return nil
 }

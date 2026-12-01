@@ -16,16 +16,16 @@ import (
 )
 
 // List returns every release.
-func (s *Reads) List(ctx context.Context) ([]release.Release, error) {
-	return s.journal.Store.ListReleases(ctx)
+func (rd *Reads) List(ctx context.Context) ([]release.Release, error) {
+	return rd.journal.Store.ListReleases(ctx)
 }
 
 // History returns a release's revisions, oldest first.
-func (s *Reads) History(ctx context.Context, name string) ([]release.Revision, error) {
-	if _, err := s.journal.Store.GetRelease(ctx, name); err != nil {
+func (rd *Reads) History(ctx context.Context, name string) ([]release.Revision, error) {
+	if _, err := rd.journal.Store.GetRelease(ctx, name); err != nil {
 		return nil, err
 	}
-	revs, err := s.journal.Store.ListRevisions(ctx, name)
+	history, err := rd.journal.Store.ListRevisions(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -33,20 +33,20 @@ func (s *Reads) History(ctx context.Context, name string) ([]release.Revision, e
 	// stayed); earlier deployed ones are shown as superseded. The state keeps them deployed:
 	// rollback looks for them.
 	newest := true
-	for i := len(revs) - 1; i >= 0; i-- {
-		if revs[i].Status == release.RevisionDeployed {
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Status == release.RevisionDeployed {
 			if !newest {
-				revs[i].Status = release.RevisionSuperseded
+				history[i].Status = release.RevisionSuperseded
 			}
 			newest = false
 		}
 	}
-	return revs, nil
+	return history, nil
 }
 
 // Values returns the user overrides of a revision (0 = current), or with all the merged values.
-func (s *Reads) Values(ctx context.Context, name string, revision int, all bool) (map[string]any, error) {
-	rev, err := s.revisions.revisionOrCurrent(ctx, name, revision)
+func (rd *Reads) Values(ctx context.Context, name string, revision int, all bool) (map[string]any, error) {
+	rev, err := rd.revisions.revisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -58,144 +58,144 @@ func (s *Reads) Values(ctx context.Context, name string, revision int, all bool)
 
 // Manifest returns a revision's resources with secret values shown as <redacted>.
 // Notes returns the rendered NOTES.txt of a revision (0: the current one), "" if the package has none.
-func (s *Reads) Notes(ctx context.Context, name string, revision int) (string, error) {
-	rev, err := s.revisions.revisionOrCurrent(ctx, name, revision)
+func (rd *Reads) Notes(ctx context.Context, name string, revision int) (string, error) {
+	rev, err := rd.revisions.revisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return "", err
 	}
 	return rev.Notes, nil
 }
 
-func (s *Reads) Manifest(ctx context.Context, name string, revision int) ([]resource.Resource, error) {
-	rev, err := s.revisions.revisionOrCurrent(ctx, name, revision)
+func (rd *Reads) Manifest(ctx context.Context, name string, revision int) ([]resource.Resource, error) {
+	rev, err := rd.revisions.revisionOrCurrent(ctx, name, revision)
 	if err != nil {
 		return nil, err
 	}
-	rs, err := planning.DecodeManifest(rev.Manifest)
+	resources, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	for i, r := range rs {
+	for i, r := range resources {
 		if sec, ok := r.Spec.(*resource.SecretSpec); ok {
 			masked := &resource.SecretSpec{Values: map[string]string{}}
 			for k := range sec.Values {
 				masked.Values[k] = "<redacted>"
 			}
-			rs[i].Spec = masked
+			resources[i].Spec = masked
 		}
 	}
-	return rs, nil
+	return resources, nil
 }
 
 // Status reports the release and the live state of each of its resources.
-func (s *Reads) Status(ctx context.Context, name string) (*StatusReport, error) {
-	rel, err := s.journal.Store.GetRelease(ctx, name)
+func (rd *Reads) Status(ctx context.Context, name string) (*StatusReport, error) {
+	current, err := rd.journal.Store.GetRelease(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	rep := &StatusReport{Release: rel, Resources: []ResourceStatus{}}
-	if op, err := s.journal.Store.RunningOperation(ctx, name); err == nil {
-		rep.Interrupted = journal.Describe(op)
-		if op.Hostname == s.journal.Hostname && op.PID == s.journal.PID { // this server runs it now
-			rep.Interrupted = "in progress: " + rep.Interrupted
+	report := &StatusReport{Release: current, Resources: []ResourceStatus{}}
+	if operation, err := rd.journal.Store.RunningOperation(ctx, name); err == nil {
+		report.Interrupted = journal.Describe(operation)
+		if operation.Hostname == rd.journal.Hostname && operation.PID == rd.journal.PID { // this server runs it now
+			report.Interrupted = "in progress: " + report.Interrupted
 		}
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return nil, err
 	}
-	rep.Reconcile = &ReconcileStatus{GaveUp: s.repairs.GaveUp(name, s.journal.Now())}
-	if ops, err := s.journal.Store.ListOperations(ctx, name, 0, 50); err == nil {
-		for _, op := range ops {
-			if op.StartedAt.Before(rel.CreatedAt) {
+	report.Reconcile = &ReconcileStatus{GaveUp: rd.repairs.GaveUp(name, rd.journal.Now())}
+	if operations, err := rd.journal.Store.ListOperations(ctx, name, 0, 50); err == nil {
+		for _, operation := range operations {
+			if operation.StartedAt.Before(current.CreatedAt) {
 				break // an earlier release of the name (the operations stay after an uninstall)
 			}
-			if op.Type == ReconcileOperation && op.Status != release.OperationRunning {
-				rep.Reconcile.Last, rep.Reconcile.Status, rep.Reconcile.Error = op.FinishedAt, string(op.Status), op.Error
+			if operation.Type == ReconcileOperation && operation.Status != release.OperationRunning {
+				report.Reconcile.Last, report.Reconcile.Status, report.Reconcile.Error = operation.FinishedAt, string(operation.Status), operation.Error
 				break
 			}
 		}
 	}
-	applied, err := s.journal.Store.ListResources(ctx, name)
+	applied, err := rd.journal.Store.ListResources(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	objs, err := s.runtime.ListManaged(ctx, name)
+	objects, err := rd.runtime.ListManaged(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	present := map[string]bool{}
-	for _, o := range objs {
+	for _, o := range objects {
 		present[o.Kind+"/"+o.Name] = true
 	}
 	tracked := map[string]bool{}
 	for _, a := range applied {
-		st, err := s.resourceStatus(ctx, name, a, present, tracked)
+		status, err := rd.resourceStatus(ctx, name, a, present, tracked)
 		if err != nil {
 			return nil, err
 		}
-		rep.Resources = append(rep.Resources, st)
+		report.Resources = append(report.Resources, status)
 	}
-	for _, o := range objs {
+	for _, object := range objects {
 		// Volumes outlive uninstalls on purpose; only report unexpected workloads and networks.
-		if !tracked[o.Kind+"/"+o.Name] && o.Kind != ports.ObjectVolume {
-			rep.Orphans = append(rep.Orphans, o.Kind+"/"+o.Name)
+		if !tracked[object.Kind+"/"+object.Name] && object.Kind != ports.ObjectVolume {
+			report.Orphans = append(report.Orphans, object.Kind+"/"+object.Name)
 		}
 	}
-	return rep, nil
+	return report, nil
 }
 
-// resourceStatus compares applied resource a of release name with the runtime. present holds the
-// release's runtime objects ("kind/name"); the ones a accounts for are added to tracked.
-func (s *Reads) resourceStatus(ctx context.Context, name string, a release.AppliedResource, present, tracked map[string]bool) (ResourceStatus, error) {
-	st := ResourceStatus{Kind: a.Kind, Name: a.Name, RuntimeName: a.RuntimeName, Revision: a.Revision, Desired: "applied"}
-	if a.Digest == "" {
-		st.Desired = "failed"
+// resourceStatus compares applied, a resource of release name, with the runtime. present holds the
+// release's runtime objects ("kind/name"); the ones it accounts for are added to tracked.
+func (rd *Reads) resourceStatus(ctx context.Context, name string, applied release.AppliedResource, present, tracked map[string]bool) (ResourceStatus, error) {
+	status := ResourceStatus{Kind: applied.Kind, Name: applied.Name, RuntimeName: applied.RuntimeName, Revision: applied.Revision, Desired: "applied"}
+	if applied.Digest == "" {
+		status.Desired = "failed"
 	}
-	switch a.Kind {
+	switch applied.Kind {
 	case resource.KindWorkload, planning.KindProxy:
-		tracked[ports.ObjectWorkload+"/"+a.RuntimeName] = true
-		ws, err := s.runtime.GetWorkload(ctx, a.RuntimeName)
+		tracked[ports.ObjectWorkload+"/"+applied.RuntimeName] = true
+		container, err := rd.runtime.GetWorkload(ctx, applied.RuntimeName)
 		switch {
 		case errors.Is(err, ports.ErrNotFound):
-			st.Actual = "missing"
+			status.Actual = "missing"
 		case err != nil:
-			return st, err
+			return status, err
 		default:
-			st.Actual, st.Health, st.Restarts, st.OOMKilled = ws.State, ws.Health, ws.RestartCount, ws.OOMKilled
-			if r, derr := resource.DecodeStored(a.Spec); a.Kind == resource.KindWorkload && derr == nil {
+			status.Actual, status.Health, status.Restarts, status.OOMKilled = container.State, container.Health, container.RestartCount, container.OOMKilled
+			if r, derr := resource.DecodeStored(applied.Spec); applied.Kind == resource.KindWorkload && derr == nil {
 				if w, ok := r.Spec.(*resource.WorkloadSpec); ok {
-					st.Health = s.env.ProbeHealth(ctx, ws, w) // tcp/http checks are karga's
+					status.Health = rd.env.ProbeHealth(ctx, container, w) // tcp/http checks are karga's
 				}
 			}
 		}
-		if a.Kind == planning.KindProxy {
-			st.Backend = s.backends(s.releaseFiles.ProxyDir(name), "")
+		if applied.Kind == planning.KindProxy {
+			status.Backend = rd.backends(rd.releaseFiles.ProxyDir(name), "")
 		}
 	case resource.KindService:
 		// A Service has no container: it is routed when the release proxy sends its ports somewhere.
-		st.Actual = "not routed"
-		if b := s.backends(s.releaseFiles.ProxyDir(name), a.Name+"-p"); b != "" {
-			st.Actual, st.Backend = "routed", b
+		status.Actual = "not routed"
+		if b := rd.backends(rd.releaseFiles.ProxyDir(name), applied.Name+"-p"); b != "" {
+			status.Actual, status.Backend = "routed", b
 		}
 	case resource.KindNetwork, resource.KindVolume:
 		kind := ports.ObjectNetwork
-		if a.Kind == resource.KindVolume {
+		if applied.Kind == resource.KindVolume {
 			kind = ports.ObjectVolume
 		}
-		tracked[kind+"/"+a.RuntimeName] = true
-		st.Actual = "missing"
-		if present[kind+"/"+a.RuntimeName] {
-			st.Actual = "present"
+		tracked[kind+"/"+applied.RuntimeName] = true
+		status.Actual = "missing"
+		if present[kind+"/"+applied.RuntimeName] {
+			status.Actual = "present"
 		}
 	default:
-		st.Actual = "file" // Config and Secret live under the revision directory
+		status.Actual = "file" // Config and Secret live under the revision directory
 	}
-	return st, nil
+	return status, nil
 }
 
 // backends lists the aliases a release proxy routes to, e.g. "karga-api-r2, karga-web-r3", for the
 // clusters whose name starts with prefix.
-func (s *Reads) backends(dir, prefix string) string {
-	eps, _ := s.env.Host().Proxies.Endpoints(dir)
+func (rd *Reads) backends(dir, prefix string) string {
+	eps, _ := rd.env.Host().Proxies.Endpoints(dir)
 	var out []string
 	for cluster, ep := range eps {
 		if !strings.HasPrefix(cluster, prefix) {
@@ -209,20 +209,20 @@ func (s *Reads) backends(dir, prefix string) string {
 }
 
 // Diff compares revision from with revision to of a release (to 0: the current one).
-func (s *Reads) Diff(ctx context.Context, name string, from, to int) (*RevisionDiff, error) {
-	a, err := s.journal.Store.GetRevision(ctx, name, from)
+func (rd *Reads) Diff(ctx context.Context, name string, from, to int) (*RevisionDiff, error) {
+	a, err := rd.journal.Store.GetRevision(ctx, name, from)
 	if err != nil {
 		return nil, err
 	}
-	b, err := s.revisions.revisionOrCurrent(ctx, name, to)
+	b, err := rd.revisions.revisionOrCurrent(ctx, name, to)
 	if err != nil {
 		return nil, err
 	}
-	res, err := planning.CompareManifests(a.Manifest, b.Manifest)
+	result, err := planning.CompareManifests(a.Manifest, b.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	d := &RevisionDiff{Release: name, From: a.Number, To: b.Number, Resources: res,
+	d := &RevisionDiff{Release: name, From: a.Number, To: b.Number, Resources: result,
 		Values: planning.CompareValues(a.ValuesAll, b.ValuesAll)}
 	if d.Resources == nil {
 		d.Resources = []planning.ResourceDiff{}
@@ -234,18 +234,18 @@ func (s *Reads) Diff(ctx context.Context, name string, from, to int) (*RevisionD
 }
 
 // Resources lists what is applied for a release (for completion and tools; no runtime is read).
-func (s *Reads) Resources(ctx context.Context, name string) ([]release.AppliedResource, error) {
-	return s.journal.Store.ListResources(ctx, name)
+func (rd *Reads) Resources(ctx context.Context, name string) ([]release.AppliedResource, error) {
+	return rd.journal.Store.ListResources(ctx, name)
 }
 
 // Operations lists the operations of a release (all for ""), newest first.
-func (s *Reads) Operations(ctx context.Context, name string, afterID int64, limit int) ([]release.Operation, error) {
-	return s.journal.Store.ListOperations(ctx, name, afterID, limit)
+func (rd *Reads) Operations(ctx context.Context, name string, afterID int64, limit int) ([]release.Operation, error) {
+	return rd.journal.Store.ListOperations(ctx, name, afterID, limit)
 }
 
 // Watch sends the newest limit operations of release name (every release for ""), oldest first,
 // then each one as it is recorded: when it begins and when it ends. It ends when ctx does (nil), or
 // send fails.
-func (s *Service) Watch(ctx context.Context, name string, limit int, send func(release.Operation) error) error {
-	return s.events.Watch(ctx, name, limit, s.journal.Store.ListOperations, send)
+func (svc *Service) Watch(ctx context.Context, name string, limit int, send func(release.Operation) error) error {
+	return svc.events.Watch(ctx, name, limit, svc.journal.Store.ListOperations, send)
 }

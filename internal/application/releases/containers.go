@@ -18,19 +18,19 @@ import (
 
 // Logs writes container logs to w. Several containers are prefixed "name | " per line; without
 // Follow they are shown one after the other, with Follow side by side until ctx is done.
-func (s *Containers) Logs(ctx context.Context, req LogsRequest, w io.Writer) error {
-	containers, err := s.logTargets(ctx, req)
+func (ct *Containers) Logs(ctx context.Context, req LogsRequest, w io.Writer) error {
+	containers, err := ct.logTargets(ctx, req)
 	if err != nil {
 		return err
 	}
-	rt := s.runtime
+	runtime := ct.runtime
 	if len(containers) == 1 {
-		return rt.Logs(ctx, containers[0].runtime, req.Tail, req.Follow, w)
+		return runtime.Logs(ctx, containers[0].runtime, req.Tail, req.Follow, w)
 	}
 	var mu sync.Mutex
 	run := func(c logTarget) error {
 		pw := &prefixWriter{w: w, mu: &mu, prefix: c.label + " | "}
-		err := rt.Logs(ctx, c.runtime, req.Tail, req.Follow, pw)
+		err := runtime.Logs(ctx, c.runtime, req.Tail, req.Follow, pw)
 		pw.flush()
 		return err
 	}
@@ -53,15 +53,15 @@ func (s *Containers) Logs(ctx context.Context, req LogsRequest, w io.Writer) err
 
 type logTarget struct{ label, runtime string }
 
-func (s *Containers) logTargets(ctx context.Context, req LogsRequest) ([]logTarget, error) {
+func (ct *Containers) logTargets(ctx context.Context, req LogsRequest) ([]logTarget, error) {
 	if req.Gateway {
-		name, err := s.gateway.Current(ctx)
+		name, err := ct.gateway.Current(ctx)
 		return []logTarget{{"gateway", name}}, err
 	}
-	if _, err := s.store.GetRelease(ctx, req.Release); err != nil {
+	if _, err := ct.store.GetRelease(ctx, req.Release); err != nil {
 		return nil, err
 	}
-	applied, err := s.store.ListResources(ctx, req.Release)
+	applied, err := ct.store.ListResources(ctx, req.Release)
 	if err != nil {
 		return nil, err
 	}
@@ -141,11 +141,11 @@ func (p *prefixWriter) line(l []byte) error {
 }
 
 // Exec runs a command in a running workload of a release and returns its exit code.
-func (s *Containers) Exec(ctx context.Context, rel, workload string, opts ports.ExecOptions) (int, error) {
-	if _, err := s.store.GetRelease(ctx, rel); err != nil {
+func (ct *Containers) Exec(ctx context.Context, current, workload string, options ports.ExecOptions) (int, error) {
+	if _, err := ct.store.GetRelease(ctx, current); err != nil {
 		return -1, err
 	}
-	applied, err := s.store.ListResources(ctx, rel)
+	applied, err := ct.store.ListResources(ctx, current)
 	if err != nil {
 		return -1, err
 	}
@@ -155,10 +155,10 @@ func (s *Containers) Exec(ctx context.Context, rel, workload string, opts ports.
 			continue
 		}
 		if a.Name == workload {
-			rt := s.runtime
-			return rt.Exec(ctx, a.RuntimeName, opts)
+			runtime := ct.runtime
+			return runtime.Exec(ctx, a.RuntimeName, options)
 		}
 		names = append(names, a.Name)
 	}
-	return -1, fmt.Errorf("release %s has no workload %q (workloads: %s)", rel, workload, strings.Join(names, ", "))
+	return -1, fmt.Errorf("release %s has no workload %q (workloads: %s)", current, workload, strings.Join(names, ", "))
 }

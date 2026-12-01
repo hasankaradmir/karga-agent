@@ -47,12 +47,12 @@ func TestGatewayDocuments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	rt := fakeruntime.New().WithGateway()
+	runtime := fakeruntime.New().WithGateway()
 	px := &failingProxies{}
 	host := &proxyops.Host{Proxies: px, Net: hostnet.Net{}}
-	info, _ := rt.Info(ctx)
+	info, _ := runtime.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,15 +113,15 @@ func TestGatewayDocuments(t *testing.T) {
 	}
 
 	// Envoy refuses what karga's checks pass: a problem, found in a container of its own.
-	rt.ValidateExit, rt.ValidateOutput = 1, "[critical][main] error initializing configuration '/etc/karga-proxy/envoy.yaml': bad certificate\n"
+	runtime.ValidateExit, runtime.ValidateOutput = 1, "[critical][main] error initializing configuration '/etc/karga-proxy/envoy.yaml': bad certificate\n"
 	plan, err = svc.Gateway.Diff(ctx, doc(listeners(", timeout: 45s")))
 	if err != nil || len(plan.Problems) != 1 || !strings.Contains(plan.Problems[0], "envoy: ") || !strings.Contains(plan.Problems[0], "bad certificate") {
 		t.Fatalf("envoy refusal: %+v %v", plan.Problems, err)
 	}
-	if _, ok := rt.Lookup("karga-gateway-validate"); ok {
+	if _, ok := runtime.Lookup("karga-gateway-validate"); ok {
 		t.Fatal("the validation container is left")
 	}
-	rt.ValidateExit = 0
+	runtime.ValidateExit = 0
 
 	// The gateway does not route with the new settings: revision 3 is dropped, 2 keeps serving.
 	px.failures.Store(1)
@@ -152,9 +152,9 @@ func TestGatewayDocuments(t *testing.T) {
 	if _, err := svc.Gateway.Apply(ctx, hostgateway.Document(edited), "edit", true, 0); err != nil {
 		t.Fatal(err)
 	}
-	revs, err := svc.Gateway.History()
+	history, err := svc.Gateway.History()
 	var got []string
-	for _, r := range revs {
+	for _, r := range history {
 		got = append(got, strconv.Itoa(r.Revision)+" "+r.Actor+" "+r.Source)
 	}
 	if err != nil || strings.Join(got, ",") != "1 alice apply,2 alice apply,3 alice apply,4 alice edit" {
@@ -186,11 +186,11 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	rt := fakeruntime.New().WithGateway()
+	runtime := fakeruntime.New().WithGateway()
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
-	info, _ := rt.Info(ctx)
+	info, _ := runtime.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,11 +203,11 @@ func TestInterruptedGatewayChangeIsUndone(t *testing.T) {
 	}
 	inForce := func() int {
 		t.Helper()
-		_, n, err := (homefs.Gateway{Home: home}).Settings(0)
+		_, number, err := (homefs.Gateway{Home: home}).Settings(0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return n
+		return number
 	}
 	svc.Gateway.Recover(ctx)
 	if n := inForce(); n != 1 {
@@ -248,11 +248,11 @@ func TestApplyAtTheDiffsRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	rt := fakeruntime.New().WithGateway()
+	runtime := fakeruntime.New().WithGateway()
 	host := &proxyops.Host{Proxies: &envoy.Offline{}, Net: hostnet.Net{}}
-	info, _ := rt.Info(ctx)
+	info, _ := runtime.Info(ctx)
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}

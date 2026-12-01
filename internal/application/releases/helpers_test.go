@@ -40,18 +40,18 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	rt := fakeruntime.New().WithGateway()
+	runtime := fakeruntime.New().WithGateway()
 	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
-	info, err := rt.Info(context.Background())
+	info, err := runtime.Info(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	host.UseRuntime(info)
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home)})
+	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, svc: svc, rt: rt, home: home, port: strconv.Itoa(runtimetest.FreePort(t))}
+	return &env{t: t, svc: svc, rt: runtime, home: home, port: strconv.Itoa(runtimetest.FreePort(t))}
 }
 
 func (e *env) opts(sets ...string) Values {
@@ -72,11 +72,11 @@ func (e *env) upgrade(sets ...string) (*Result, error) {
 
 func (e *env) release() release.Release {
 	e.t.Helper()
-	r, err := e.svc.journal.Store.GetRelease(context.Background(), "cache")
+	current, err := e.svc.journal.Store.GetRelease(context.Background(), "cache")
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return r
+	return current
 }
 
 func (e *env) image() string { return e.rt.Workload("cache-redis").Request.Image }

@@ -23,108 +23,108 @@ type revisions struct {
 	volumeFiles  ports.VolumeFiles
 }
 
-func (s *revisions) getRelease(ctx context.Context, name string) (*release.Release, error) {
-	rel, err := s.journal.Store.GetRelease(ctx, name)
+func (rv *revisions) getRelease(ctx context.Context, name string) (*release.Release, error) {
+	current, err := rv.journal.Store.GetRelease(ctx, name)
 	if errors.Is(err, ports.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &rel, nil
+	return &current, nil
 }
 
 // sameAsCurrent reports whether existing is deployed with in's package and values (release.Unchanged).
-func (s *revisions) sameAsCurrent(ctx context.Context, existing *release.Release, in deployInput) (bool, error) {
+func (rv *revisions) sameAsCurrent(ctx context.Context, existing *release.Release, input deployInput) (bool, error) {
 	if existing == nil || existing.Status != release.StatusDeployed {
 		return false, nil
 	}
-	cur, err := s.journal.Store.GetRevision(ctx, existing.Name, existing.CurrentRevision)
+	current, err := rv.journal.Store.GetRevision(ctx, existing.Name, existing.CurrentRevision)
 	if err != nil {
 		return false, err
 	}
-	valuesDigest, _, err := s.secrets.digestJSON(in.Values)
+	valuesDigest, _, err := rv.secrets.digestJSON(input.Values)
 	if err != nil {
 		return false, err
 	}
-	return release.Unchanged(existing, cur, in.PackageDigest, valuesDigest), nil
+	return release.Unchanged(existing, current, input.PackageDigest, valuesDigest), nil
 }
 
 // revisionOrCurrent resolves revision 0 to the current revision.
-func (s *revisions) revisionOrCurrent(ctx context.Context, name string, number int) (release.Revision, error) {
+func (rv *revisions) revisionOrCurrent(ctx context.Context, name string, number int) (release.Revision, error) {
 	if number == 0 {
-		rel, err := s.journal.Store.GetRelease(ctx, name)
+		current, err := rv.journal.Store.GetRelease(ctx, name)
 		if err != nil {
 			return release.Revision{}, err
 		}
-		if number = rel.CurrentRevision; number == 0 {
+		if number = current.CurrentRevision; number == 0 {
 			return release.Revision{}, fmt.Errorf("release %s has no deployed revision", name)
 		}
 	}
-	return s.journal.Store.GetRevision(ctx, name, number)
+	return rv.journal.Store.GetRevision(ctx, name, number)
 }
 
 // record persists one executor step: progress on the operation and the applied state of the resource.
 // A failed workload is stored with an empty digest so the next plan recreates it; a kept-previous
 // step (failed replace) leaves the applied state alone.
-func (s *revisions) record(ctx context.Context, op *release.Operation, in deployInput, c planning.Change, st release.Step) error {
+func (rv *revisions) record(ctx context.Context, operation *release.Operation, input deployInput, change planning.Change, step release.Step) error {
 	ctx = context.WithoutCancel(ctx)
-	op.Steps = append(op.Steps, st)
-	s.journal.Log.Debug("step", "operation_id", op.ID, "release", in.Name, "resource", string(c.Kind)+"/"+c.Name, "action", st.Action, "status", st.Status)
-	if err := s.journal.Store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps); err != nil {
+	operation.Steps = append(operation.Steps, step)
+	rv.journal.Log.Debug("step", "operation_id", operation.ID, "release", input.Name, "resource", string(change.Kind)+"/"+change.Name, "action", step.Action, "status", step.Status)
+	if err := rv.journal.Store.SaveOperationSteps(ctx, operation.Release, operation.ID, operation.Steps); err != nil {
 		return err
 	}
-	runtimeName := c.RuntimeName
+	runtimeName := change.RuntimeName
 	if runtimeName == "" {
-		runtimeName = release.RuntimeName(in.Name, c.Name)
+		runtimeName = release.RuntimeName(input.Name, change.Name)
 	}
-	applied := release.AppliedResource{Kind: c.Kind, Name: c.Name, Revision: in.Revision,
-		RuntimeName: runtimeName, Spec: c.Spec, Digest: c.Digest}
+	applied := release.AppliedResource{Kind: change.Kind, Name: change.Name, Revision: input.Revision,
+		RuntimeName: runtimeName, Spec: change.Spec, Digest: change.Digest}
 	switch {
-	case st.Status == release.StepKept:
+	case step.Status == release.StepKept:
 		// The change failed before touching anything; the previous state is still what runs.
-	case st.Status == release.StepDone && c.Action == planning.ActionDelete:
-		if c.DeletesVolume() {
+	case step.Status == release.StepDone && change.Action == planning.ActionDelete:
+		if change.DeletesVolume() {
 			// The volume's files are gone: a volume of that name added again is not undone to them.
-			if err := s.volumeFiles.Remove(s.volumeFiles.RestorePoint(in.Name, c.Name)); err != nil {
+			if err := rv.volumeFiles.Remove(rv.volumeFiles.RestorePoint(input.Name, change.Name)); err != nil {
 				return err
 			}
 		}
-		return s.journal.Store.DeleteResource(ctx, in.Name, c.Kind, c.Name)
-	case st.Status == release.StepDone:
-		return s.journal.Store.SaveResource(ctx, in.Name, applied)
-	case (c.Kind == resource.KindWorkload || c.Kind == planning.KindProxy) && c.Spec != nil:
+		return rv.journal.Store.DeleteResource(ctx, input.Name, change.Kind, change.Name)
+	case step.Status == release.StepDone:
+		return rv.journal.Store.SaveResource(ctx, input.Name, applied)
+	case (change.Kind == resource.KindWorkload || change.Kind == planning.KindProxy) && change.Spec != nil:
 		applied.Digest = ""
-		return s.journal.Store.SaveResource(ctx, in.Name, applied)
+		return rv.journal.Store.SaveResource(ctx, input.Name, applied)
 	}
 	return nil
 }
 
 // settle records the outcome of a revision and the release it leaves, together.
-func (s *revisions) settle(ctx context.Context, rel release.Release, revision int, status release.RevisionStatus, desc string) error {
-	return s.journal.Store.InTx(ctx, func(st ports.StateStore) error {
-		if err := st.UpdateRevisionStatus(ctx, rel.Name, revision, status, desc); err != nil {
+func (rv *revisions) settle(ctx context.Context, current release.Release, revision int, status release.RevisionStatus, description string) error {
+	return rv.journal.Store.InTx(ctx, func(tx ports.StateStore) error {
+		if err := tx.UpdateRevisionStatus(ctx, current.Name, revision, status, description); err != nil {
 			return err
 		}
-		return st.SaveRelease(ctx, rel)
+		return tx.SaveRelease(ctx, current)
 	})
 }
 
 // prune keeps the newest historyMax revisions. The current revision and any revision whose files are still
 // mounted by an applied resource are never removed (D13).
-func (s *revisions) prune(ctx context.Context, name string, historyMax int) error {
+func (rv *revisions) prune(ctx context.Context, name string, historyMax int) error {
 	if historyMax <= 0 {
 		return nil
 	}
-	rel, err := s.journal.Store.GetRelease(ctx, name)
+	current, err := rv.journal.Store.GetRelease(ctx, name)
 	if err != nil {
 		return err
 	}
-	revs, err := s.journal.Store.RevisionNumbers(ctx, name)
+	history, err := rv.journal.Store.RevisionNumbers(ctx, name)
 	if err != nil {
 		return err
 	}
-	applied, err := s.journal.Store.ListResources(ctx, name)
+	applied, err := rv.journal.Store.ListResources(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -134,14 +134,14 @@ func (s *revisions) prune(ctx context.Context, name string, historyMax int) erro
 	}
 	var errs []error
 	var gone []release.Revision
-	for _, n := range release.Prunable(revs, rel.CurrentRevision, inUse, historyMax) {
+	for _, number := range release.Prunable(history, current.CurrentRevision, inUse, historyMax) {
 		// Read before it goes: its images may be unused now.
-		if r, err := s.journal.Store.GetRevision(ctx, name, n); err == nil {
+		if r, err := rv.journal.Store.GetRevision(ctx, name, number); err == nil {
 			gone = append(gone, r)
 		}
-		errs = append(errs, s.journal.Store.DeleteRevision(ctx, name, n), s.releaseFiles.RemoveRevision(name, n))
+		errs = append(errs, rv.journal.Store.DeleteRevision(ctx, name, number), rv.releaseFiles.RemoveRevision(name, number))
 	}
-	s.removeImages(ctx, gone)
+	rv.removeImages(ctx, gone)
 	return errors.Join(errs...)
 }
 
@@ -149,10 +149,10 @@ func (s *revisions) prune(ctx context.Context, name string, historyMax int) erro
 // release (SA-18): a rollback still finds its image. An image with pullPolicy never (built on
 // the host, karga cannot pull it again) stays, and so does one a container uses (Docker refuses).
 // Nothing here fails the deployment.
-func (s *revisions) removeImages(ctx context.Context, gone []release.Revision) {
+func (rv *revisions) removeImages(ctx context.Context, gone []release.Revision) {
 	candidates := map[string]bool{}
-	for _, r := range gone {
-		imgs, _ := imagesOf(r) // unreadable: nothing to remove
+	for _, revision := range gone {
+		imgs, _ := imagesOf(revision) // unreadable: nothing to remove
 		for ref, policy := range imgs {
 			candidates[ref] = candidates[ref] || policy == "never"
 		}
@@ -160,21 +160,21 @@ func (s *revisions) removeImages(ctx context.Context, gone []release.Revision) {
 	if len(candidates) == 0 {
 		return
 	}
-	rels, err := s.journal.Store.ListReleases(ctx)
+	stored, err := rv.journal.Store.ListReleases(ctx)
 	if err != nil {
-		s.journal.Log.Warn("image cleanup", "error", err)
+		rv.journal.Log.Warn("image cleanup", "error", err)
 		return
 	}
-	for _, rel := range rels {
-		revs, err := s.journal.Store.ListRevisions(ctx, rel.Name)
+	for _, current := range stored {
+		history, err := rv.journal.Store.ListRevisions(ctx, current.Name)
 		if err != nil {
-			s.journal.Log.Warn("image cleanup", "release", rel.Name, "error", err)
+			rv.journal.Log.Warn("image cleanup", "release", current.Name, "error", err)
 			return // what it keeps is unknown
 		}
-		for _, r := range revs {
-			imgs, err := imagesOf(r)
+		for _, revision := range history {
+			imgs, err := imagesOf(revision)
 			if err != nil {
-				s.journal.Log.Warn("image cleanup", "release", rel.Name, "revision", r.Number, "error", err)
+				rv.journal.Log.Warn("image cleanup", "release", current.Name, "revision", revision.Number, "error", err)
 				return
 			}
 			for ref := range imgs {
@@ -186,26 +186,26 @@ func (s *revisions) removeImages(ctx context.Context, gone []release.Revision) {
 		if never {
 			continue
 		}
-		switch err := s.runtime.RemoveImage(ctx, ref); {
+		switch err := rv.runtime.RemoveImage(ctx, ref); {
 		case errors.Is(err, ports.ErrConflict):
-			s.journal.Log.Debug("image cleanup: in use", "image", ref)
+			rv.journal.Log.Debug("image cleanup: in use", "image", ref)
 		case err != nil:
-			s.journal.Log.Warn("image cleanup", "image", ref, "error", err)
+			rv.journal.Log.Warn("image cleanup", "image", ref, "error", err)
 		default:
-			s.journal.Log.Info("removed an image no revision uses", "image", ref)
+			rv.journal.Log.Info("removed an image no revision uses", "image", ref)
 		}
 	}
 }
 
 // imagesOf returns the workload images of revision r with their pull policies.
-func imagesOf(r release.Revision) (map[string]string, error) {
-	rs, err := planning.DecodeManifest(r.Manifest)
+func imagesOf(revision release.Revision) (map[string]string, error) {
+	resources, err := planning.DecodeManifest(revision.Manifest)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]string{}
-	for _, res := range rs {
-		if w, ok := res.Spec.(*resource.WorkloadSpec); ok {
+	for _, result := range resources {
+		if w, ok := result.Spec.(*resource.WorkloadSpec); ok {
 			out[w.Image] = w.PullPolicy
 		}
 	}
@@ -215,18 +215,18 @@ func imagesOf(r release.Revision) (map[string]string, error) {
 // discard removes a release that never had a deployed revision and owns nothing in the runtime (an
 // install that failed before creating anything), with its files, so it does not linger as a failed
 // release nor leave its secrets on disk.
-func (s *revisions) discard(ctx context.Context, name string) bool {
-	applied, err := s.journal.Store.ListResources(ctx, name)
+func (rv *revisions) discard(ctx context.Context, name string) bool {
+	applied, err := rv.journal.Store.ListResources(ctx, name)
 	if err != nil || len(applied) > 0 {
 		return false
 	}
-	if err := s.journal.Store.DeleteRelease(ctx, name); err != nil {
-		s.journal.Log.Warn("remove failed release", "release", name, "error", err)
+	if err := rv.journal.Store.DeleteRelease(ctx, name); err != nil {
+		rv.journal.Log.Warn("remove failed release", "release", name, "error", err)
 		return false
 	}
 	// The revision's Config and Secret files were written before it failed.
-	if err := s.releaseFiles.RemoveRelease(name); err != nil {
-		s.journal.Log.Warn("remove failed release's files", "release", name, "error", err)
+	if err := rv.releaseFiles.RemoveRelease(name); err != nil {
+		rv.journal.Log.Warn("remove failed release's files", "release", name, "error", err)
 	}
 	return true
 }

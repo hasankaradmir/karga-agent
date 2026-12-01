@@ -36,10 +36,10 @@ func installVolApp(t *testing.T, sets ...string) *env {
 }
 
 // calls returns the fake runtime's calls of op ("StopWorkload:vol-db" -> "db").
-func calls(e *env, op string) []string {
+func calls(e *env, operation string) []string {
 	var out []string
 	for _, c := range e.rt.Calls {
-		if n, ok := strings.CutPrefix(c, op+":vol-"); ok {
+		if n, ok := strings.CutPrefix(c, operation+":vol-"); ok {
 			out = append(out, n)
 		}
 	}
@@ -51,7 +51,7 @@ func calls(e *env, op string) []string {
 func TestVolumeBackupStopsDependents(t *testing.T) {
 	e := installVolApp(t)
 	var out bytes.Buffer
-	res, err := e.svc.Volumes.Backup(context.Background(), volumes.VolumeBackupRequest{Release: "vol", Volume: "data"}, &out, nil)
+	result, err := e.svc.Volumes.Backup(context.Background(), volumes.VolumeBackupRequest{Release: "vol", Volume: "data"}, &out, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,20 +61,20 @@ func TestVolumeBackupStopsDependents(t *testing.T) {
 	if got := calls(e, "StartWorkload"); !slices.Equal(got, []string{"db", "app", "worker"}) {
 		t.Fatalf("started %v", got)
 	}
-	if !slices.Equal(res.Stopped, []string{"db", "app", "worker"}) || out.Len() == 0 {
-		t.Fatalf("result %+v, %d bytes", res, out.Len())
+	if !slices.Equal(result.Stopped, []string{"db", "app", "worker"}) || out.Len() == 0 {
+		t.Fatalf("result %+v, %d bytes", result, out.Len())
 	}
-	ops, _ := e.svc.journal.Store.ListOperations(context.Background(), "vol", 0, 10)
-	if last := ops[0]; last.Type != "volume-backup" || last.Downtime != res.Downtime || res.Downtime <= 0 {
-		t.Fatalf("operation %+v, result downtime %s", last, res.Downtime)
+	operations, _ := e.svc.journal.Store.ListOperations(context.Background(), "vol", 0, 10)
+	if last := operations[0]; last.Type != "volume-backup" || last.Downtime != result.Downtime || result.Downtime <= 0 {
+		t.Fatalf("operation %+v, result downtime %s", last, result.Downtime)
 	}
 }
 
 func TestVolumeLiveBackupStopsNothing(t *testing.T) {
 	e := installVolApp(t)
-	res, err := e.svc.Volumes.Backup(context.Background(), volumes.VolumeBackupRequest{Release: "vol", Volume: "data", Live: true}, &bytes.Buffer{}, nil)
-	if err != nil || len(calls(e, "StopWorkload")) != 0 || len(res.Stopped) != 0 || res.Downtime != 0 {
-		t.Fatalf("live backup: %+v %v %v", res, calls(e, "StopWorkload"), err)
+	result, err := e.svc.Volumes.Backup(context.Background(), volumes.VolumeBackupRequest{Release: "vol", Volume: "data", Live: true}, &bytes.Buffer{}, nil)
+	if err != nil || len(calls(e, "StopWorkload")) != 0 || len(result.Stopped) != 0 || result.Downtime != 0 {
+		t.Fatalf("live backup: %+v %v %v", result, calls(e, "StopWorkload"), err)
 	}
 }
 
@@ -86,7 +86,7 @@ func TestVolumeRestoreStopsReaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	var events []string
-	res, err := e.svc.Volumes.Restore(context.Background(), volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Name: "b.tgz"}, &backup,
+	result, err := e.svc.Volumes.Restore(context.Background(), volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Name: "b.tgz"}, &backup,
 		func(ev deployment.Event) { events = append(events, ev.Name+" "+ev.Detail) })
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +94,8 @@ func TestVolumeRestoreStopsReaders(t *testing.T) {
 	if got := calls(e, "StopWorkload"); !slices.Equal(got, []string{"worker", "reader", "app", "db"}) {
 		t.Fatalf("stopped %v", got)
 	}
-	if !slices.Equal(res.Stopped, []string{"db", "app", "reader", "worker"}) || !slices.Contains(events, "db start") {
-		t.Fatalf("result %+v events %v", res, events)
+	if !slices.Equal(result.Stopped, []string{"db", "app", "reader", "worker"}) || !slices.Contains(events, "db start") {
+		t.Fatalf("result %+v events %v", result, events)
 	}
 }
 
@@ -105,12 +105,12 @@ func TestVolumeBackupNotReady(t *testing.T) {
 	e := installVolApp(t)
 	e.rt.Health = ports.HealthUnhealthy
 	var out bytes.Buffer
-	res, err := e.svc.Volumes.Backup(context.Background(), volumes.VolumeBackupRequest{Release: "vol", Volume: "data"}, &out, nil)
+	result, err := e.svc.Volumes.Backup(context.Background(), volumes.VolumeBackupRequest{Release: "vol", Volume: "data"}, &out, nil)
 	if !errors.Is(err, volumes.ErrNotReady) || !strings.Contains(err.Error(), "volume data of vol copied, but workload db did not get ready") {
 		t.Fatalf("error: %v", err)
 	}
-	if res == nil || out.Len() == 0 || len(calls(e, "StartWorkload")) != 3 {
-		t.Fatalf("result %+v, %d bytes, started %v", res, out.Len(), calls(e, "StartWorkload"))
+	if result == nil || out.Len() == 0 || len(calls(e, "StartWorkload")) != 3 {
+		t.Fatalf("result %+v, %d bytes, started %v", result, out.Len(), calls(e, "StartWorkload"))
 	}
 }
 
@@ -170,15 +170,15 @@ func TestVolumeRestoreReplacesAndUndoes(t *testing.T) {
 	put(t, e, "a")
 	backup := liveBackup(t, e)
 	put(t, e, "b")
-	res, err := e.svc.Volumes.Restore(ctx, volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Name: "b.tgz"}, backup, nil)
+	result, err := e.svc.Volumes.Restore(ctx, volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Name: "b.tgz"}, backup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := volumeFiles(e); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("after restore: %v", got)
 	}
-	if res.RestorePoint != (homefs.Volumes{Home: e.home}).RestorePoint("vol", "data") {
-		t.Fatalf("restore point %q", res.RestorePoint)
+	if result.RestorePoint != (homefs.Volumes{Home: e.home}).RestorePoint("vol", "data") {
+		t.Fatalf("restore point %q", result.RestorePoint)
 	}
 	// The containers are the same, created again and running.
 	if st, _ := e.rt.GetWorkload(ctx, e.rt.Containers("vol", "db")[0]); st.State != ports.StateRunning {
@@ -194,7 +194,7 @@ func TestVolumeRestoreReplacesAndUndoes(t *testing.T) {
 	if got := volumeFiles(e); !slices.Equal(got, []string{"a", "b"}) || len(undo.Stopped) != 4 {
 		t.Fatalf("after undo: %v %+v", got, undo)
 	}
-	if _, err := os.Stat(res.RestorePoint); err != nil {
+	if _, err := os.Stat(result.RestorePoint); err != nil {
 		t.Fatalf("undo removed the restore point: %v", err)
 	}
 	if _, err := e.svc.Volumes.UndoRestore(ctx, "vol", "other", nil); !errors.Is(err, ports.ErrNotFound) {
@@ -204,7 +204,7 @@ func TestVolumeRestoreReplacesAndUndoes(t *testing.T) {
 	if _, err := e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "vol", DeleteVolumes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(res.RestorePoint); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(result.RestorePoint); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("restore point after uninstall --delete-volumes: %v", err)
 	}
 }
@@ -214,9 +214,9 @@ func TestVolumeRestoreMergeKeepsOtherFiles(t *testing.T) {
 	put(t, e, "a")
 	backup := liveBackup(t, e)
 	put(t, e, "b")
-	res, err := e.svc.Volumes.Restore(context.Background(), volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Merge: true, NoRestorePoint: true}, backup, nil)
-	if err != nil || !slices.Equal(volumeFiles(e), []string{"a", "b"}) || res.RestorePoint != "" || len(calls(e, "DeleteVolume")) != 0 {
-		t.Fatalf("merge: %v %v %+v", volumeFiles(e), err, res)
+	result, err := e.svc.Volumes.Restore(context.Background(), volumes.VolumeRestoreRequest{Release: "vol", Volume: "data", Merge: true, NoRestorePoint: true}, backup, nil)
+	if err != nil || !slices.Equal(volumeFiles(e), []string{"a", "b"}) || result.RestorePoint != "" || len(calls(e, "DeleteVolume")) != 0 {
+		t.Fatalf("merge: %v %v %+v", volumeFiles(e), err, result)
 	}
 	if _, err := os.Stat((homefs.Volumes{Home: e.home}).RestorePoint("vol", "data")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("--no-restore-point kept one: %v", err)
@@ -299,12 +299,12 @@ func TestVolumeRestoreWriteFailureKeepsTheWorkloadsStopped(t *testing.T) {
 	if got := calls(e, "StartWorkload"); len(got) != 0 {
 		t.Fatalf("started %v", got)
 	}
-	if rel, _ := e.svc.journal.Store.GetRelease(ctx, "vol"); !rel.Paused {
-		t.Fatalf("release not paused: %+v", rel)
+	if current, _ := e.svc.journal.Store.GetRelease(ctx, "vol"); !current.Paused {
+		t.Fatalf("release not paused: %+v", current)
 	}
-	ops, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 1)
-	if ops[0].Type != "volume-restore" || ops[0].Status != release.OperationFailed {
-		t.Fatalf("operation: %+v", ops[0])
+	operations, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 1)
+	if operations[0].Type != "volume-restore" || operations[0].Status != release.OperationFailed {
+		t.Fatalf("operation: %+v", operations[0])
 	}
 }
 
@@ -328,12 +328,12 @@ func TestVolumeRestoreResumes(t *testing.T) {
 	}
 	// What a process stopped after the restore point and before the volume was written leaves.
 	put(t, e, "half")
-	op, err := e.svc.journal.Begin(ctx, "vol", "volume-restore", 1, false, release.Options{Restore: &release.RestoreOptions{Volume: "data", From: from, Name: "b.tgz"}})
+	operation, err := e.svc.journal.Begin(ctx, "vol", "volume-restore", 1, false, release.Options{Restore: &release.RestoreOptions{Volume: "data", From: from, Name: "b.tgz"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	op.Steps = []release.Step{{Kind: resource.KindVolume, Name: "data", Action: volumes.RestorePointStep, Status: release.StepDone}}
-	if err := e.svc.journal.Store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps); err != nil {
+	operation.Steps = []release.Step{{Kind: resource.KindVolume, Name: "data", Action: volumes.RestorePointStep, Status: release.StepDone}}
+	if err := e.svc.journal.Store.SaveOperationSteps(ctx, operation.Release, operation.ID, operation.Steps); err != nil {
 		t.Fatal(err)
 	}
 	// The interrupted restore had stopped them all.
@@ -359,9 +359,9 @@ func TestVolumeRestoreResumes(t *testing.T) {
 	if _, err := os.Stat(from); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the kept backup is still there: %v", err)
 	}
-	ops, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 10)
-	if ops[0].Type != "volume-restore" || ops[0].Status != release.OperationSucceeded || ops[1].Status != release.OperationAborted {
-		t.Fatalf("operations: %+v / %+v", ops[0], ops[1])
+	operations, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 10)
+	if operations[0].Type != "volume-restore" || operations[0].Status != release.OperationSucceeded || operations[1].Status != release.OperationAborted {
+		t.Fatalf("operations: %+v / %+v", operations[0], operations[1])
 	}
 }
 
@@ -386,8 +386,8 @@ func TestVolumeRestoreResumeKeepsBackupOnEarlyError(t *testing.T) {
 	if _, err := os.Stat(from); err != nil {
 		t.Fatalf("the kept backup is gone: %v", err)
 	}
-	if op, err := e.svc.journal.Store.RunningOperation(ctx, "vol"); err != nil || op.Type != "volume-restore" {
-		t.Fatalf("the restore is not left running: %+v %v", op, err)
+	if operation, err := e.svc.journal.Store.RunningOperation(ctx, "vol"); err != nil || operation.Type != "volume-restore" {
+		t.Fatalf("the restore is not left running: %+v %v", operation, err)
 	}
 
 	e.svc.Volumes.FreeSpace = statfs
@@ -413,12 +413,12 @@ func TestVolumeRestoreResumeWithoutBackup(t *testing.T) {
 	if err := e.svc.Recovery.resumeRelease(ctx, "vol"); err != nil {
 		t.Fatal(err)
 	}
-	if rel, _ := e.svc.journal.Store.GetRelease(ctx, "vol"); !rel.Paused {
-		t.Fatalf("release not paused: %+v", rel)
+	if current, _ := e.svc.journal.Store.GetRelease(ctx, "vol"); !current.Paused {
+		t.Fatalf("release not paused: %+v", current)
 	}
-	ops, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 1)
-	if ops[0].Status != release.OperationAborted || !strings.Contains(ops[0].Error, "undo-restore") {
-		t.Fatalf("operation: %+v", ops[0])
+	operations, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 1)
+	if operations[0].Status != release.OperationAborted || !strings.Contains(operations[0].Error, "undo-restore") {
+		t.Fatalf("operation: %+v", operations[0])
 	}
 }
 
@@ -432,12 +432,12 @@ func TestResumedBackupStartsWhatItStopped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rel, err := e.svc.journal.Store.GetRelease(ctx, "vol")
+	current, err := e.svc.journal.Store.GetRelease(ctx, "vol")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rel.Paused = true
-	if err := e.svc.journal.Store.SaveRelease(ctx, rel); err != nil {
+	current.Paused = true
+	if err := e.svc.journal.Store.SaveRelease(ctx, current); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.journal.Store.BeginOperation(ctx, release.Operation{Release: "vol", Type: release.OpVolumeBackup, Revision: 1,
@@ -450,8 +450,8 @@ func TestResumedBackupStartsWhatItStopped(t *testing.T) {
 	if got := calls(e, "StartWorkload"); !slices.Equal(got, []string{"db", "app", "worker"}) {
 		t.Fatalf("started %v", got)
 	}
-	ops, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 1)
-	if op := ops[0]; op.Status != release.OperationAborted || !strings.Contains(op.Error, "run again") {
-		t.Fatalf("operation %+v", op)
+	operations, _ := e.svc.journal.Store.ListOperations(ctx, "vol", 0, 1)
+	if operation := operations[0]; operation.Status != release.OperationAborted || !strings.Contains(operation.Error, "run again") {
+		t.Fatalf("operation %+v", operation)
 	}
 }

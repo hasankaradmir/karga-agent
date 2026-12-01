@@ -39,58 +39,58 @@ func TestLifecycleGolden(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	var steps []lifecycleStep
-	record := func(name string, res any, err error) {
+	record := func(name string, result any, err error) {
 		t.Helper()
-		s := lifecycleStep{Step: name, Result: summarize(res), Calls: e.rt.Calls}
+		s := lifecycleStep{Step: name, Result: summarize(result), Calls: e.rt.Calls}
 		if err != nil {
 			s.Error = strings.SplitN(err.Error(), "\n", 2)[0]
 		}
 		e.rt.Calls = nil
-		if rel, err := e.svc.journal.Store.GetRelease(ctx, "cache"); err == nil {
-			s.Release = fmt.Sprintf("%s, revision %d", rel.Status, rel.CurrentRevision)
+		if current, err := e.svc.journal.Store.GetRelease(ctx, "cache"); err == nil {
+			s.Release = fmt.Sprintf("%s, revision %d", current.Status, current.CurrentRevision)
 		} else {
 			s.Release = "absent"
 		}
-		revs, _ := e.svc.journal.Store.ListRevisions(ctx, "cache")
-		for _, r := range revs {
+		history, _ := e.svc.journal.Store.ListRevisions(ctx, "cache")
+		for _, r := range history {
 			s.Revisions = append(s.Revisions, fmt.Sprintf("%d %s", r.Number, r.Status))
 		}
-		ops, _ := e.svc.journal.Store.ListOperations(ctx, "cache", 0, 100)
-		for _, o := range slices.Backward(ops) {
+		operations, _ := e.svc.journal.Store.ListOperations(ctx, "cache", 0, 100)
+		for _, o := range slices.Backward(operations) {
 			s.Ops = append(s.Ops, fmt.Sprintf("%s %d %s", o.Type, o.Revision, o.Status))
 		}
 		steps = append(steps, s)
 	}
 	upgrade := func(sets ...string) (*Result, error) { return e.upgrade(sets...) }
 
-	res, err := e.install()
-	record("install", res, err)
-	res, err = e.install()
-	record("install again (same package and values)", res, err)
-	res, err = upgrade("image.tag=7.4.1")
-	record("upgrade image", res, err)
-	res, err = upgrade("image.tag=7.4.1", "config.maxmemory=128mb")
-	record("upgrade config", res, err)
+	result, err := e.install()
+	record("install", result, err)
+	result, err = e.install()
+	record("install again (same package and values)", result, err)
+	result, err = upgrade("image.tag=7.4.1")
+	record("upgrade image", result, err)
+	result, err = upgrade("image.tag=7.4.1", "config.maxmemory=128mb")
+	record("upgrade config", result, err)
 
 	e.rt.Fail = map[string]error{"StartWorkload:cache-redis": errors.New("boom")}
-	res, err = upgrade("image.tag=7.4.2", "config.maxmemory=128mb")
-	record("upgrade that fails to start", res, err)
+	result, err = upgrade("image.tag=7.4.2", "config.maxmemory=128mb")
+	record("upgrade that fails to start", result, err)
 	e.rt.Fail = nil
 
-	res, err = e.svc.Lifecycle.Rollback(ctx, RollbackRequest{CommonOptions: common(), Name: "cache", Revision: 2}, nil)
-	record("rollback to 2", res, err)
+	result, err = e.svc.Lifecycle.Rollback(ctx, RollbackRequest{CommonOptions: common(), Name: "cache", Revision: 2}, nil)
+	record("rollback to 2", result, err)
 
 	if err := e.rt.DeleteWorkload(ctx, e.rt.Name("cache-redis")); err != nil {
 		t.Fatal(err)
 	}
 	e.rt.Calls = nil
-	rep, err := e.svc.Repairs.Repair(ctx, "cache", false)
-	record("repair a removed container", rep, err)
+	report, err := e.svc.Repairs.Repair(ctx, "cache", false)
+	record("repair a removed container", report, err)
 
 	// A karga-agent that stopped in the middle of an upgrade to revision 5: the revision is recorded,
 	// the operation still running.
-	res, err = e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: CommonOptions{DryRun: true}, Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.4.3")}, nil)
-	record("dry-run upgrade", res, err)
+	result, err = e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: CommonOptions{DryRun: true}, Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.4.3")}, nil)
+	record("dry-run upgrade", result, err)
 	if _, err := e.svc.journal.Store.BeginOperation(ctx, release.Operation{Release: "cache", Type: "upgrade", Revision: 5,
 		PID: deadPID(t), Hostname: e.svc.journal.Hostname, StartedAt: time.Now()}, func(o *release.Operation) error { return o.Abort("") }); err != nil {
 		t.Fatal(err)
@@ -98,8 +98,8 @@ func TestLifecycleGolden(t *testing.T) {
 	<-e.svc.Recovery.Resume(ctx)
 	record("resume an interrupted upgrade", nil, nil)
 
-	res, err = e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache"})
-	record("uninstall", res, err)
+	result, err = e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache"})
+	record("uninstall", result, err)
 
 	got, err := yaml.Marshal(steps)
 	if err != nil {

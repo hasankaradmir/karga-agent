@@ -62,161 +62,163 @@ type deployInput struct {
 }
 
 // deploy plans the desired revision against the applied state and executes it.
-func (s *deployer) deploy(ctx context.Context, in deployInput) (*Result, error) {
-	applied, err := s.journal.Store.ListResources(ctx, in.Name)
+func (dp *deployer) deploy(ctx context.Context, input deployInput) (*Result, error) {
+	applied, err := dp.journal.Store.ListResources(ctx, input.Name)
 	if err != nil {
 		return nil, err
 	}
-	rt := s.runtime
-	plan, anon, err := s.planner.planLive(ctx, rt, in.Name, in.Resources, applied, in.Strategy)
+	runtime := dp.runtime
+	plan, anonymous, err := dp.planner.planLive(ctx, runtime, input.Name, input.Resources, applied, input.Strategy)
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Release: in.Name, Revision: in.Revision, Plan: plan.Summaries(), DryRun: in.DryRun, Notes: in.Notes,
-		Warnings: resource.Warnings(in.Resources)}
-	if in.Existing != nil {
-		res.From = in.Existing.CurrentRevision
+	result := &Result{Release: input.Name, Revision: input.Revision, Plan: plan.Summaries(), DryRun: input.DryRun, Notes: input.Notes,
+		Warnings: resource.Warnings(input.Resources)}
+	if input.Existing != nil {
+		result.From = input.Existing.CurrentRevision
 	}
-	if in.unchanged && !in.Force && !plan.HasChanges() {
+	if input.unchanged && !input.Force && !plan.HasChanges() {
 		// A revision would only move the release away from the one its workloads were created from.
-		cur := in.Existing.CurrentRevision
-		res.Revision, res.NoOp, res.Status = cur, true, string(in.Existing.Status)
-		return res, nil
+		current := input.Existing.CurrentRevision
+		result.Revision, result.NoOp, result.Status = current, true, string(input.Existing.Status)
+		return result, nil
 	}
-	if in.DryRun {
-		res.Warnings = append(res.Warnings, anonymousWarnings(anon)...)
-		if gone := plan.DeletedVolumes(); len(gone) > 0 && !in.DeleteVolumes {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("this %s deletes volume %s and its data; it needs --delete-volumes", in.Type, strings.Join(gone, ", ")))
+	if input.DryRun {
+		result.Warnings = append(result.Warnings, anonymousWarnings(anonymous)...)
+		if gone := plan.DeletedVolumes(); len(gone) > 0 && !input.DeleteVolumes {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("this %s deletes volume %s and its data; it needs --delete-volumes", input.Type, strings.Join(gone, ", ")))
 		}
-		return res, nil
+		return result, nil
 	}
-	if gone := plan.DeletedVolumes(); len(gone) > 0 && !in.DeleteVolumes {
+	if gone := plan.DeletedVolumes(); len(gone) > 0 && !input.DeleteVolumes {
 		return nil, fmt.Errorf("this %s deletes volume %s and its data (retention: delete); nothing was changed. Rerun with --delete-volumes to go ahead",
-			in.Type, strings.Join(gone, ", "))
+			input.Type, strings.Join(gone, ", "))
 	}
 
-	opType := in.Type
-	if in.resumed {
-		opType = ResumeOperation
+	operationType := input.Type
+	if input.resumed {
+		operationType = ResumeOperation
 	}
-	op, err := s.journal.Begin(ctx, in.Name, opType, in.Revision, in.Force,
-		release.Options{DeleteVolumes: in.DeleteVolumes, Strategy: in.Strategy, Timeout: in.Timeout, HistoryMax: in.HistoryMax})
+	operation, err := dp.journal.Begin(ctx, input.Name, operationType, input.Revision, input.Force,
+		release.Options{DeleteVolumes: input.DeleteVolumes, Strategy: input.Strategy, Timeout: input.Timeout, HistoryMax: input.HistoryMax})
 	if err != nil {
 		return nil, err
 	}
-	if plan, err = s.planner.replan(ctx, rt, in, applied, plan); err == nil {
-		res.Plan = plan.Summaries()
-		in.warn = func(w string) { res.Warnings = append(res.Warnings, w) }
-		err = s.run(ctx, rt, &op, in, plan)
+	if plan, err = dp.planner.replan(ctx, runtime, input, applied, plan); err == nil {
+		result.Plan = plan.Summaries()
+		input.warn = func(w string) { result.Warnings = append(result.Warnings, w) }
+		err = dp.run(ctx, runtime, &operation, input, plan)
 	}
-	s.journal.Finish(ctx, op, err)
+	dp.journal.Finish(ctx, operation, err)
 	if err != nil {
-		return res, s.failed(ctx, in, res, err)
+		return result, dp.failed(ctx, input, result, err)
 	}
-	res.Status = string(release.StatusDeployed)
-	s.repairs.Reset(in.Name)
-	if s.notify != nil {
-		s.notify(in.Name)
+	result.Status = string(release.StatusDeployed)
+	dp.repairs.Reset(input.Name)
+	if dp.notify != nil {
+		dp.notify(input.Name)
 	}
 	// Appended: the warnings of the run (the gateway's) are kept.
-	if anon, err := anonymousVolumes(ctx, rt, in.Name); err == nil {
-		res.Warnings = append(res.Warnings, anonymousWarnings(anon)...)
+	if anonymous, err := anonymousVolumes(ctx, runtime, input.Name); err == nil {
+		result.Warnings = append(result.Warnings, anonymousWarnings(anonymous)...)
 	}
-	if perr := s.revisions.prune(context.WithoutCancel(ctx), in.Name, historyMax(in.HistoryMax)); perr != nil {
-		s.journal.Log.Warn("prune history", "release", in.Name, "error", perr)
+	if pruneErr := dp.revisions.prune(context.WithoutCancel(ctx), input.Name, historyMax(input.HistoryMax)); pruneErr != nil {
+		dp.journal.Log.Warn("prune history", "release", input.Name, "error", pruneErr)
 	}
-	return res, nil
+	return result, nil
 }
 
 // failed is the error of a deployment that failed with err, with a hint of what is serving now
-// and what to do; res gets the release's status. Failed revisions count against the history too,
+// and what to do; result gets the release's status. Failed revisions count against the history too,
 // or retrying a broken upgrade would fill the disk.
-func (s *deployer) failed(ctx context.Context, in deployInput, res *Result, err error) error {
-	res.Status = string(release.StatusFailed)
-	hint := fmt.Sprintf("revision %d failed", in.Revision)
+func (dp *deployer) failed(ctx context.Context, input deployInput, result *Result, err error) error {
+	result.Status = string(release.StatusFailed)
+	hint := fmt.Sprintf("revision %d failed", input.Revision)
 	var execErr *deployment.ExecError
 	switch {
-	case errors.As(err, &execErr) && !execErr.Disrupted && res.From > 0:
-		res.Status = string(in.Existing.Status)
-		hint += fmt.Sprintf("; nothing that was running changed and revision %d is still serving", res.From)
-	case execErr != nil && len(execErr.Down) > 0 && res.From > 0:
-		hint += downHint(execErr.Down, in.Name, res.From)
-	case res.From > 0:
-		hint += fmt.Sprintf("; revision %d stays current. Inspect with 'karga status %s' (and 'docker logs'), then fix and upgrade or run 'karga rollback %s'", res.From, in.Name, in.Name)
-	case s.revisions.discard(context.WithoutCancel(ctx), in.Name):
+	case errors.As(err, &execErr) && !execErr.Disrupted && result.From > 0:
+		result.Status = string(input.Existing.Status)
+		hint += fmt.Sprintf("; nothing that was running changed and revision %d is still serving", result.From)
+	case execErr != nil && len(execErr.Down) > 0 && result.From > 0:
+		hint += downHint(execErr.Down, input.Name, result.From)
+	case result.From > 0:
+		hint += fmt.Sprintf("; revision %d stays current. Inspect with 'karga status %s' (and 'docker logs'), then fix and upgrade or run 'karga rollback %s'", result.From, input.Name, input.Name)
+	case dp.revisions.discard(context.WithoutCancel(ctx), input.Name):
 		hint += "; nothing was installed. Fix the problem and run 'karga install' again"
 	default:
-		hint += fmt.Sprintf("; fix the problem and run 'karga install' again, or remove the failed release with 'karga uninstall %s'", in.Name)
+		hint += fmt.Sprintf("; fix the problem and run 'karga install' again, or remove the failed release with 'karga uninstall %s'", input.Name)
 	}
-	if perr := s.revisions.prune(context.WithoutCancel(ctx), in.Name, historyMax(in.HistoryMax)); perr != nil && !errors.Is(perr, ports.ErrNotFound) {
-		s.journal.Log.Warn("prune history", "release", in.Name, "error", perr)
+	if pruneErr := dp.revisions.prune(context.WithoutCancel(ctx), input.Name, historyMax(input.HistoryMax)); pruneErr != nil && !errors.Is(pruneErr, ports.ErrNotFound) {
+		dp.journal.Log.Warn("prune history", "release", input.Name, "error", pruneErr)
 	}
 	return fmt.Errorf("%w\n%s", err, hint)
 }
 
 // run records the release and its new revision, executes plan step by step (each step recorded as
 // it ends) and settles the revision as deployed or failed.
-func (s *deployer) run(ctx context.Context, rt ports.Runtime, op *release.Operation, in deployInput, plan planning.Plan) error {
-	now := s.journal.Now()
-	rel := release.Release{Name: in.Name, PackageName: in.Package.Name, PackageVersion: in.Package.Version,
+func (dp *deployer) run(ctx context.Context, runtime ports.Runtime, operation *release.Operation, input deployInput, plan planning.Plan) error {
+	now := dp.journal.Now()
+	current := release.Release{Name: input.Name, PackageName: input.Package.Name, PackageVersion: input.Package.Version,
 		Status: release.StatusPending, CreatedAt: now, UpdatedAt: now}
 	upgrade := false
-	if in.Existing != nil {
-		rel = *in.Existing
-		rel.ClearInterrupted()
-		upgrade = in.Type != release.OpInstall
+	if input.Existing != nil {
+		current = *input.Existing
+		current.ClearInterrupted()
+		upgrade = input.Type != release.OpInstall
 	}
-	previous, err := rel.StartDeploy(upgrade)
+	previous, err := current.StartDeploy(upgrade)
 	if err != nil {
 		return err
 	}
-	rel.UpdatedAt = now
-	manifest, manifestDigest, err := s.secrets.encodeManifest(in.Resources)
+	current.UpdatedAt = now
+	manifest, manifestDigest, err := dp.secrets.encodeManifest(input.Resources)
 	if err != nil {
 		return err
 	}
-	valuesDigest, _, err := s.secrets.digestJSON(in.Values)
+	valuesDigest, _, err := dp.secrets.digestJSON(input.Values)
 	if err != nil {
 		return err
 	}
 	// The release's new status and its new revision are recorded together: a release is never left
 	// deploying a revision that does not exist.
-	err = s.journal.Store.InTx(ctx, func(st ports.StateStore) error {
-		if err := st.SaveRelease(ctx, rel); err != nil {
+	err = dp.journal.Store.InTx(ctx, func(tx ports.StateStore) error {
+		if err := tx.SaveRelease(ctx, current); err != nil {
 			return err
 		}
-		if in.resumed { // a resumed operation's revision is already recorded
+		if input.resumed { // a resumed operation's revision is already recorded
 			return nil
 		}
-		return st.CreateRevision(ctx, release.Revision{
-			Release: in.Name, Number: in.Revision, PackageName: in.Package.Name, PackageVersion: in.Package.Version,
-			RuntimeSupported: in.Package.Runtime.Supported, PackageDigest: in.PackageDigest, ValuesDigest: valuesDigest, ManifestDigest: manifestDigest,
-			Values: packages.MaskValues(in.Overrides, in.SecretPaths), ValuesAll: packages.MaskValues(in.Values, in.SecretPaths), Manifest: manifest,
-			Status: release.RevisionPending, Description: in.Description, CreatedAt: now, Notes: in.Notes,
+		return tx.CreateRevision(ctx, release.Revision{
+			Release: input.Name, Number: input.Revision, PackageName: input.Package.Name, PackageVersion: input.Package.Version,
+			RuntimeSupported: input.Package.Runtime.Supported, PackageDigest: input.PackageDigest, ValuesDigest: valuesDigest, ManifestDigest: manifestDigest,
+			Values: packages.MaskValues(input.Overrides, input.SecretPaths), ValuesAll: packages.MaskValues(input.Values, input.SecretPaths), Manifest: manifest,
+			Status: release.RevisionPending, Description: input.Description, CreatedAt: now, Notes: input.Notes,
 		})
 	})
 	if err != nil {
 		return err
 	}
 
-	execErr := s.env.Execute(ctx, rt, deployment.ExecRequest{
-		Release: in.Name, Revision: in.Revision, Supported: in.Package.Runtime.Supported,
-		Resources: in.Resources, Plan: plan, Timeout: in.Timeout,
-		OnStep:     func(c planning.Change, st release.Step) error { return s.revisions.record(ctx, op, in, c, st) },
-		OnProgress: in.Progress,
-		OnWarning:  in.warn,
+	execErr := dp.env.Execute(ctx, runtime, deployment.ExecRequest{
+		Release: input.Name, Revision: input.Revision, Supported: input.Package.Runtime.Supported,
+		Resources: input.Resources, Plan: plan, Timeout: input.Timeout,
+		OnStep: func(c planning.Change, st release.Step) error {
+			return dp.revisions.record(ctx, operation, input, c, st)
+		},
+		OnProgress: input.Progress,
+		OnWarning:  input.warn,
 	})
 
-	bg := context.WithoutCancel(ctx)
-	rel.UpdatedAt = s.journal.Now()
+	background := context.WithoutCancel(ctx)
+	current.UpdatedAt = dp.journal.Now()
 	if execErr != nil {
-		var ee *deployment.ExecError
-		rel.DeployFailed(previous, errors.As(execErr, &ee) && !ee.Disrupted && in.Existing != nil)
-		desc := fmt.Sprintf("%s failed: %v", titled(in.Type), execErr)
-		return errors.Join(execErr, s.revisions.settle(bg, rel, in.Revision, release.RevisionFailed, desc))
+		var failure *deployment.ExecError
+		current.DeployFailed(previous, errors.As(execErr, &failure) && !failure.Disrupted && input.Existing != nil)
+		description := fmt.Sprintf("%s failed: %v", titled(input.Type), execErr)
+		return errors.Join(execErr, dp.revisions.settle(background, current, input.Revision, release.RevisionFailed, description))
 	}
-	rel.Deployed(in.Revision, in.Package.Name, in.Package.Version)
-	return s.revisions.settle(bg, rel, in.Revision, release.RevisionDeployed, in.Description)
+	current.Deployed(input.Revision, input.Package.Name, input.Package.Version)
+	return dp.revisions.settle(background, current, input.Revision, release.RevisionDeployed, input.Description)
 }
 
 func titled(t string) string { return strings.ToUpper(t[:1]) + t[1:] }

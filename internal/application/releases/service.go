@@ -144,52 +144,52 @@ type Deps struct {
 	Notify func(name string)
 }
 
-// New returns the release service of d, with process defaults filled in. It reads (or creates) the
+// New returns the release service of deps, with process defaults filled in. It reads (or creates) the
 // state key, so every digest is keyed from the start.
-func New(d Deps) (*Service, error) {
-	key, err := d.Files.Keys.Key()
+func New(deps Deps) (*Service, error) {
+	key, err := deps.Files.Keys.Key()
 	if err != nil {
 		return nil, err
 	}
 	hostname, _ := os.Hostname()
-	if d.Redact == nil {
-		d.Redact = func(string) {}
+	if deps.Redact == nil {
+		deps.Redact = func(string) {}
 	}
-	if d.Log == nil {
-		d.Log = slog.New(slog.DiscardHandler)
+	if deps.Log == nil {
+		deps.Log = slog.New(slog.DiscardHandler)
 	}
-	env := deployment.NewEnv(d.Host, deployment.EnvConfig{Files: d.Files, DigestKey: key, Redact: d.Redact, AllowedCaps: d.AllowedCaps, Log: d.Log})
+	env := deployment.NewEnv(deps.Host, deployment.EnvConfig{Files: deps.Files, DigestKey: key, Redact: deps.Redact, AllowedCaps: deps.AllowedCaps, Log: deps.Log})
 	// Watchers get operations as stored: published below the masking, never with a secret in them.
 	broker := &events.Broker{}
-	d.Store = events.Publishing(d.Store, broker)
-	if d.Mask != nil {
-		d.Store = maskingStore{d.Store, d.Mask}
+	deps.Store = events.Publishing(deps.Store, broker)
+	if deps.Mask != nil {
+		deps.Store = maskingStore{deps.Store, deps.Mask}
 	}
-	if d.Notify == nil {
-		d.Notify = func(string) {}
+	if deps.Notify == nil {
+		deps.Notify = func(string) {}
 	}
-	j := &journal.Journal{Store: d.Store, Log: d.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname}
-	gw := gateway.New(d.Runtime, d.Host, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases}).WithLog(d.Log)
+	j := &journal.Journal{Store: deps.Store, Log: deps.Log, Now: time.Now, PID: os.Getpid(), Hostname: hostname}
+	hostGateway := gateway.New(deps.Runtime, deps.Host, gateway.Files{Gateway: deps.Files.Gateway, Settings: deps.Files.GatewaySettings, Releases: deps.Files.Releases}).WithLog(deps.Log)
 	repairs := &release.RepairHistory{}
-	secrets := &secretFiles{journal: j, env: env, releaseFiles: d.Files.Releases, redact: d.Redact}
+	secrets := &secretFiles{journal: j, env: env, releaseFiles: deps.Files.Releases, redact: deps.Redact}
 	plans := &planner{journal: j, env: env}
-	history := &revisions{journal: j, secrets: secrets, runtime: d.Runtime, releaseFiles: d.Files.Releases, volumeFiles: d.Files.Volumes}
-	deploys := &deployer{journal: j, planner: plans, revisions: history, secrets: secrets, repairs: repairs, runtime: d.Runtime, env: env, notify: d.Notify}
+	history := &revisions{journal: j, secrets: secrets, runtime: deps.Runtime, releaseFiles: deps.Files.Releases, volumeFiles: deps.Files.Volumes}
+	deploys := &deployer{journal: j, planner: plans, revisions: history, secrets: secrets, repairs: repairs, runtime: deps.Runtime, env: env, notify: deps.Notify}
 	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: secrets, repairs: repairs,
-		runtime: d.Runtime, env: env, volumeFiles: d.Files.Volumes}
-	vols := volumes.New(volumes.Deps{Journal: j, Runtime: d.Runtime, Env: env, Files: d.Files.Volumes, Redact: d.Redact, Secrets: secrets})
+		runtime: deps.Runtime, env: env, volumeFiles: deps.Files.Volumes}
+	volumeList := volumes.New(volumes.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Files: deps.Files.Volumes, Redact: deps.Redact, Secrets: secrets})
 	return &Service{
 		Lifecycle: lifecycle,
 		Repairs: &Repairs{journal: j, planner: plans, revisions: history, secrets: secrets, repairs: repairs,
-			runtime: d.Runtime, env: env, gateway: gw},
-		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: secrets, runtime: d.Runtime,
-			lifecycle: lifecycle, volumes: vols},
-		Reads: &Reads{journal: j, revisions: history, repairs: repairs, runtime: d.Runtime, env: env,
-			releaseFiles: d.Files.Releases},
-		Containers: &Containers{store: d.Store, runtime: d.Runtime, gateway: gw},
-		Volumes:    vols,
-		Gateway: gatewaysettings.New(gw, gateway.Files{Gateway: d.Files.Gateway, Settings: d.Files.GatewaySettings, Releases: d.Files.Releases},
-			d.Runtime, d.Log, journal.ActorOf),
+			runtime: deps.Runtime, env: env, gateway: hostGateway},
+		Recovery: &Recovery{journal: j, deployer: deploys, revisions: history, secrets: secrets, runtime: deps.Runtime,
+			lifecycle: lifecycle, volumes: volumeList},
+		Reads: &Reads{journal: j, revisions: history, repairs: repairs, runtime: deps.Runtime, env: env,
+			releaseFiles: deps.Files.Releases},
+		Containers: &Containers{store: deps.Store, runtime: deps.Runtime, gateway: hostGateway},
+		Volumes:    volumeList,
+		Gateway: gatewaysettings.New(hostGateway, gateway.Files{Gateway: deps.Files.Gateway, Settings: deps.Files.GatewaySettings, Releases: deps.Files.Releases},
+			deps.Runtime, deps.Log, journal.ActorOf),
 		journal: j, secrets: secrets, events: broker,
 	}, nil
 }

@@ -36,15 +36,15 @@ import (
 
 func TestInstallIdempotentAndConflicts(t *testing.T) {
 	e := newEnv(t)
-	res := must[*Result](t)(e.install())
-	if res.Revision != 1 || res.Status != string(release.StatusDeployed) {
-		t.Fatalf("install: %+v", res)
+	result := must[*Result](t)(e.install())
+	if result.Revision != 1 || result.Status != string(release.StatusDeployed) {
+		t.Fatalf("install: %+v", result)
 	}
 	if r := e.release(); r.CurrentRevision != 1 || r.Status != release.StatusDeployed || r.PackageVersion != "1.0.0" {
 		t.Fatalf("release: %+v", r)
 	}
-	if res := must[*Result](t)(e.install()); !res.NoOp {
-		t.Fatalf("same install should be a no-op: %+v", res)
+	if result := must[*Result](t)(e.install()); !result.NoOp {
+		t.Fatalf("same install should be a no-op: %+v", result)
 	}
 	if _, err := e.install("image.tag=7.2"); !errors.Is(err, ErrExists) {
 		t.Fatalf("different values: want ErrExists, got %v", err)
@@ -53,9 +53,9 @@ func TestInstallIdempotentAndConflicts(t *testing.T) {
 
 func TestDryRunTouchesNothing(t *testing.T) {
 	e := newEnv(t)
-	res, err := e.svc.Lifecycle.Install(context.Background(), InstallRequest{CommonOptions: CommonOptions{DryRun: true}, Name: "cache", Package: redisPkg, Values: e.opts()}, nil)
-	if err != nil || !res.DryRun || !changed(res.Plan) {
-		t.Fatalf("dry run: %+v %v", res, err)
+	result, err := e.svc.Lifecycle.Install(context.Background(), InstallRequest{CommonOptions: CommonOptions{DryRun: true}, Name: "cache", Package: redisPkg, Values: e.opts()}, nil)
+	if err != nil || !result.DryRun || !changed(result.Plan) {
+		t.Fatalf("dry run: %+v %v", result, err)
 	}
 	if _, err := e.svc.journal.Store.GetRelease(context.Background(), "cache"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("dry run created a release: %v", err)
@@ -68,9 +68,9 @@ func TestDryRunTouchesNothing(t *testing.T) {
 func TestUpgradeFailRollback(t *testing.T) {
 	e := newEnv(t)
 	must[*Result](t)(e.install())
-	res := must[*Result](t)(e.upgrade("image.tag=7.2"))
-	if res.Revision != 2 || res.From != 1 || e.image() != "redis:7.2" {
-		t.Fatalf("upgrade: %+v image %s", res, e.image())
+	result := must[*Result](t)(e.upgrade("image.tag=7.2"))
+	if result.Revision != 2 || result.From != 1 || e.image() != "redis:7.2" {
+		t.Fatalf("upgrade: %+v image %s", result, e.image())
 	}
 
 	// Failed upgrade: revision 3 failed, current stays 2, container stopped but kept. Revision 2's
@@ -80,9 +80,9 @@ func TestUpgradeFailRollback(t *testing.T) {
 		"revision 3 failed and workload redis is down: its revision 2 container was replaced. Run 'karga rollback cache 2' to start revision 2 again") {
 		t.Fatalf("failed upgrade: %v", err)
 	}
-	rel := e.release()
-	if rel.Status != release.StatusFailed || rel.CurrentRevision != 2 {
-		t.Fatalf("after failure: %+v", rel)
+	current := e.release()
+	if current.Status != release.StatusFailed || current.CurrentRevision != 2 {
+		t.Fatalf("after failure: %+v", current)
 	}
 	rev3 := must[release.Revision](t)(e.svc.journal.Store.GetRevision(context.Background(), "cache", 3))
 	if rev3.Status != release.RevisionFailed || !strings.Contains(rev3.Description, "unhealthy") {
@@ -94,9 +94,9 @@ func TestUpgradeFailRollback(t *testing.T) {
 
 	// Rollback without a revision goes back to the last good one (2).
 	e.rt.Health = ""
-	res = must[*Result](t)(e.svc.Lifecycle.Rollback(context.Background(), RollbackRequest{CommonOptions: common(), Name: "cache"}, nil))
-	if res.Revision != 4 || e.image() != "redis:7.2" || e.rt.Workload("cache-redis").State != ports.StateRunning {
-		t.Fatalf("rollback: %+v image %s", res, e.image())
+	result = must[*Result](t)(e.svc.Lifecycle.Rollback(context.Background(), RollbackRequest{CommonOptions: common(), Name: "cache"}, nil))
+	if result.Revision != 4 || e.image() != "redis:7.2" || e.rt.Workload("cache-redis").State != ports.StateRunning {
+		t.Fatalf("rollback: %+v image %s", result, e.image())
 	}
 	hist := must[[]release.Revision](t)(e.svc.Reads.History(context.Background(), "cache"))
 	var got []string
@@ -142,9 +142,9 @@ func TestUpgradeMissingRelease(t *testing.T) {
 	if _, err := e.upgrade(); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
-	res := must[*Result](t)(e.svc.Lifecycle.Upgrade(context.Background(), UpgradeRequest{CommonOptions: common(), Name: "cache", Package: redisPkg, Values: e.opts(), Install: true}, nil))
-	if res.Revision != 1 {
-		t.Fatalf("upgrade --install: %+v", res)
+	result := must[*Result](t)(e.svc.Lifecycle.Upgrade(context.Background(), UpgradeRequest{CommonOptions: common(), Name: "cache", Package: redisPkg, Values: e.opts(), Install: true}, nil))
+	if result.Revision != 1 {
+		t.Fatalf("upgrade --install: %+v", result)
 	}
 }
 
@@ -181,8 +181,8 @@ func TestInterruptedOperation(t *testing.T) {
 	if _, err := e.upgrade("image.tag=7.2"); !errors.Is(err, ErrInterrupted) {
 		t.Fatalf("dead process: want ErrInterrupted, got %v", err)
 	}
-	rep := must[*StatusReport](t)(e.svc.Reads.Status(ctx, "cache"))
-	if rep.Interrupted == "" {
+	report := must[*StatusReport](t)(e.svc.Reads.Status(ctx, "cache"))
+	if report.Interrupted == "" {
 		t.Fatal("status should report the interrupted operation")
 	}
 	if _, err := e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: force, Name: "cache", Package: redisPkg, Values: e.opts("image.tag=7.2")}, nil); err != nil {
@@ -230,9 +230,9 @@ func TestUninstall(t *testing.T) {
 		t.Fatalf("volume must survive, workloads must go: %v %v", e.rt.Volumes, e.rt.Workloads)
 	}
 	// Reinstall after uninstall continues the revision numbers and reuses the volume.
-	res := must[*Result](t)(e.install())
-	if res.Revision != 2 {
-		t.Fatalf("reinstall: %+v", res)
+	result := must[*Result](t)(e.install())
+	if result.Revision != 2 {
+		t.Fatalf("reinstall: %+v", result)
 	}
 	if _, err := e.svc.Lifecycle.Uninstall(ctx, UninstallRequest{Name: "cache", DeleteVolumes: true}); err != nil {
 		t.Fatal(err)
@@ -253,8 +253,8 @@ func TestManifestAndStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rs := must[[]resource.Resource](t)(e.svc.Reads.Manifest(ctx, "db", 0))
-	for _, r := range rs {
+	resources := must[[]resource.Resource](t)(e.svc.Reads.Manifest(ctx, "db", 0))
+	for _, r := range resources {
 		if s, ok := r.Spec.(*resource.SecretSpec); ok && s.Values["password"] != "<redacted>" {
 			t.Fatalf("manifest secret: %v", s.Values)
 		}
@@ -264,19 +264,19 @@ func TestManifestAndStatus(t *testing.T) {
 		t.Fatal("stored manifest contains the secret")
 	}
 
-	rep := must[*StatusReport](t)(e.svc.Reads.Status(ctx, "db"))
+	report := must[*StatusReport](t)(e.svc.Reads.Status(ctx, "db"))
 	var workload ResourceStatus
-	for _, r := range rep.Resources {
+	for _, r := range report.Resources {
 		if r.Kind == resource.KindWorkload {
 			workload = r
 		}
 	}
-	if workload.Actual != ports.StateRunning || workload.Health != ports.HealthHealthy || len(rep.Orphans) != 0 {
-		t.Fatalf("status: %+v", rep)
+	if workload.Actual != ports.StateRunning || workload.Health != ports.HealthHealthy || len(report.Orphans) != 0 {
+		t.Fatalf("status: %+v", report)
 	}
 	delete(e.rt.Workloads, e.rt.Name("db-postgres"))
-	rep = must[*StatusReport](t)(e.svc.Reads.Status(ctx, "db"))
-	for _, r := range rep.Resources {
+	report = must[*StatusReport](t)(e.svc.Reads.Status(ctx, "db"))
+	for _, r := range report.Resources {
 		if r.Kind == resource.KindWorkload && r.Actual != "missing" {
 			t.Fatalf("deleted workload not reported missing: %+v", r)
 		}
@@ -293,9 +293,9 @@ func TestReplaceUpgradeAndNonDisruptiveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	webBefore := e.rt.Name("site-web")
-	res := must[*Result](t)(up("content=v2"))
+	result := must[*Result](t)(up("content=v2"))
 	var w deploymentChange
-	for _, c := range res.Plan {
+	for _, c := range result.Plan {
 		if c.Kind == resource.KindWorkload {
 			w = deploymentChange{c.Action, string(c.Strategy)}
 		}
@@ -312,9 +312,9 @@ func TestReplaceUpgradeAndNonDisruptiveFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "revision 2 is still serving") {
 		t.Fatalf("failed replace: %v", err)
 	}
-	r := must[release.Release](t)(e.svc.journal.Store.GetRelease(ctx, "site"))
-	if r.Status != release.StatusDeployed || r.CurrentRevision != 2 {
-		t.Fatalf("release after failed replace: %+v", r)
+	current := must[release.Release](t)(e.svc.journal.Store.GetRelease(ctx, "site"))
+	if current.Status != release.StatusDeployed || current.CurrentRevision != 2 {
+		t.Fatalf("release after failed replace: %+v", current)
 	}
 	if rev := must[release.Revision](t)(e.svc.journal.Store.GetRevision(ctx, "site", 3)); rev.Status != release.RevisionFailed {
 		t.Fatalf("revision 3: %+v", rev)
@@ -326,9 +326,9 @@ func TestReplaceUpgradeAndNonDisruptiveFailure(t *testing.T) {
 
 	// --strategy recreate overrides the spec.
 	e.rt.Health = ""
-	res = must[*Result](t)(e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: common(), Name: "site", Package: webPkg,
+	result = must[*Result](t)(e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: common(), Name: "site", Package: webPkg,
 		Values: Values{Sets: packages.Sets([]string{"content=v4"}...)}, Strategy: "recreate"}, nil))
-	for _, c := range res.Plan {
+	for _, c := range result.Plan {
 		if c.Kind == resource.KindWorkload && c.Strategy != "recreate" {
 			t.Fatalf("override ignored: %+v", c)
 		}
@@ -350,7 +350,7 @@ func TestReconcileBeforePlan(t *testing.T) {
 	delete(e.rt.Workloads, old)
 	w.Request.Name = "site-web-0f0f0f"
 	e.rt.Workloads[w.Request.Name] = w
-	res, err := e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: common(), Name: "site", Package: webPkg}, nil)
+	result, err := e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: common(), Name: "site", Package: webPkg}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,11 +358,11 @@ func TestReconcileBeforePlan(t *testing.T) {
 	if names := e.rt.Containers("site", "web"); !slices.Equal(names, []string{"site-web-0f0f0f"}) {
 		t.Fatalf("containers: %v", names)
 	}
-	if changed(res.Plan) {
-		t.Fatalf("the adopted container should need nothing: %+v", res.Plan)
+	if changed(result.Plan) {
+		t.Fatalf("the adopted container should need nothing: %+v", result.Plan)
 	}
-	rep := must[*StatusReport](t)(e.svc.Reads.Status(ctx, "site"))
-	for _, r := range rep.Resources {
+	report := must[*StatusReport](t)(e.svc.Reads.Status(ctx, "site"))
+	for _, r := range report.Resources {
 		if r.Kind == resource.KindWorkload && r.RuntimeName != "site-web-0f0f0f" {
 			t.Fatalf("status names %s", r.RuntimeName)
 		}
@@ -390,8 +390,8 @@ func TestWriteOnlyValuesNotStored(t *testing.T) {
 	}
 
 	// Same values: no-op. A new password is a change even though both are stored as <redacted>.
-	if res := must[*Result](t)(e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "db", Package: pgPkg, Values: pg("database.password=hunter2")}, nil)); !res.NoOp {
-		t.Fatalf("same password should be a no-op: %+v", res)
+	if result := must[*Result](t)(e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "db", Package: pgPkg, Values: pg("database.password=hunter2")}, nil)); !result.NoOp {
+		t.Fatalf("same password should be a no-op: %+v", result)
 	}
 	if _, err := e.svc.Lifecycle.Install(ctx, InstallRequest{CommonOptions: common(), Name: "db", Package: pgPkg, Values: pg("database.password=other")}, nil); !errors.Is(err, ErrExists) {
 		t.Fatalf("changed password: want ErrExists, got %v", err)
@@ -456,8 +456,8 @@ func TestFailedInstallLeavesNothing(t *testing.T) {
 		t.Fatalf("failed install left its files: %v", err)
 	}
 	delete(e.rt.Fail, "EnsureImage:redis:7.4")
-	if res := must[*Result](t)(e.install("image.tag=7.4")); res.Revision != 1 {
-		t.Fatalf("reinstall: %+v", res)
+	if result := must[*Result](t)(e.install("image.tag=7.4")); result.Revision != 1 {
+		t.Fatalf("reinstall: %+v", result)
 	}
 }
 
@@ -467,9 +467,9 @@ func TestUpgradeRecreatesWhatWasRemoved(t *testing.T) {
 	if err := e.rt.DeleteWorkload(context.Background(), e.rt.Name("cache-redis")); err != nil {
 		t.Fatal(err)
 	}
-	res := must[*Result](t)(e.upgrade())
+	result := must[*Result](t)(e.upgrade())
 	var created []string
-	for _, c := range res.Plan {
+	for _, c := range result.Plan {
 		if c.Action == planning.ActionCreate {
 			created = append(created, string(c.Kind)+"/"+c.Name)
 		}
@@ -482,11 +482,11 @@ func TestUpgradeRecreatesWhatWasRemoved(t *testing.T) {
 func TestAnonymousVolumesSurviveUpgrades(t *testing.T) {
 	e := newEnv(t)
 	e.rt.ImageVolumes = map[string][]string{"redis:7.2": {"/cache"}}
-	res := must[*Result](t)(e.install("image.tag=7.2"))
-	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "keeps image VOLUME /cache in an anonymous volume") {
-		t.Fatalf("warnings: %v", res.Warnings)
+	result := must[*Result](t)(e.install("image.tag=7.2"))
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "keeps image VOLUME /cache in an anonymous volume") {
+		t.Fatalf("warnings: %v", result.Warnings)
 	}
-	anon := func() string {
+	anonymous := func() string {
 		for _, m := range e.rt.Workload("cache-redis").Request.Mounts {
 			if m.Target == "/cache" {
 				return m.Source
@@ -494,7 +494,7 @@ func TestAnonymousVolumesSurviveUpgrades(t *testing.T) {
 		}
 		return ""
 	}
-	first := anon()
+	first := anonymous()
 	if first == "" {
 		t.Fatal("no anonymous volume at /cache")
 	}
@@ -502,8 +502,8 @@ func TestAnonymousVolumesSurviveUpgrades(t *testing.T) {
 	// A recreate moves the anonymous volume to the new container instead of deleting it.
 	e.rt.ImageVolumes["redis:7.4"] = []string{"/cache"}
 	must[*Result](t)(e.upgrade("image.tag=7.4"))
-	if e.image() != "redis:7.4" || anon() != first {
-		t.Fatalf("after upgrade: image %s, /cache on %q, want %q", e.image(), anon(), first)
+	if e.image() != "redis:7.4" || anonymous() != first {
+		t.Fatalf("after upgrade: image %s, /cache on %q, want %q", e.image(), anonymous(), first)
 	}
 	if _, ok := e.rt.Volumes[first]; !ok {
 		t.Fatal("anonymous volume was deleted by the upgrade")
@@ -527,16 +527,16 @@ func TestUpgradeDeletingVolumeNeedsFlag(t *testing.T) {
 
 	dry := without
 	dry.DryRun = true
-	res := must[*Result](t)(e.svc.Lifecycle.Upgrade(ctx, dry, nil))
-	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "needs --delete-volumes") {
-		t.Fatalf("dry-run warnings: %v", res.Warnings)
+	result := must[*Result](t)(e.svc.Lifecycle.Upgrade(ctx, dry, nil))
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "needs --delete-volumes") {
+		t.Fatalf("dry-run warnings: %v", result.Warnings)
 	}
 
 	if _, err := e.svc.Lifecycle.Upgrade(ctx, without, nil); err == nil || !strings.Contains(err.Error(), "deletes volume scratch and its data") {
 		t.Fatalf("upgrade without --delete-volumes: %v", err)
 	}
-	if rel := must[release.Release](t)(e.svc.journal.Store.GetRelease(ctx, "s")); rel.CurrentRevision != 1 {
-		t.Fatalf("refused upgrade changed the release: %+v", rel)
+	if current := must[release.Release](t)(e.svc.journal.Store.GetRelease(ctx, "s")); current.CurrentRevision != 1 {
+		t.Fatalf("refused upgrade changed the release: %+v", current)
 	}
 	if _, ok := e.rt.Volumes["s-scratch"]; !ok {
 		t.Fatal("refused upgrade changed something")
@@ -598,17 +598,17 @@ func TestConcurrentUpgradesSerialize(t *testing.T) {
 	if len(hist) != 1+len(tags) {
 		t.Fatalf("revisions: %+v", hist)
 	}
-	for i, r := range hist {
+	for i, revision := range hist {
 		want := release.RevisionSuperseded // every upgrade succeeded; only the last one runs
 		if i == len(hist)-1 {
 			want = release.RevisionDeployed
 		}
-		if r.Number != i+1 || r.Status != want {
-			t.Fatalf("revision %d: %s %s", i+1, r.Status, r.Description)
+		if revision.Number != i+1 || revision.Status != want {
+			t.Fatalf("revision %d: %s %s", i+1, revision.Status, revision.Description)
 		}
 	}
-	if rel := e.release(); rel.Status != release.StatusDeployed || rel.CurrentRevision != 1+len(tags) {
-		t.Fatalf("release: %+v", rel)
+	if current := e.release(); current.Status != release.StatusDeployed || current.CurrentRevision != 1+len(tags) {
+		t.Fatalf("release: %+v", current)
 	}
 }
 
@@ -694,12 +694,12 @@ spec:
 		t.Fatal(err)
 	}
 	for _, dry := range []bool{true, false} {
-		res, err := e.svc.Lifecycle.Install(context.Background(), InstallRequest{CommonOptions: CommonOptions{DryRun: dry, Timeout: time.Second}, Name: "envs", Package: dir}, nil)
+		result, err := e.svc.Lifecycle.Install(context.Background(), InstallRequest{CommonOptions: CommonOptions{DryRun: dry, Timeout: time.Second}, Name: "envs", Package: dir}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.ContainsFunc(res.Warnings, func(w string) bool { return strings.Contains(w, `"api" sets DB_URI from Secret "db"`) }) {
-			t.Fatalf("dry run %v: warnings %q", dry, res.Warnings)
+		if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, `"api" sets DB_URI from Secret "db"`) }) {
+			t.Fatalf("dry run %v: warnings %q", dry, result.Warnings)
 		}
 	}
 }
@@ -748,10 +748,10 @@ func TestPruneAfterFailures(t *testing.T) {
 	if len(hist) > 3 { // the 2 newest, and revision 1 that is still applied
 		t.Fatalf("%d revisions kept after failures, history max 2", len(hist))
 	}
-	for _, r := range hist {
-		if r.Number > 1 && r.Number < 5 {
-			if _, err := os.Stat(filepath.Join(e.home, "releases", "cache", strconv.Itoa(r.Number))); err == nil && r.Number < 4 {
-				t.Fatalf("revision %d's files kept", r.Number)
+	for _, revision := range hist {
+		if revision.Number > 1 && revision.Number < 5 {
+			if _, err := os.Stat(filepath.Join(e.home, "releases", "cache", strconv.Itoa(revision.Number))); err == nil && revision.Number < 4 {
+				t.Fatalf("revision %d's files kept", revision.Number)
 			}
 		}
 	}
@@ -864,23 +864,23 @@ func TestUpgradeWithoutChangesIsNoRevision(t *testing.T) {
 	must[*Result](t)(e.install())
 	revisions := func() int { return len(must[[]release.Revision](t)(e.svc.journal.Store.ListRevisions(ctx, "cache"))) }
 
-	res := must[*Result](t)(e.upgrade())
-	if !res.NoOp || res.Revision != 1 || revisions() != 1 {
-		t.Fatalf("unchanged upgrade: %+v, %d revisions", res, revisions())
+	result := must[*Result](t)(e.upgrade())
+	if !result.NoOp || result.Revision != 1 || revisions() != 1 {
+		t.Fatalf("unchanged upgrade: %+v, %d revisions", result, revisions())
 	}
 
 	if err := e.rt.DeleteWorkload(ctx, e.rt.Name("cache-redis")); err != nil {
 		t.Fatal(err)
 	}
-	res = must[*Result](t)(e.upgrade())
-	if res.NoOp || res.Revision != 2 || e.rt.Workload("cache-redis") == nil {
-		t.Fatalf("upgrade with a workload gone: %+v", res)
+	result = must[*Result](t)(e.upgrade())
+	if result.NoOp || result.Revision != 2 || e.rt.Workload("cache-redis") == nil {
+		t.Fatalf("upgrade with a workload gone: %+v", result)
 	}
 
-	res = must[*Result](t)(e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: CommonOptions{Timeout: time.Second, Force: true},
+	result = must[*Result](t)(e.svc.Lifecycle.Upgrade(ctx, UpgradeRequest{CommonOptions: CommonOptions{Timeout: time.Second, Force: true},
 		Name: "cache", Package: redisPkg, Values: e.opts()}, nil))
-	if res.NoOp || res.Revision != 3 {
-		t.Fatalf("forced upgrade: %+v", res)
+	if result.NoOp || result.Revision != 3 {
+		t.Fatalf("forced upgrade: %+v", result)
 	}
 }
 
@@ -890,12 +890,12 @@ func TestInstallFromArchive(t *testing.T) {
 	e := newEnv(t)
 	tgz := tgzOf(t, redisPkg)
 	req := InstallRequest{CommonOptions: common(), Name: "cache", Archive: tgz, Values: e.opts()}
-	res := must[*Result](t)(e.svc.Lifecycle.Install(context.Background(), req, nil))
-	if res.Revision != 1 || res.NoOp {
-		t.Fatalf("install: %+v", res)
+	result := must[*Result](t)(e.svc.Lifecycle.Install(context.Background(), req, nil))
+	if result.Revision != 1 || result.NoOp {
+		t.Fatalf("install: %+v", result)
 	}
-	if res := must[*Result](t)(e.install()); !res.NoOp {
-		t.Fatalf("the directory is not the package the archive was: %+v", res)
+	if result := must[*Result](t)(e.install()); !result.NoOp {
+		t.Fatalf("the directory is not the package the archive was: %+v", result)
 	}
 	req.Archive = []byte("not gzip")
 	if _, err := e.svc.Lifecycle.Install(context.Background(), req, nil); !errors.Is(err, ports.ErrInvalid) {
@@ -918,8 +918,8 @@ func tgzOf(t *testing.T, dir string) []byte {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, path)
-		hdr := &tar.Header{Name: "pkg/" + filepath.ToSlash(rel), Mode: 0o644, Size: int64(len(data))}
+		current, _ := filepath.Rel(dir, path)
+		hdr := &tar.Header{Name: "pkg/" + filepath.ToSlash(current), Mode: 0o644, Size: int64(len(data))}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
@@ -943,9 +943,9 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	rt := fakeruntime.New().WithGateway()
+	runtime := fakeruntime.New().WithGateway()
 	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
-	svc, err := New(Deps{Store: store, Runtime: rt, Host: host, Files: homefs.Files(home),
+	svc, err := New(Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home),
 		Mask: func(s string) string { return strings.ReplaceAll(s, "s3cret", "<redacted>") }})
 	if err != nil {
 		t.Fatal(err)
@@ -954,16 +954,16 @@ func TestWatchSeesMaskedOperations(t *testing.T) {
 	defer cancel()
 	got := make(chan release.Operation, 4)
 	go func() {
-		_ = svc.Watch(ctx, "r", 0, func(op release.Operation) error { got <- op; return nil })
+		_ = svc.Watch(ctx, "r", 0, func(operation release.Operation) error { got <- operation; return nil })
 	}()
 	for svc.events.Watchers() == 0 {
 		time.Sleep(time.Millisecond)
 	}
-	op, err := svc.journal.Begin(ctx, "r", "install", 1, false, release.Options{})
+	operation, err := svc.journal.Begin(ctx, "r", "install", 1, false, release.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.journal.Finish(ctx, op, errors.New("password s3cret refused"))
+	svc.journal.Finish(ctx, operation, errors.New("password s3cret refused"))
 	<-got // running
 	if end := <-got; end.Status != release.OperationFailed || strings.Contains(end.Error, "s3cret") {
 		t.Fatalf("watched: %+v", end)
