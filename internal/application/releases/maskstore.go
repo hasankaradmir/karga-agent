@@ -14,33 +14,33 @@ type maskingStore struct {
 	mask func(string) string
 }
 
-func (m maskingStore) masked(op release.Operation) release.Operation {
-	op.Error = m.mask(op.Error)
-	op.Steps = m.steps(op.Steps)
-	return op
+func (ms maskingStore) masked(operation release.Operation) release.Operation {
+	operation.Error = ms.mask(operation.Error)
+	operation.Steps = ms.steps(operation.Steps)
+	return operation
 }
 
-func (m maskingStore) steps(steps []release.Step) []release.Step {
+func (ms maskingStore) steps(steps []release.Step) []release.Step {
 	out := make([]release.Step, len(steps))
 	for i, s := range steps {
-		s.Error = m.mask(s.Error)
+		s.Error = ms.mask(s.Error)
 		out[i] = s
 	}
 	return out
 }
 
-func (m maskingStore) BeginOperation(ctx context.Context, op release.Operation, onRunning func(*release.Operation) error) (int64, error) {
-	return m.StateStore.BeginOperation(ctx, m.masked(op), onRunning)
+func (ms maskingStore) BeginOperation(ctx context.Context, operation release.Operation, onRunning func(*release.Operation) error) (int64, error) {
+	return ms.StateStore.BeginOperation(ctx, ms.masked(operation), onRunning)
 }
 
-func (m maskingStore) FinishOperation(ctx context.Context, op release.Operation) error {
-	return m.StateStore.FinishOperation(ctx, m.masked(op))
+func (ms maskingStore) FinishOperation(ctx context.Context, operation release.Operation) error {
+	return ms.StateStore.FinishOperation(ctx, ms.masked(operation))
 }
 
-func (m maskingStore) SaveOperationSteps(ctx context.Context, rel string, id int64, steps []release.Step) error {
-	return m.StateStore.SaveOperationSteps(ctx, rel, id, m.steps(steps))
+func (ms maskingStore) SaveOperationSteps(ctx context.Context, current string, id int64, steps []release.Step) error {
+	return ms.StateStore.SaveOperationSteps(ctx, current, id, ms.steps(steps))
 }
 
-func (m maskingStore) InTx(ctx context.Context, fn func(ports.StateStore) error) error {
-	return m.StateStore.InTx(ctx, func(tx ports.StateStore) error { return fn(maskingStore{tx, m.mask}) })
+func (ms maskingStore) InTx(ctx context.Context, fn func(ports.StateStore) error) error {
+	return ms.StateStore.InTx(ctx, func(tx ports.StateStore) error { return fn(maskingStore{tx, ms.mask}) })
 }

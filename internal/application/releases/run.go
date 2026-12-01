@@ -2,50 +2,32 @@ package releases
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// encodeManifest stores resources as a JSON array with secret values replaced by digests.
-func (s *core) encodeManifest(rs []resource.Resource) (json.RawMessage, string, error) {
-	redacted := make([]resource.Resource, len(rs))
-	for i, r := range rs {
-		redacted[i] = planning.Redacted(r, s.env.Digest)
-	}
-	d, js, err := s.digestJSON(redacted)
-	return js, d, err
-}
-
-// RestoreSecrets fills secret values from the files materialized for that revision.
-func (s *core) RestoreSecrets(rel string, revision int, rs []resource.Resource) error {
-	for i, r := range rs {
-		sec, ok := r.Spec.(*resource.SecretSpec)
-		if !ok {
-			continue
-		}
-		values := map[string]string{}
-		for k := range sec.Values {
-			b, err := s.files.SecretValue(rel, revision, r.Metadata.Name, k)
-			if err != nil {
-				return fmt.Errorf("revision %d: secret %q is no longer available (it may have been pruned): %w", revision, r.Metadata.Name, err)
-			}
-			values[k] = string(b)
-		}
-		rs[i].Spec = &resource.SecretSpec{Values: values}
-	}
-	return nil
+// deployer applies a desired revision: it plans, records the revision and runs the plan as one
+// operation, and settles the outcome.
+type deployer struct {
+	journal   *journal.Journal
+	planner   *planner
+	revisions *revisions
+	secrets   *secretFiles
+	repairs   *release.RepairHistory
+	runtime   ports.Runtime
+	env       *deployment.Env
+	// notify is told the name of a release an install, upgrade or rollback changed.
+	notify func(name string)
 }
 
 // deployInput is a desired revision, from install, upgrade or rollback.
@@ -79,308 +61,164 @@ type deployInput struct {
 	unchanged bool
 }
 
-func (s *core) nextRevision(ctx context.Context, name string) (int, error) {
-	revs, err := s.Store.RevisionNumbers(ctx, name)
-	if err != nil {
-		return 0, err
-	}
-	if len(revs) == 0 {
-		return 1, nil
-	}
-	return revs[len(revs)-1] + 1, nil
-}
-
 // deploy plans the desired revision against the applied state and executes it.
-func (s *core) deploy(ctx context.Context, in deployInput) (*Result, error) {
-	applied, err := s.Store.ListResources(ctx, in.Name)
+func (dp *deployer) deploy(ctx context.Context, input deployInput) (*Result, error) {
+	applied, err := dp.journal.Store.ListResources(ctx, input.Name)
 	if err != nil {
 		return nil, err
 	}
-	rt := s.rt
-	plan, anon, err := s.planLive(ctx, rt, in.Name, in.Resources, applied, in.Strategy)
+	runtime := dp.runtime
+	plan, anonymous, err := dp.planner.planLive(ctx, runtime, input.Name, input.Resources, applied, input.Strategy)
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Release: in.Name, Revision: in.Revision, Plan: plan.Summaries(), DryRun: in.DryRun, Notes: in.Notes,
-		Warnings: resource.Warnings(in.Resources)}
-	if in.Existing != nil {
-		res.From = in.Existing.CurrentRevision
+	result := &Result{Release: input.Name, Revision: input.Revision, Plan: plan.Summaries(), DryRun: input.DryRun, Notes: input.Notes,
+		Warnings: resource.Warnings(input.Resources)}
+	if input.Existing != nil {
+		result.From = input.Existing.CurrentRevision
 	}
-	if in.unchanged && !in.Force && !plan.HasChanges() {
+	if input.unchanged && !input.Force && !plan.HasChanges() {
 		// A revision would only move the release away from the one its workloads were created from.
-		cur := in.Existing.CurrentRevision
-		res.Revision, res.NoOp, res.Status = cur, true, string(in.Existing.Status)
-		return res, nil
+		current := input.Existing.CurrentRevision
+		result.Revision, result.NoOp, result.Status = current, true, string(input.Existing.Status)
+		return result, nil
 	}
-	if in.DryRun {
-		res.Warnings = append(res.Warnings, anonymousWarnings(anon)...)
-		if gone := plan.DeletedVolumes(); len(gone) > 0 && !in.DeleteVolumes {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("this %s deletes volume %s and its data; it needs --delete-volumes", in.Type, strings.Join(gone, ", ")))
+	if input.DryRun {
+		result.Warnings = append(result.Warnings, anonymousWarnings(anonymous)...)
+		if gone := plan.DeletedVolumes(); len(gone) > 0 && !input.DeleteVolumes {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("this %s deletes volume %s and its data; it needs --delete-volumes", input.Type, strings.Join(gone, ", ")))
 		}
-		return res, nil
+		return result, nil
 	}
-	if gone := plan.DeletedVolumes(); len(gone) > 0 && !in.DeleteVolumes {
+	if gone := plan.DeletedVolumes(); len(gone) > 0 && !input.DeleteVolumes {
 		return nil, fmt.Errorf("this %s deletes volume %s and its data (retention: delete); nothing was changed. Rerun with --delete-volumes to go ahead",
-			in.Type, strings.Join(gone, ", "))
+			input.Type, strings.Join(gone, ", "))
 	}
 
-	opType := in.Type
-	if in.resumed {
-		opType = ResumeOperation
+	operationType := input.Type
+	if input.resumed {
+		operationType = ResumeOperation
 	}
-	op, err := s.Begin(ctx, in.Name, opType, in.Revision, in.Force,
-		release.Options{DeleteVolumes: in.DeleteVolumes, Strategy: in.Strategy, Timeout: in.Timeout, HistoryMax: in.HistoryMax})
+	operation, err := dp.journal.Begin(ctx, input.Name, operationType, input.Revision, input.Force,
+		release.Options{DeleteVolumes: input.DeleteVolumes, Strategy: input.Strategy, Timeout: input.Timeout, HistoryMax: input.HistoryMax})
 	if err != nil {
 		return nil, err
 	}
-	if plan, err = s.replan(ctx, rt, in, applied, plan); err == nil {
-		res.Plan = plan.Summaries()
-		in.warn = func(w string) { res.Warnings = append(res.Warnings, w) }
-		err = s.run(ctx, rt, &op, in, plan)
+	if plan, err = dp.planner.replan(ctx, runtime, input, applied, plan); err == nil {
+		result.Plan = plan.Summaries()
+		input.warn = func(w string) { result.Warnings = append(result.Warnings, w) }
+		err = dp.run(ctx, runtime, &operation, input, plan)
 	}
-	s.Finish(ctx, op, err)
+	dp.journal.Finish(ctx, operation, err)
 	if err != nil {
-		return res, s.failed(ctx, in, res, err)
+		return result, dp.failed(ctx, input, result, err)
 	}
-	res.Status = string(release.StatusDeployed)
-	s.repairs.Reset(in.Name)
-	if s.notify != nil {
-		s.notify(in.Name)
+	result.Status = string(release.StatusDeployed)
+	dp.repairs.Reset(input.Name)
+	if dp.notify != nil {
+		dp.notify(input.Name)
 	}
 	// Appended: the warnings of the run (the gateway's) are kept.
-	if anon, err := anonymousVolumes(ctx, rt, in.Name); err == nil {
-		res.Warnings = append(res.Warnings, anonymousWarnings(anon)...)
+	if anonymous, err := anonymousVolumes(ctx, runtime, input.Name); err == nil {
+		result.Warnings = append(result.Warnings, anonymousWarnings(anonymous)...)
 	}
-	if perr := s.prune(context.WithoutCancel(ctx), in.Name, historyMax(in.HistoryMax)); perr != nil {
-		s.Log.Warn("prune history", "release", in.Name, "error", perr)
+	if pruneErr := dp.revisions.prune(context.WithoutCancel(ctx), input.Name, historyMax(input.HistoryMax)); pruneErr != nil {
+		dp.journal.Log.Warn("prune history", "release", input.Name, "error", pruneErr)
 	}
-	return res, nil
+	return result, nil
 }
 
 // failed is the error of a deployment that failed with err, with a hint of what is serving now
-// and what to do; res gets the release's status. Failed revisions count against the history too,
+// and what to do; result gets the release's status. Failed revisions count against the history too,
 // or retrying a broken upgrade would fill the disk.
-func (s *core) failed(ctx context.Context, in deployInput, res *Result, err error) error {
-	res.Status = string(release.StatusFailed)
-	hint := fmt.Sprintf("revision %d failed", in.Revision)
+func (dp *deployer) failed(ctx context.Context, input deployInput, result *Result, err error) error {
+	result.Status = string(release.StatusFailed)
+	hint := fmt.Sprintf("revision %d failed", input.Revision)
 	var execErr *deployment.ExecError
 	switch {
-	case errors.As(err, &execErr) && !execErr.Disrupted && res.From > 0:
-		res.Status = string(in.Existing.Status)
-		hint += fmt.Sprintf("; nothing that was running changed and revision %d is still serving", res.From)
-	case execErr != nil && len(execErr.Down) > 0 && res.From > 0:
-		hint += downHint(execErr.Down, in.Name, res.From)
-	case res.From > 0:
-		hint += fmt.Sprintf("; revision %d stays current. Inspect with 'karga status %s' (and 'docker logs'), then fix and upgrade or run 'karga rollback %s'", res.From, in.Name, in.Name)
-	case s.discard(context.WithoutCancel(ctx), in.Name):
+	case errors.As(err, &execErr) && !execErr.Disrupted && result.From > 0:
+		result.Status = string(input.Existing.Status)
+		hint += fmt.Sprintf("; nothing that was running changed and revision %d is still serving", result.From)
+	case execErr != nil && len(execErr.Down) > 0 && result.From > 0:
+		hint += downHint(execErr.Down, input.Name, result.From)
+	case result.From > 0:
+		hint += fmt.Sprintf("; revision %d stays current. Inspect with 'karga status %s' (and 'docker logs'), then fix and upgrade or run 'karga rollback %s'", result.From, input.Name, input.Name)
+	case dp.revisions.discard(context.WithoutCancel(ctx), input.Name):
 		hint += "; nothing was installed. Fix the problem and run 'karga install' again"
 	default:
-		hint += fmt.Sprintf("; fix the problem and run 'karga install' again, or remove the failed release with 'karga uninstall %s'", in.Name)
+		hint += fmt.Sprintf("; fix the problem and run 'karga install' again, or remove the failed release with 'karga uninstall %s'", input.Name)
 	}
-	if perr := s.prune(context.WithoutCancel(ctx), in.Name, historyMax(in.HistoryMax)); perr != nil && !errors.Is(perr, ports.ErrNotFound) {
-		s.Log.Warn("prune history", "release", in.Name, "error", perr)
+	if pruneErr := dp.revisions.prune(context.WithoutCancel(ctx), input.Name, historyMax(input.HistoryMax)); pruneErr != nil && !errors.Is(pruneErr, ports.ErrNotFound) {
+		dp.journal.Log.Warn("prune history", "release", input.Name, "error", pruneErr)
 	}
 	return fmt.Errorf("%w\n%s", err, hint)
 }
 
-// discard removes a release that never had a deployed revision and owns nothing in the runtime (an
-// install that failed before creating anything), with its files, so it does not linger as a failed
-// release nor leave its secrets on disk.
-func (s *core) discard(ctx context.Context, name string) bool {
-	applied, err := s.Store.ListResources(ctx, name)
-	if err != nil || len(applied) > 0 {
-		return false
-	}
-	if err := s.Store.DeleteRelease(ctx, name); err != nil {
-		s.Log.Warn("remove failed release", "release", name, "error", err)
-		return false
-	}
-	// The revision's Config and Secret files were written before it failed.
-	if err := s.files.RemoveRelease(name); err != nil {
-		s.Log.Warn("remove failed release's files", "release", name, "error", err)
-	}
-	return true
-}
-
-// anonymousVolumes finds the image VOLUME paths the release's current workload containers keep in
-// anonymous volumes. Such data moves to the new container on a recreate but cannot be shared by
-// two, so these workloads are never replaced.
-func anonymousVolumes(ctx context.Context, rt ports.Runtime, name string) (planning.Anonymous, error) {
-	objs, err := rt.ListManaged(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	anon := planning.Anonymous{}
-	for _, o := range objs { // found by label: a workload's container name ends with its digest
-		if o.Kind != ports.ObjectWorkload || o.Labels[ports.LabelKind] != string(resource.KindWorkload) {
-			continue
-		}
-		st, err := rt.GetWorkload(ctx, o.Name)
-		if errors.Is(err, ports.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		w := o.Labels[ports.LabelName]
-		for _, m := range st.AnonymousVolumes {
-			anon[w] = append(anon[w], m.Target)
-		}
-	}
-	return anon, nil
-}
-
-func anonymousWarnings(anon planning.Anonymous) []string {
-	var out []string
-	for _, name := range slices.Sorted(maps.Keys(anon)) {
-		out = append(out, fmt.Sprintf("workload %s keeps image VOLUME %s in an anonymous volume: upgrades keep it, but uninstall deletes it and it is not in volume backups. Mount a Volume there.",
-			name, strings.Join(anon[name], ", ")))
-	}
-	return out
-}
-
-// existing drops the recorded workloads, proxies, networks and volumes that no longer exist in the
-// runtime (removed outside karga, or a state restored on another host), and the workloads whose
-// container was created from another spec (changed outside karga), so the plan creates them again.
-func existing(ctx context.Context, rt ports.Runtime, name string, applied []release.AppliedResource) ([]release.AppliedResource, error) {
-	objs, err := rt.ListManaged(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	have := map[string]map[string]string{}
-	for _, o := range objs {
-		have[o.Kind+"/"+o.Name] = o.Labels
-	}
-	kinds := map[resource.Kind]string{resource.KindWorkload: ports.ObjectWorkload, planning.KindProxy: ports.ObjectWorkload,
-		resource.KindNetwork: ports.ObjectNetwork, resource.KindVolume: ports.ObjectVolume}
-	var out []release.AppliedResource
-	for _, a := range applied {
-		k, ok := kinds[a.Kind]
-		lbl, present := have[k+"/"+a.RuntimeName]
-		if ok && !present {
-			continue
-		}
-		// A container made from another spec than the one recorded (or without a digest label) drifted.
-		if d := lbl[ports.LabelDigest]; a.Kind == resource.KindWorkload && a.Digest != "" && d != a.Digest {
-			continue
-		}
-		out = append(out, a)
-	}
-	return out, nil
-}
-
-// replan repairs leftovers of an interrupted replace and, if anything changed, plans again.
-func (s *core) replan(ctx context.Context, rt ports.Runtime, in deployInput, applied []release.AppliedResource, plan planning.Plan) (planning.Plan, error) {
-	repaired, err := s.env.RepairReplace(ctx, rt, in.Name, applied)
-	if err != nil || len(repaired) == 0 {
-		return plan, err
-	}
-	for _, a := range repaired {
-		s.Log.Warn("repaired interrupted replace", "release", in.Name, "resource", string(a.Kind)+"/"+a.Name)
-		if err := s.Store.SaveResource(ctx, in.Name, a); err != nil {
-			return plan, err
-		}
-	}
-	if applied, err = s.Store.ListResources(ctx, in.Name); err != nil {
-		return plan, err
-	}
-	plan, _, err = s.planLive(ctx, rt, in.Name, in.Resources, applied, in.Strategy)
-	return plan, err
-}
-
-// planLive plans resources rs of release name against those of applied the runtime still has. It
-// returns the anonymous volumes found too.
-func (s *core) planLive(ctx context.Context, rt ports.Runtime, name string, rs []resource.Resource, applied []release.AppliedResource, strategy resource.Strategy) (planning.Plan, planning.Anonymous, error) {
-	live, err := existing(ctx, rt, name, applied)
-	if err != nil {
-		return planning.Plan{}, nil, err
-	}
-	return s.diffLive(ctx, rt, name, rs, live, strategy)
-}
-
-// diffLive plans resources rs of release name against live, the applied resources the runtime has.
-func (s *core) diffLive(ctx context.Context, rt ports.Runtime, name string, rs []resource.Resource, live []release.AppliedResource, strategy resource.Strategy) (planning.Plan, planning.Anonymous, error) {
-	anon, err := anonymousVolumes(ctx, rt, name)
-	if err != nil {
-		return planning.Plan{}, nil, err
-	}
-	plan, err := s.env.Diff(name, rs, live, strategy, anon)
-	return plan, anon, err
-}
-
 // run records the release and its new revision, executes plan step by step (each step recorded as
 // it ends) and settles the revision as deployed or failed.
-func (s *core) run(ctx context.Context, rt ports.Runtime, op *release.Operation, in deployInput, plan planning.Plan) error {
-	now := s.Now()
-	rel := release.Release{Name: in.Name, PackageName: in.Package.Name, PackageVersion: in.Package.Version,
+func (dp *deployer) run(ctx context.Context, runtime ports.Runtime, operation *release.Operation, input deployInput, plan planning.Plan) error {
+	now := dp.journal.Now()
+	current := release.Release{Name: input.Name, PackageName: input.Package.Name, PackageVersion: input.Package.Version,
 		Status: release.StatusPending, CreatedAt: now, UpdatedAt: now}
 	upgrade := false
-	if in.Existing != nil {
-		rel = *in.Existing
-		rel.ClearInterrupted()
-		upgrade = in.Type != release.OpInstall
+	if input.Existing != nil {
+		current = *input.Existing
+		current.ClearInterrupted()
+		upgrade = input.Type != release.OpInstall
 	}
-	previous, err := rel.StartDeploy(upgrade)
+	previous, err := current.StartDeploy(upgrade)
 	if err != nil {
 		return err
 	}
-	rel.UpdatedAt = now
-	manifest, manifestDigest, err := s.encodeManifest(in.Resources)
+	current.UpdatedAt = now
+	manifest, manifestDigest, err := dp.secrets.encodeManifest(input.Resources)
 	if err != nil {
 		return err
 	}
-	valuesDigest, _, err := s.digestJSON(in.Values)
+	valuesDigest, _, err := dp.secrets.digestJSON(input.Values)
 	if err != nil {
 		return err
 	}
 	// The release's new status and its new revision are recorded together: a release is never left
 	// deploying a revision that does not exist.
-	err = s.Store.InTx(ctx, func(st ports.StateStore) error {
-		if err := st.SaveRelease(ctx, rel); err != nil {
+	err = dp.journal.Store.InTx(ctx, func(tx ports.StateStore) error {
+		if err := tx.SaveRelease(ctx, current); err != nil {
 			return err
 		}
-		if in.resumed { // a resumed operation's revision is already recorded
+		if input.resumed { // a resumed operation's revision is already recorded
 			return nil
 		}
-		return st.CreateRevision(ctx, release.Revision{
-			Release: in.Name, Number: in.Revision, PackageName: in.Package.Name, PackageVersion: in.Package.Version,
-			RuntimeSupported: in.Package.Runtime.Supported, PackageDigest: in.PackageDigest, ValuesDigest: valuesDigest, ManifestDigest: manifestDigest,
-			Values: packages.MaskValues(in.Overrides, in.SecretPaths), ValuesAll: packages.MaskValues(in.Values, in.SecretPaths), Manifest: manifest,
-			Status: release.RevisionPending, Description: in.Description, CreatedAt: now, Notes: in.Notes,
+		return tx.CreateRevision(ctx, release.Revision{
+			Release: input.Name, Number: input.Revision, PackageName: input.Package.Name, PackageVersion: input.Package.Version,
+			RuntimeSupported: input.Package.Runtime.Supported, PackageDigest: input.PackageDigest, ValuesDigest: valuesDigest, ManifestDigest: manifestDigest,
+			Values: packages.MaskValues(input.Overrides, input.SecretPaths), ValuesAll: packages.MaskValues(input.Values, input.SecretPaths), Manifest: manifest,
+			Status: release.RevisionPending, Description: input.Description, CreatedAt: now, Notes: input.Notes,
 		})
 	})
 	if err != nil {
 		return err
 	}
 
-	execErr := s.env.Execute(ctx, rt, deployment.ExecRequest{
-		Release: in.Name, Revision: in.Revision, Supported: in.Package.Runtime.Supported,
-		Resources: in.Resources, Plan: plan, Timeout: in.Timeout,
-		OnStep:     func(c planning.Change, st release.Step) error { return s.record(ctx, op, in, c, st) },
-		OnProgress: in.Progress,
-		OnWarning:  in.warn,
+	execErr := dp.env.Execute(ctx, runtime, deployment.ExecRequest{
+		Release: input.Name, Revision: input.Revision, Supported: input.Package.Runtime.Supported,
+		Resources: input.Resources, Plan: plan, Timeout: input.Timeout,
+		OnStep: func(c planning.Change, st release.Step) error {
+			return dp.revisions.record(ctx, operation, input, c, st)
+		},
+		OnProgress: input.Progress,
+		OnWarning:  input.warn,
 	})
 
-	bg := context.WithoutCancel(ctx)
-	rel.UpdatedAt = s.Now()
+	background := context.WithoutCancel(ctx)
+	current.UpdatedAt = dp.journal.Now()
 	if execErr != nil {
-		var ee *deployment.ExecError
-		rel.DeployFailed(previous, errors.As(execErr, &ee) && !ee.Disrupted && in.Existing != nil)
-		desc := fmt.Sprintf("%s failed: %v", titled(in.Type), execErr)
-		return errors.Join(execErr, s.settle(bg, rel, in.Revision, release.RevisionFailed, desc))
+		var failure *deployment.ExecError
+		current.DeployFailed(previous, errors.As(execErr, &failure) && !failure.Disrupted && input.Existing != nil)
+		description := fmt.Sprintf("%s failed: %v", titled(input.Type), execErr)
+		return errors.Join(execErr, dp.revisions.settle(background, current, input.Revision, release.RevisionFailed, description))
 	}
-	rel.Deployed(in.Revision, in.Package.Name, in.Package.Version)
-	return s.settle(bg, rel, in.Revision, release.RevisionDeployed, in.Description)
-}
-
-// settle records the outcome of a revision and the release it leaves, together.
-func (s *core) settle(ctx context.Context, rel release.Release, revision int, status release.RevisionStatus, desc string) error {
-	return s.Store.InTx(ctx, func(st ports.StateStore) error {
-		if err := st.UpdateRevisionStatus(ctx, rel.Name, revision, status, desc); err != nil {
-			return err
-		}
-		return st.SaveRelease(ctx, rel)
-	})
+	current.Deployed(input.Revision, input.Package.Name, input.Package.Version)
+	return dp.revisions.settle(background, current, input.Revision, release.RevisionDeployed, input.Description)
 }
 
 func titled(t string) string { return strings.ToUpper(t[:1]) + t[1:] }
@@ -393,142 +231,4 @@ func downHint(down []string, name string, from int) string {
 		what = fmt.Sprintf("workloads %s are down: their revision %d containers were", strings.Join(down, ", "), from)
 	}
 	return fmt.Sprintf(" and %s replaced. Run 'karga rollback %s %d' to start revision %d again", what, name, from, from)
-}
-
-// record persists one executor step: progress on the operation and the applied state of the resource.
-// A failed workload is stored with an empty digest so the next plan recreates it; a kept-previous
-// step (failed replace) leaves the applied state alone.
-func (s *core) record(ctx context.Context, op *release.Operation, in deployInput, c planning.Change, st release.Step) error {
-	ctx = context.WithoutCancel(ctx)
-	op.Steps = append(op.Steps, st)
-	s.Log.Debug("step", "operation_id", op.ID, "release", in.Name, "resource", string(c.Kind)+"/"+c.Name, "action", st.Action, "status", st.Status)
-	if err := s.Store.SaveOperationSteps(ctx, op.Release, op.ID, op.Steps); err != nil {
-		return err
-	}
-	runtimeName := c.RuntimeName
-	if runtimeName == "" {
-		runtimeName = release.RuntimeName(in.Name, c.Name)
-	}
-	applied := release.AppliedResource{Kind: c.Kind, Name: c.Name, Revision: in.Revision,
-		RuntimeName: runtimeName, Spec: c.Spec, Digest: c.Digest}
-	switch {
-	case st.Status == release.StepKept:
-		// The change failed before touching anything; the previous state is still what runs.
-	case st.Status == release.StepDone && c.Action == planning.ActionDelete:
-		if c.DeletesVolume() {
-			// The volume's files are gone: a volume of that name added again is not undone to them.
-			if err := s.volFiles.Remove(s.volFiles.RestorePoint(in.Name, c.Name)); err != nil {
-				return err
-			}
-		}
-		return s.Store.DeleteResource(ctx, in.Name, c.Kind, c.Name)
-	case st.Status == release.StepDone:
-		return s.Store.SaveResource(ctx, in.Name, applied)
-	case (c.Kind == resource.KindWorkload || c.Kind == planning.KindProxy) && c.Spec != nil:
-		applied.Digest = ""
-		return s.Store.SaveResource(ctx, in.Name, applied)
-	}
-	return nil
-}
-
-// prune keeps the newest historyMax revisions. The current revision and any revision whose files are still
-// mounted by an applied resource are never removed (D13).
-func (s *core) prune(ctx context.Context, name string, historyMax int) error {
-	if historyMax <= 0 {
-		return nil
-	}
-	rel, err := s.Store.GetRelease(ctx, name)
-	if err != nil {
-		return err
-	}
-	revs, err := s.Store.RevisionNumbers(ctx, name)
-	if err != nil {
-		return err
-	}
-	applied, err := s.Store.ListResources(ctx, name)
-	if err != nil {
-		return err
-	}
-	inUse := make([]int, len(applied))
-	for i, a := range applied {
-		inUse[i] = a.Revision
-	}
-	var errs []error
-	var gone []release.Revision
-	for _, n := range release.Prunable(revs, rel.CurrentRevision, inUse, historyMax) {
-		// Read before it goes: its images may be unused now.
-		if r, err := s.Store.GetRevision(ctx, name, n); err == nil {
-			gone = append(gone, r)
-		}
-		errs = append(errs, s.Store.DeleteRevision(ctx, name, n), s.files.RemoveRevision(name, n))
-	}
-	s.removeImages(ctx, gone)
-	return errors.Join(errs...)
-}
-
-// removeImages removes the images of the revisions pruned that no revision kept uses, of any
-// release (SA-18): a rollback still finds its image. An image with pullPolicy never (built on
-// the host, karga cannot pull it again) stays, and so does one a container uses (Docker refuses).
-// Nothing here fails the deployment.
-func (s *core) removeImages(ctx context.Context, gone []release.Revision) {
-	candidates := map[string]bool{}
-	for _, r := range gone {
-		imgs, _ := imagesOf(r) // unreadable: nothing to remove
-		for ref, policy := range imgs {
-			candidates[ref] = candidates[ref] || policy == "never"
-		}
-	}
-	if len(candidates) == 0 {
-		return
-	}
-	rels, err := s.Store.ListReleases(ctx)
-	if err != nil {
-		s.Log.Warn("image cleanup", "error", err)
-		return
-	}
-	for _, rel := range rels {
-		revs, err := s.Store.ListRevisions(ctx, rel.Name)
-		if err != nil {
-			s.Log.Warn("image cleanup", "release", rel.Name, "error", err)
-			return // what it keeps is unknown
-		}
-		for _, r := range revs {
-			imgs, err := imagesOf(r)
-			if err != nil {
-				s.Log.Warn("image cleanup", "release", rel.Name, "revision", r.Number, "error", err)
-				return
-			}
-			for ref := range imgs {
-				delete(candidates, ref)
-			}
-		}
-	}
-	for ref, never := range candidates {
-		if never {
-			continue
-		}
-		switch err := s.rt.RemoveImage(ctx, ref); {
-		case errors.Is(err, ports.ErrConflict):
-			s.Log.Debug("image cleanup: in use", "image", ref)
-		case err != nil:
-			s.Log.Warn("image cleanup", "image", ref, "error", err)
-		default:
-			s.Log.Info("removed an image no revision uses", "image", ref)
-		}
-	}
-}
-
-// imagesOf returns the workload images of revision r with their pull policies.
-func imagesOf(r release.Revision) (map[string]string, error) {
-	rs, err := planning.DecodeManifest(r.Manifest)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]string{}
-	for _, res := range rs {
-		if w, ok := res.Spec.(*resource.WorkloadSpec); ok {
-			out[w.Image] = w.PullPolicy
-		}
-	}
-	return out, nil
 }

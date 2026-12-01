@@ -27,4 +27,5 @@ karga-agent before its first release: the per-host server of karga (D49).
   with the same karga-sdk.
 - **Install:** `make dist` and `scripts/install.sh` (checksums, a `karga` system user, the
   `karga-agent` systemd unit).
-- **Code layout:** domain, application, ports and adapters (ADR-0020).
+- **Code layout:** domain, application, ports and adapters (ADR-0020); the release service's use
+  cases hold only what they use.

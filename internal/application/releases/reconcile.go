@@ -45,7 +45,7 @@ var repairPullTimeout = 5 * time.Minute
 
 // NextRepair is when a failed repair of release name may be tried again (zero if none waits): a
 // loop that reacts to events only must come back then, as no event may follow.
-func (s *Repairs) NextRepair(name string) time.Time { return s.repairs.Next(name, s.Now()) }
+func (rp *Repairs) NextRepair(name string) time.Time { return rp.repairs.Next(name, rp.journal.Now()) }
 
 // planned is one repair the observation found: do makes it, as one step named action. A recreate
 // goes through the plan instead (recreate), which records its own steps.
@@ -62,60 +62,60 @@ type planned struct {
 }
 
 // startRepair, restartRepair and syncGateway are repairs of one step.
-func (s *Repairs) startRepair(container string) func(context.Context) error {
-	return func(ctx context.Context) error { return s.rt.StartWorkload(ctx, container) }
+func (rp *Repairs) startRepair(container string) func(context.Context) error {
+	return func(ctx context.Context) error { return rp.runtime.StartWorkload(ctx, container) }
 }
 
-func (s *Repairs) restartRepair(container string) func(context.Context) error {
+func (rp *Repairs) restartRepair(container string) func(context.Context) error {
 	return func(ctx context.Context) error {
-		if err := s.rt.StopWorkload(ctx, container, 0); err != nil {
+		if err := rp.runtime.StopWorkload(ctx, container, 0); err != nil {
 			return err
 		}
-		return s.rt.StartWorkload(ctx, container)
+		return rp.runtime.StartWorkload(ctx, container)
 	}
 }
 
-func (s *Repairs) syncGateway(ctx context.Context) error {
-	_, err := s.gw.Sync(ctx)
+func (rp *Repairs) syncGateway(ctx context.Context) error {
+	_, err := rp.gateway.Sync(ctx)
 	return err
 }
 
 // run does p within its limit.
-func (p planned) run(ctx context.Context) error {
-	limit := p.limit
+func (repair planned) run(ctx context.Context) error {
+	limit := repair.limit
 	if limit == 0 {
 		limit = repairTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	return p.do(ctx)
+	return repair.do(ctx)
 }
 
 // lostVolume is the repair of a Volume gone from Docker: it fails, saying what the user can do.
-func lostVolume(rel, vol string) func(context.Context) error {
+func lostVolume(current, volume string) func(context.Context) error {
 	return func(context.Context) error {
 		return fmt.Errorf("volume %s is missing in Docker, so its files are gone; karga does not create it empty on its own. "+
-			"'karga reconcile %s --empty-volumes' creates it, then 'karga volume restore %s %s <backup>' puts a backup back", vol, rel, rel, vol)
+			"'karga reconcile %s --empty-volumes' creates it, then 'karga volume restore %s %s <backup>' puts a backup back", volume, current, current, volume)
 	}
 }
 
 // Repair brings release name's runtime back to its current revision. force forgets earlier
 // failures first (karga reconcile). A Volume missing in the runtime is not created: its files are
 // gone, and its workloads would start empty (RepairEmptyVolumes does).
-func (s *Repairs) Repair(ctx context.Context, name string, force bool) (*ReconcileResult, error) {
-	return s.repair(ctx, name, force, false)
+func (rp *Repairs) Repair(ctx context.Context, name string, force bool) (*ReconcileResult, error) {
+	return rp.repair(ctx, name, force, false)
 }
 
 // RepairEmptyVolumes is a forced Repair that also creates the missing Volumes, empty (karga
 // reconcile --empty-volumes).
-func (s *Repairs) RepairEmptyVolumes(ctx context.Context, name string) (*ReconcileResult, error) {
-	return s.repair(ctx, name, true, true)
+func (rp *Repairs) RepairEmptyVolumes(ctx context.Context, name string) (*ReconcileResult, error) {
+	return rp.repair(ctx, name, true, true)
 }
 
-func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes bool) (*ReconcileResult, error) {
+func (rp *Repairs) repair(ctx context.Context, name string, force, emptyVolumes bool) (*ReconcileResult, error) {
 	// What is observed below is acted on: nothing else may change the release meanwhile. A busy
 	// release is skipped; the command working on it leaves it as it should be.
-	unlock, err := s.Locks.TryLock(name)
+	unlock, err := rp.journal.Locks.TryLock(name)
 	if errors.Is(err, ErrLocked) {
 		return &ReconcileResult{Release: name, Skipped: SkippedBusy}, nil
 	}
@@ -123,53 +123,53 @@ func (s *Repairs) repair(ctx context.Context, name string, force, emptyVolumes b
 		return nil, err
 	}
 	defer unlock()
-	rel, err := s.Store.GetRelease(ctx, name)
+	current, err := rp.journal.Store.GetRelease(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	res := &ReconcileResult{Release: name}
+	result := &ReconcileResult{Release: name}
 	if force {
-		s.repairs.Reset(name)
+		rp.repairs.Reset(name)
 	}
-	if res.Skipped, err = s.skipReason(ctx, rel); err != nil || res.Skipped != "" {
+	if result.Skipped, err = rp.skipReason(ctx, current); err != nil || result.Skipped != "" {
 		if err != nil {
 			return nil, err
 		}
-		return res, nil
+		return result, nil
 	}
-	applied, err := s.Store.ListResources(ctx, name)
+	applied, err := rp.journal.Store.ListResources(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	present, err := existing(ctx, s.rt, name, applied)
+	present, err := existing(ctx, rp.runtime, name, applied)
 	if err != nil {
 		return nil, err
 	}
-	todo := s.diagnose(ctx, name, applied, present, emptyVolumes)
-	res.GaveUp = s.repairs.GaveUp(name, s.Now())
+	todo := rp.diagnose(ctx, name, applied, present, emptyVolumes)
+	result.GaveUp = rp.repairs.GaveUp(name, rp.journal.Now())
 	if len(todo) == 0 {
-		return res, nil
+		return result, nil
 	}
-	op, err := s.Begin(ctx, name, ReconcileOperation, rel.CurrentRevision, false, release.Options{})
+	operation, err := rp.journal.Begin(ctx, name, ReconcileOperation, current.CurrentRevision, false, release.Options{})
 	if err != nil {
 		if errors.Is(err, ErrInterrupted) { // the lock is held (tryLock above): begin cannot be locked out
-			res.Skipped = "an interrupted operation waits to be resumed"
-			return res, nil
+			result.Skipped = "an interrupted operation waits to be resumed"
+			return result, nil
 		}
 		return nil, err
 	}
-	err = s.act(ctx, &op, rel, present, todo, res)
-	s.Finish(ctx, op, err)
-	res.GaveUp = s.repairs.GaveUp(name, s.Now())
-	return res, nil
+	err = rp.act(ctx, &operation, current, present, todo, result)
+	rp.journal.Finish(ctx, operation, err)
+	result.GaveUp = rp.repairs.GaveUp(name, rp.journal.Now())
+	return result, nil
 }
 
-// skipReason says why rel is not repaired now ("" if it is): paused, not deployed, or an
+// skipReason says why current is not repaired now ("" if it is): paused, not deployed, or an
 // operation running on it.
-func (s *Repairs) skipReason(ctx context.Context, rel release.Release) (string, error) {
-	s.RecordUnfinished(ctx, rel.Name)
-	why := rel.Unreconcilable()
-	if _, err := s.Store.RunningOperation(ctx, rel.Name); err == nil {
+func (rp *Repairs) skipReason(ctx context.Context, current release.Release) (string, error) {
+	rp.journal.RecordUnfinished(ctx, current.Name)
+	why := current.Unreconcilable()
+	if _, err := rp.journal.Store.RunningOperation(ctx, current.Name); err == nil {
 		why = "an operation is running"
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return "", err
@@ -181,14 +181,14 @@ func (s *Repairs) skipReason(ctx context.Context, rel release.Release) (string, 
 // to make now: what is missing is recreated, a stopped or unhealthy container restarted, the
 // gateway synced if an exposure has none. A missing Volume is not, unless emptyVolumes: its repair
 // fails, and what is missing waits. Repairs waiting out their backoff, or given up on, are left out.
-func (s *Repairs) diagnose(ctx context.Context, name string, applied, present []release.AppliedResource, emptyVolumes bool) []planned {
-	now := s.Now()
+func (rp *Repairs) diagnose(ctx context.Context, name string, applied, present []release.AppliedResource, emptyVolumes bool) []planned {
+	now := rp.journal.Now()
 	var todo []planned
-	add := func(p planned) {
-		s.repairs.Relapsed(p.key, now)
-		ok, gaveUp, _ := s.repairs.Allowed(p.key, now)
+	add := func(repair planned) {
+		rp.repairs.Relapsed(repair.key, now)
+		ok, gaveUp, _ := rp.repairs.Allowed(repair.key, now)
 		if ok && !gaveUp {
-			todo = append(todo, p)
+			todo = append(todo, repair)
 		}
 	}
 	for _, p := range missing(name, applied, present, emptyVolumes) {
@@ -201,12 +201,12 @@ func (s *Repairs) diagnose(ctx context.Context, name string, applied, present []
 				exposed = true
 			}
 		}
-		if p, ok := s.workloadRepair(ctx, name, a); ok {
+		if p, ok := rp.workloadRepair(ctx, name, a); ok {
 			add(p)
 		}
 	}
 	if exposed {
-		if p, ok := s.gatewayRepair(ctx, name); ok {
+		if p, ok := rp.gatewayRepair(ctx, name); ok {
 			add(p)
 		}
 	}
@@ -236,37 +236,37 @@ func missing(name string, applied, present []release.AppliedResource, emptyVolum
 
 // workloadRepair is the repair of applied workload or proxy a, if it needs one: started when it
 // does not run, restarted when unhealthy (Docker's healthcheck, or karga's probe failing again).
-func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.AppliedResource) (planned, bool) {
-	if a.Kind != resource.KindWorkload && a.Kind != planning.KindProxy {
+func (rp *Repairs) workloadRepair(ctx context.Context, name string, applied release.AppliedResource) (planned, bool) {
+	if applied.Kind != resource.KindWorkload && applied.Kind != planning.KindProxy {
 		return planned{}, false
 	}
-	key := release.RepairKey{Release: name, What: string(a.Kind) + "/" + a.Name}
-	st, err := s.rt.GetWorkload(ctx, a.RuntimeName)
+	key := release.RepairKey{Release: name, What: string(applied.Kind) + "/" + applied.Name}
+	status, err := rp.runtime.GetWorkload(ctx, applied.RuntimeName)
 	if err != nil {
 		if !errors.Is(err, ports.ErrNotFound) { // a missing one is recreated by the plan
-			s.Log.Warn("reconcile: read workload", "release", name, "workload", a.RuntimeName, "error", err)
+			rp.journal.Log.Warn("reconcile: read workload", "release", name, "workload", applied.RuntimeName, "error", err)
 		}
 		return planned{}, false
 	}
 	var failed *release.AppliedResource
-	if a.Kind == resource.KindWorkload && a.Digest == "" {
-		failed = &a
+	if applied.Kind == resource.KindWorkload && applied.Digest == "" {
+		failed = &applied
 	}
 	switch {
-	case st.State != ports.StateRunning:
-		return planned{key: key, kind: a.Kind, name: a.Name, action: "start", do: s.startRepair(a.RuntimeName), failed: failed}, true
-	case st.Health == ports.HealthUnhealthy:
-		return planned{key: key, kind: a.Kind, name: a.Name, action: "restart", do: s.restartRepair(a.RuntimeName), failed: failed}, true
-	case a.Kind == resource.KindWorkload:
-		r, err := resource.DecodeStored(a.Spec)
-		w, ok := r.Spec.(*resource.WorkloadSpec)
-		if err != nil || !ok || w.HealthCheck == nil || w.HealthCheck.Type == resource.HealthExec {
+	case status.State != ports.StateRunning:
+		return planned{key: key, kind: applied.Kind, name: applied.Name, action: "start", do: rp.startRepair(applied.RuntimeName), failed: failed}, true
+	case status.Health == ports.HealthUnhealthy:
+		return planned{key: key, kind: applied.Kind, name: applied.Name, action: "restart", do: rp.restartRepair(applied.RuntimeName), failed: failed}, true
+	case applied.Kind == resource.KindWorkload:
+		r, err := resource.DecodeStored(applied.Spec)
+		workload, ok := r.Spec.(*resource.WorkloadSpec)
+		if err != nil || !ok || workload.HealthCheck == nil || workload.HealthCheck.Type == resource.HealthExec {
 			return planned{}, false
 		}
-		if s.env.ProbeHealth(ctx, st, w) != ports.HealthUnhealthy {
-			s.repairs.ProbeOK(key)
-		} else if s.repairs.ProbeFailed(key, deployment.ProbeRetries(w.HealthCheck)) {
-			return planned{key: key, kind: a.Kind, name: a.Name, action: "restart", do: s.restartRepair(a.RuntimeName), failed: failed}, true
+		if rp.env.ProbeHealth(ctx, status, workload) != ports.HealthUnhealthy {
+			rp.repairs.ProbeOK(key)
+		} else if rp.repairs.ProbeFailed(key, deployment.ProbeRetries(workload.HealthCheck)) {
+			return planned{key: key, kind: applied.Kind, name: applied.Name, action: "restart", do: rp.restartRepair(applied.RuntimeName), failed: failed}, true
 		}
 	}
 	return planned{}, false
@@ -274,54 +274,54 @@ func (s *Repairs) workloadRepair(ctx context.Context, name string, a release.App
 
 // gatewayRepair is the gateway's sync when a release exposes something and the gateway is
 // missing or not running.
-func (s *Repairs) gatewayRepair(ctx context.Context, name string) (planned, bool) {
-	gw, err := s.gw.Current(ctx)
+func (rp *Repairs) gatewayRepair(ctx context.Context, name string) (planned, bool) {
+	hostGateway, err := rp.gateway.Current(ctx)
 	if err == nil {
-		var st ports.WorkloadStatus
-		if st, err = s.rt.GetWorkload(ctx, gw); err == nil && st.State != ports.StateRunning {
+		var status ports.WorkloadStatus
+		if status, err = rp.runtime.GetWorkload(ctx, hostGateway); err == nil && status.State != ports.StateRunning {
 			err = errors.New("not running")
 		}
 	}
 	if err != nil {
 		// A sync may pull the gateway's image.
-		return planned{key: release.RepairKey{Release: name, What: "gateway"}, kind: "Gateway", name: gateway.ContainerName, action: "sync", do: s.syncGateway, limit: repairPullTimeout}, true
+		return planned{key: release.RepairKey{Release: name, What: "gateway"}, kind: "Gateway", name: gateway.ContainerName, action: "sync", do: rp.syncGateway, limit: repairPullTimeout}, true
 	}
 	return planned{}, false
 }
 
-// act makes the repairs of todo as steps of op and returns their errors.
-func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Release, present []release.AppliedResource, todo []planned, res *ReconcileResult) error {
-	rt := s.rt
+// act makes the repairs of todo as steps of operation and returns their errors.
+func (rp *Repairs) act(ctx context.Context, operation *release.Operation, current release.Release, present []release.AppliedResource, todo []planned, result *ReconcileResult) error {
+	runtime := rp.runtime
 	var errs []error
-	step := func(p planned, err error) {
-		st := release.Step{Kind: p.kind, Name: p.name, Action: p.action, Status: release.StepDone}
+	step := func(repair planned, err error) {
+		step := release.Step{Kind: repair.kind, Name: repair.name, Action: repair.action, Status: release.StepDone}
 		if err != nil {
-			st.Status, st.Error = release.StepFailed, err.Error()
-			errs = append(errs, fmt.Errorf("%s %s: %s: %w", p.kind, p.name, p.action, err))
+			step.Status, step.Error = release.StepFailed, err.Error()
+			errs = append(errs, fmt.Errorf("%s %s: %s: %w", repair.kind, repair.name, repair.action, err))
 		}
-		res.Actions = append(res.Actions, st)
-		op.Steps = append(op.Steps, st)
-		s.repairs.Done(p.key, s.Now(), err)
-		if err == nil && p.failed != nil {
-			s.healed(ctx, rt, rel.Name, *p.failed)
+		result.Actions = append(result.Actions, step)
+		operation.Steps = append(operation.Steps, step)
+		rp.repairs.Done(repair.key, rp.journal.Now(), err)
+		if err == nil && repair.failed != nil {
+			rp.healed(ctx, runtime, current.Name, *repair.failed)
 		}
 	}
 	recreated, rerr := false, error(nil)
-	for _, p := range todo {
-		if !p.recreate {
-			step(p, p.run(ctx))
+	for _, repair := range todo {
+		if !repair.recreate {
+			step(repair, repair.run(ctx))
 			continue
 		}
 		if !recreated { // one plan recreates everything missing; each resource records the result
 			recreated = true
 			var steps []release.Step
-			steps, rerr = s.recreate(ctx, rt, op, rel, present)
-			res.Actions = append(res.Actions, steps...)
+			steps, rerr = rp.recreate(ctx, runtime, operation, current, present)
+			result.Actions = append(result.Actions, steps...)
 			if rerr != nil {
 				errs = append(errs, rerr)
 			}
 		}
-		s.repairs.Done(p.key, s.Now(), rerr)
+		rp.repairs.Done(repair.key, rp.journal.Now(), rerr)
 	}
 	return errors.Join(errs...)
 }
@@ -329,19 +329,19 @@ func (s *Repairs) act(ctx context.Context, op *release.Operation, rel release.Re
 // recreate creates what is missing from the current revision, through the same plan and executor as
 // an upgrade, without a new revision. Only creates are applied: anything else that differs (a newer
 // karga's defaults, for example) waits for the user's next upgrade.
-func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Operation, rel release.Release, present []release.AppliedResource) ([]release.Step, error) {
-	rev, err := s.Store.GetRevision(ctx, rel.Name, rel.CurrentRevision)
+func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operation *release.Operation, current release.Release, present []release.AppliedResource) ([]release.Step, error) {
+	rev, err := rp.journal.Store.GetRevision(ctx, current.Name, current.CurrentRevision)
 	if err != nil {
 		return nil, err
 	}
-	rs, err := planning.DecodeManifest(rev.Manifest)
+	resources, err := planning.DecodeManifest(rev.Manifest)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.RestoreSecrets(rel.Name, rev.Number, rs); err != nil {
+	if err := rp.secrets.RestoreSecrets(current.Name, rev.Number, resources); err != nil {
 		return nil, err
 	}
-	plan, _, err := s.diffLive(ctx, rt, rel.Name, rs, present, "")
+	plan, _, err := rp.planner.diffLive(ctx, runtime, current.Name, resources, present, "")
 	if err != nil {
 		return nil, err
 	}
@@ -350,31 +350,33 @@ func (s *Repairs) recreate(ctx context.Context, rt ports.Runtime, op *release.Op
 			c.Action = planning.ActionUnchanged
 		}
 	}
-	in := deployInput{Name: rel.Name, Type: ReconcileOperation, Revision: rel.CurrentRevision, Resources: rs,
-		Package: pkgOf(rev), Existing: &rel}
-	in.Timeout = repairTimeout
-	start := len(op.Steps)
-	err = s.env.Execute(ctx, rt, deployment.ExecRequest{
-		Release: rel.Name, Revision: rel.CurrentRevision, Supported: rev.RuntimeSupported,
-		Resources: rs, Plan: plan, Timeout: in.Timeout, PullTimeout: repairPullTimeout,
-		OnStep: func(c planning.Change, st release.Step) error { return s.record(ctx, op, in, c, st) },
+	input := deployInput{Name: current.Name, Type: ReconcileOperation, Revision: current.CurrentRevision, Resources: resources,
+		Package: pkgOf(rev), Existing: &current}
+	input.Timeout = repairTimeout
+	start := len(operation.Steps)
+	err = rp.env.Execute(ctx, runtime, deployment.ExecRequest{
+		Release: current.Name, Revision: current.CurrentRevision, Supported: rev.RuntimeSupported,
+		Resources: resources, Plan: plan, Timeout: input.Timeout, PullTimeout: repairPullTimeout,
+		OnStep: func(c planning.Change, st release.Step) error {
+			return rp.revisions.record(ctx, operation, input, c, st)
+		},
 	})
-	return slices.Clone(op.Steps[start:]), err
+	return slices.Clone(operation.Steps[start:]), err
 }
 
 // healed marks a workload applied again once its container, created from the current revision by
 // an earlier (interrupted) repair, runs: its digest label says which spec it runs.
-func (s *Repairs) healed(ctx context.Context, rt ports.Runtime, rel string, a release.AppliedResource) {
-	st, err := rt.GetWorkload(ctx, a.RuntimeName)
-	if err != nil || st.State != ports.StateRunning || st.Labels[ports.LabelDigest] == "" {
+func (rp *Repairs) healed(ctx context.Context, runtime ports.Runtime, current string, applied release.AppliedResource) {
+	status, err := runtime.GetWorkload(ctx, applied.RuntimeName)
+	if err != nil || status.State != ports.StateRunning || status.Labels[ports.LabelDigest] == "" {
 		return
 	}
-	if rev, err := strconv.Atoi(st.Labels[ports.LabelRevision]); err != nil || rev != a.Revision {
+	if rev, err := strconv.Atoi(status.Labels[ports.LabelRevision]); err != nil || rev != applied.Revision {
 		return // a container of another revision (a failed upgrade's) stays failed
 	}
-	a.Digest = st.Labels[ports.LabelDigest]
-	if err := s.Store.SaveResource(context.WithoutCancel(ctx), rel, a); err != nil {
-		s.Log.Warn("reconcile: record repaired workload", "release", rel, "workload", a.Name, "error", err)
+	applied.Digest = status.Labels[ports.LabelDigest]
+	if err := rp.journal.Store.SaveResource(context.WithoutCancel(ctx), current, applied); err != nil {
+		rp.journal.Log.Warn("reconcile: record repaired workload", "release", current, "workload", applied.Name, "error", err)
 	}
 }
 
@@ -384,19 +386,19 @@ func pkgOf(rev release.Revision) packages.Metadata {
 }
 
 // Pause stops (or with paused false, resumes) reconciliation of a release.
-func (s *Repairs) Pause(ctx context.Context, name string, paused bool) error {
-	unlock, err := s.Locks.Lock(ctx, name)
+func (rp *Repairs) Pause(ctx context.Context, name string, paused bool) error {
+	unlock, err := rp.journal.Locks.Lock(ctx, name)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	rel, err := s.Store.GetRelease(ctx, name)
+	current, err := rp.journal.Store.GetRelease(ctx, name)
 	if err != nil {
 		return err
 	}
-	rel.Paused = paused
+	current.Paused = paused
 	if !paused {
-		s.repairs.Reset(name)
+		rp.repairs.Reset(name)
 	}
-	return s.Store.SaveRelease(ctx, rel)
+	return rp.journal.Store.SaveRelease(ctx, current)
 }
