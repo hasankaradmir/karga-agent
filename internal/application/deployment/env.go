@@ -17,6 +17,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/domain/addressing"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -118,7 +119,7 @@ func (e *Env) createNetwork(ctx context.Context, rt ports.Runtime, req ports.Net
 		if taken, err = rt.NetworkSubnets(ctx); err != nil {
 			return err
 		}
-		if req.Subnet, err = platform.FreeReleaseSubnet(e.platform.ReleasePool(), taken); err != nil {
+		if req.Subnet, err = addressing.FreeReleaseSubnet(e.platform.ReleasePool(), taken); err != nil {
 			return err
 		}
 		if err = rt.CreateNetwork(ctx, req); !errors.Is(err, ports.ErrSubnetTaken) {

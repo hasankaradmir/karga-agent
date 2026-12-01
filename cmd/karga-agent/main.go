@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/domain/addressing"
 	"github.com/hasankaradmir/karga-agent/internal/infrastructure/logging"
 
 	"github.com/hasankaradmir/karga-sdk/api"
@@ -52,8 +52,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	interval := fs.Duration("reconcile-interval", bootstrap.DefaultReconcileInterval, "time between reconciliations of every release (0: only on container events)")
 	allowCaps := fs.String("allow-capabilities", "", "comma-separated Linux capabilities packages may add beyond Docker's default set, e.g. NET_ADMIN (ALL: any; each one gives containers power over the host)")
 	grace := fs.Duration("shutdown-grace", 5*time.Minute, "how long running operations may take to finish when the server stops (keep the systemd unit's TimeoutStopSec above it)")
-	edge := fs.String("edge-subnet", envOr("KARGA_EDGE_SUBNET", platform.DefaultEdgeSubnet), "address range of the network the gateway reaches release proxies on (IPv4, /16 to /28; it cannot change once proxies use it)")
-	pool := fs.String("release-subnets", envOr("KARGA_RELEASE_SUBNETS", platform.DefaultReleaseSubnets), "address range release networks get a /24 of (IPv4, /8 to /24; packages see it as .Host.ReleaseSubnets; networks made before keep theirs)")
+	edge := fs.String("edge-subnet", envOr("KARGA_EDGE_SUBNET", addressing.DefaultEdgeSubnet), "address range of the network the gateway reaches release proxies on (IPv4, /16 to /28; it cannot change once proxies use it)")
+	pool := fs.String("release-subnets", envOr("KARGA_RELEASE_SUBNETS", addressing.DefaultReleaseSubnets), "address range release networks get a /24 of (IPv4, /8 to /24; packages see it as .Host.ReleaseSubnets; networks made before keep theirs)")
 	logFormat := fs.String("log-format", "text", "log format: text or json")
 	logLevel := fs.String("log-level", "info", "lowest level logged: debug, info, warn or error")
 	if err := fs.Parse(args); err != nil {
@@ -72,10 +72,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := platform.ValidateEdgeSubnet(*edge); err != nil {
+	if err := addressing.ValidateEdgeSubnet(*edge); err != nil {
 		return err
 	}
-	if err := platform.ValidateReleaseSubnets(*pool, *edge); err != nil {
+	if err := addressing.ValidateReleaseSubnets(*pool, *edge); err != nil {
 		return err
 	}
 	redactor := logging.NewRedactor()

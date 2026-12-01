@@ -2,13 +2,13 @@ package gateway
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/netip"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hasankaradmir/karga-agent/internal/domain/addressing"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -115,12 +115,10 @@ func ReleaseEdge(ctx context.Context, files ports.GatewayFiles, rel string) erro
 	return writeEdge(files, s)
 }
 
-// allocatePair takes the next two free addresses of subnet from s.Next on (wrapping), leaving out
-// the network address, Docker's gateway (the first), the broadcast address, the pairs given and
-// the addresses proxies hold.
+// allocatePair takes the next two free addresses of subnet from s.Next on (addressing.PickPair):
+// free of the pairs given and of the addresses proxies hold.
 func allocatePair(ctx context.Context, rt EdgeRuntime, s *edgeState, subnet string) ([]string, error) {
-	prefix, err := netip.ParsePrefix(subnet)
-	if err != nil {
+	if _, err := netip.ParsePrefix(subnet); err != nil { // before listing the proxies, as ever
 		return nil, err
 	}
 	used := map[string]bool{}
@@ -136,23 +134,10 @@ func allocatePair(ctx context.Context, rt EdgeRuntime, s *edgeState, subnet stri
 	for _, o := range objs {
 		used[o.Labels[LabelEdgeIP]] = true
 	}
-	base := binary.BigEndian.Uint32(prefix.Masked().Addr().AsSlice())
-	size := uint32(1) << (32 - prefix.Bits())
-	first, last := uint32(2), size-2 // offsets: .0 is the network, .1 Docker's gateway, size-1 broadcast
-	count := last - first + 1
-	var pair []string
-	start := s.Next
-	for i := uint32(0); i < count && len(pair) < 2; i++ {
-		n := (start + i) % count
-		var b [4]byte
-		binary.BigEndian.PutUint32(b[:], base+first+n)
-		if ip := netip.AddrFrom4(b).String(); !used[ip] {
-			pair = append(pair, ip)
-			s.Next = (n + 1) % count
-		}
+	pair, next, err := addressing.PickPair(subnet, used, s.Next)
+	if err != nil {
+		return nil, err
 	}
-	if len(pair) < 2 {
-		return nil, fmt.Errorf("edge network %s: no free addresses left: %w", subnet, ports.ErrConflict)
-	}
+	s.Next = next
 	return pair, nil
 }

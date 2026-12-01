@@ -105,12 +105,15 @@ internal/application/releaseproxy a release's Envoy: its configuration, containe
 internal/application/gateway    the gateway: its settings' files and revisions, exposures, its Envoy
 internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
 internal/application/platform   what they share of the machine: the proxies' control, network probes,
-                                the address pools, whether the runtime can run the proxies
+                                the address pools in use, whether the runtime can run the proxies
 internal/domain/release         releases, revisions, operations, their lifecycle rules, runtime names and
                                 the repair policy (RepairHistory: backoff, giving up)
 internal/domain/gateway         the gateway settings: document, validation, listener limits, what a
                                 change is and which addresses it opens to other machines
-internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid)
+internal/domain/addressing      the address pools' rules: edge and release subnets, the free /24, the
+                                pair of edge addresses a release proxy gets (PickPair)
+internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid,
+                                ports.ErrConflict is fault.ErrConflict)
 internal/domain/mounts          what a volume operation acts on: the workloads mounting a volume, what
                                 a backup or restore stops and starts again (dependsOn order)
 internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,

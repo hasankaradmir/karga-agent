@@ -32,3 +32,4 @@ karga-agent before its first release: the per-host server of karga (D49).
   (`application/secrets`); repairs, recovery and the deploy steps they share have their own packages, and so does the
   release proxy. What the proxies and probes need of the machine is `application/platform`; there is
   no "host" in the code's names any more (`domain/gateway`, `adapters/netprobe`, `ports.NetProbe`).
+  The address pools' rules are pure functions in `domain/addressing`.

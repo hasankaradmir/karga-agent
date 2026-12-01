@@ -19,7 +19,7 @@ import (
 // Errors every Runtime implementation wraps (with %w) so callers can react to them.
 var (
 	ErrNotFound      = errors.New("not found")
-	ErrConflict      = errors.New("already exists")
+	ErrConflict      = fault.ErrConflict
 	ErrPortInUse     = errors.New("port already in use")
 	ErrImageNotFound = errors.New("image not found")
 	ErrUnavailable   = errors.New("runtime unavailable")

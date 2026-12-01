@@ -50,10 +50,10 @@ type Config struct {
 	// NoReconcile turns reconciliation off (tests).
 	NoReconcile bool
 	// EdgeSubnet is the address range of the network the gateway reaches release proxies on
-	// (empty: platform.DefaultEdgeSubnet).
+	// (empty: addressing.DefaultEdgeSubnet).
 	EdgeSubnet string
 	// ReleaseSubnets is the address range release networks get their /24 from (D51; empty:
-	// platform.DefaultReleaseSubnets).
+	// addressing.DefaultReleaseSubnets).
 	ReleaseSubnets string
 }
 
