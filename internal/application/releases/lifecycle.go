@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
@@ -252,6 +253,7 @@ func (lc *Lifecycle) uninstall(ctx context.Context, runtime ports.Runtime, curre
 
 // missingWriteOnly says which writeOnly values --reuse-values could not bring back, all at once.
 func missingWriteOnly(paths []string) error {
+	paths = slices.Sorted(slices.Values(paths)) // the values come from a map: name them in one order
 	switch len(paths) {
 	case 0:
 		return nil
