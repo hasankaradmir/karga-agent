@@ -3,7 +3,6 @@ package releases
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -43,20 +42,6 @@ func (s *Reads) History(ctx context.Context, name string) ([]release.Revision, e
 		}
 	}
 	return revs, nil
-}
-
-// revisionOrCurrent resolves revision 0 to the current revision.
-func (s *revisions) revisionOrCurrent(ctx context.Context, name string, number int) (release.Revision, error) {
-	if number == 0 {
-		rel, err := s.journal.Store.GetRelease(ctx, name)
-		if err != nil {
-			return release.Revision{}, err
-		}
-		if number = rel.CurrentRevision; number == 0 {
-			return release.Revision{}, fmt.Errorf("release %s has no deployed revision", name)
-		}
-	}
-	return s.journal.Store.GetRevision(ctx, name, number)
 }
 
 // Values returns the user overrides of a revision (0 = current), or with all the merged values.

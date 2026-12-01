@@ -120,45 +120,6 @@ type Containers struct {
 	gateway *gateway.Gateway
 }
 
-// secretFiles keeps secret material out of what is recorded: the keyed digests of values and
-// manifests, the Secret values a revision wrote to disk, and the log redactor's knowledge of them.
-type secretFiles struct {
-	journal      *journal.Journal
-	env          *deployment.Env
-	releaseFiles ports.ReleaseFiles
-	redact       func(string) // registers secret values with the log redactor
-}
-
-// planner turns a release's desired revision into a plan against what the runtime has.
-type planner struct {
-	journal *journal.Journal
-	env     *deployment.Env
-}
-
-// revisions keeps a release's recorded state: the applied resources step by step, the outcome of
-// a revision, and the history it prunes.
-type revisions struct {
-	journal      *journal.Journal
-	secrets      *secretFiles
-	runtime      ports.Runtime
-	releaseFiles ports.ReleaseFiles
-	volumeFiles  ports.VolumeFiles
-}
-
-// deployer applies a desired revision: it plans, records the revision and runs the plan as one
-// operation, and settles the outcome.
-type deployer struct {
-	journal   *journal.Journal
-	planner   *planner
-	revisions *revisions
-	secrets   *secretFiles
-	repairs   *release.RepairHistory
-	runtime   ports.Runtime
-	env       *deployment.Env
-	// notify is told the name of a release an install, upgrade or rollback changed.
-	notify func(name string)
-}
-
 // Deps are what the release service is made of.
 type Deps struct {
 	Store ports.StateStore

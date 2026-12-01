@@ -1,7 +1,6 @@
 package releases
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,43 +13,6 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
-
-func (s *revisions) getRelease(ctx context.Context, name string) (*release.Release, error) {
-	rel, err := s.journal.Store.GetRelease(ctx, name)
-	if errors.Is(err, ports.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &rel, nil
-}
-
-// render loads and renders a package for revision of release name: the archive a client sent, or
-// else the package at path.
-func (s *planner) render(ctx context.Context, name, path string, archive []byte, opts packages.Options) (deployInput, error) {
-	revision, err := s.nextRevision(ctx, name)
-	if err != nil {
-		return deployInput{}, err
-	}
-	var p *packages.Package
-	if archive != nil {
-		p, err = packages.LoadArchive(bytes.NewReader(archive))
-	} else {
-		p, err = packages.Load(path)
-	}
-	if err != nil {
-		return deployInput{}, invalid{err}
-	}
-	opts.ReleaseName, opts.Revision = name, revision
-	opts.Host = packages.Host{ReleaseSubnets: s.env.ReleaseSubnets()}
-	m, err := packages.Render(p, opts)
-	if err != nil {
-		return deployInput{}, invalid{err}
-	}
-	return deployInput{Name: name, Package: p.Metadata, PackageDigest: p.Digest, Overrides: m.Overrides,
-		Values: m.Values, Resources: m.Resources(), Revision: revision, SecretPaths: m.SecretPaths, Notes: m.Notes}, nil
-}
 
 // valuesOptions are the render options for the values a client sent.
 func valuesOptions(v Values) packages.Options {
@@ -89,22 +51,6 @@ func (s *Lifecycle) install(ctx context.Context, req InstallRequest, progress fu
 	}
 	in.CommonOptions, in.Type, in.Description, in.Existing, in.Progress = req.CommonOptions, release.OpInstall, "Install complete", existing, progress
 	return s.deployer.deploy(ctx, in)
-}
-
-// sameAsCurrent reports whether existing is deployed with in's package and values (release.Unchanged).
-func (s *revisions) sameAsCurrent(ctx context.Context, existing *release.Release, in deployInput) (bool, error) {
-	if existing == nil || existing.Status != release.StatusDeployed {
-		return false, nil
-	}
-	cur, err := s.journal.Store.GetRevision(ctx, existing.Name, existing.CurrentRevision)
-	if err != nil {
-		return false, err
-	}
-	valuesDigest, _, err := s.secrets.digestJSON(in.Values)
-	if err != nil {
-		return false, err
-	}
-	return release.Unchanged(existing, cur, in.PackageDigest, valuesDigest), nil
 }
 
 // Upgrade renders the package with new values and applies the difference.
