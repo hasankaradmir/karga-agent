@@ -106,41 +106,71 @@ const MaxBodyLimit = 16 << 20
 func (l Listener) Limits() (Limits, error) {
 	var lim Limits
 	var errs []error
-	duration := func(field, v string) time.Duration {
-		if v == "" {
-			return 0
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
 		}
-		d, err := time.ParseDuration(v)
-		if err != nil || d < 0 {
-			errs = append(errs, fmt.Errorf("%s: %q is not a duration such as 30s", field, v))
-		}
-		return d
 	}
-	lim.Timeout = duration("timeout", l.Timeout)
-	lim.IdleTimeout = duration("idleTimeout", l.IdleTimeout)
+	var err error
+	lim.Timeout, err = parseDuration("timeout", l.Timeout)
+	add(err)
+	lim.IdleTimeout, err = parseDuration("idleTimeout", l.IdleTimeout)
+	add(err)
 	if l.MaxBody != "" {
-		n, err := resource.ParseMemory(l.MaxBody)
-		switch {
-		case err != nil:
-			errs = append(errs, fmt.Errorf("maxBody: %w", err))
-		case n < 1 || n > MaxBodyLimit:
-			errs = append(errs, fmt.Errorf("maxBody: %s must be between 1 and 16Mi", l.MaxBody))
-		default:
-			lim.MaxBodyBytes = uint32(n)
-		}
+		lim.MaxBodyBytes, err = parseMaxBody(l.MaxBody)
+		add(err)
 	}
 	if l.RateLimit != "" {
-		num, per, _ := strings.Cut(l.RateLimit, "/")
-		n, err := strconv.ParseUint(num, 10, 32)
-		lim.RatePer = map[string]time.Duration{"s": time.Second, "m": time.Minute}[per]
-		if err != nil || n == 0 || lim.RatePer == 0 {
-			errs = append(errs, fmt.Errorf("rateLimit: %q must be requests per second or minute, such as 100/s", l.RateLimit))
-		}
-		lim.RateRequests = uint32(n)
+		lim.RateRequests, lim.RatePer, err = parseRateLimit(l.RateLimit)
+		add(err)
 	}
 	if l.ProxyProtocol != "" && l.ProxyProtocol != "v1" && l.ProxyProtocol != "v2" {
-		errs = append(errs, fmt.Errorf("proxyProtocol: %q must be v1 or v2", l.ProxyProtocol))
+		add(fmt.Errorf("proxyProtocol: %q must be v1 or v2", l.ProxyProtocol))
 	}
+	if only := l.misplaced(); len(only) > 0 {
+		add(fmt.Errorf("%s cannot be set on a %s listener", strings.Join(only, ", "), l.Protocol))
+	}
+	return lim, errors.Join(errs...)
+}
+
+// parseDuration parses option field's value v (empty: 0). It returns what it parsed with the error.
+func parseDuration(field, v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return d, fmt.Errorf("%s: %q is not a duration such as 30s", field, v)
+	}
+	return d, nil
+}
+
+// parseMaxBody parses maxBody v: a size from 1 byte to MaxBodyLimit.
+func parseMaxBody(v string) (uint32, error) {
+	n, err := resource.ParseMemory(v)
+	switch {
+	case err != nil:
+		return 0, fmt.Errorf("maxBody: %w", err)
+	case n < 1 || n > MaxBodyLimit:
+		return 0, fmt.Errorf("maxBody: %s must be between 1 and 16Mi", v)
+	}
+	return uint32(n), nil
+}
+
+// parseRateLimit parses rateLimit v, requests per second or minute ("100/s"). It returns what it
+// parsed with the error.
+func parseRateLimit(v string) (requests uint32, per time.Duration, err error) {
+	num, unit, _ := strings.Cut(v, "/")
+	n, perr := strconv.ParseUint(num, 10, 32)
+	per = map[string]time.Duration{"s": time.Second, "m": time.Minute}[unit]
+	if perr != nil || n == 0 || per == 0 {
+		err = fmt.Errorf("rateLimit: %q must be requests per second or minute, such as 100/s", v)
+	}
+	return uint32(n), per, err
+}
+
+// misplaced are the options set that l's protocol does not take, sorted.
+func (l Listener) misplaced() []string {
 	var only []string
 	if l.Protocol == ProtocolTCP {
 		for f, v := range map[string]string{"timeout": l.Timeout, "maxBody": l.MaxBody, "rateLimit": l.RateLimit} {
@@ -154,11 +184,8 @@ func (l Listener) Limits() (Limits, error) {
 	if l.RedirectHTTPS && l.Protocol != ProtocolHTTP {
 		only = append(only, "redirectHTTPS")
 	}
-	if len(only) > 0 {
-		slices.Sort(only)
-		errs = append(errs, fmt.Errorf("%s cannot be set on a %s listener", strings.Join(only, ", "), l.Protocol))
-	}
-	return lim, errors.Join(errs...)
+	slices.Sort(only)
+	return only
 }
 
 // Settings are the host administrator's gateway, stored in $KARGA_HOME/gateway.yaml: where it
