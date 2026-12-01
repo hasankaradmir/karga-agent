@@ -66,7 +66,7 @@ func (sf *secretFiles) encodeManifest(resources []resource.Resource) (json.RawMe
 }
 
 // RestoreSecrets fills secret values from the files materialized for that revision.
-func (sf *secretFiles) RestoreSecrets(current string, revision int, resources []resource.Resource) error {
+func (sf *secretFiles) RestoreSecrets(releaseName string, revision int, resources []resource.Resource) error {
 	for i, r := range resources {
 		sec, ok := r.Spec.(*resource.SecretSpec)
 		if !ok {
@@ -74,7 +74,7 @@ func (sf *secretFiles) RestoreSecrets(current string, revision int, resources []
 		}
 		values := map[string]string{}
 		for k := range sec.Values {
-			b, err := sf.releaseFiles.SecretValue(current, revision, r.Metadata.Name, k)
+			b, err := sf.releaseFiles.SecretValue(releaseName, revision, r.Metadata.Name, k)
 			if err != nil {
 				return fmt.Errorf("revision %d: secret %q is no longer available (it may have been pruned): %w", revision, r.Metadata.Name, err)
 			}

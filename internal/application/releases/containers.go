@@ -141,11 +141,11 @@ func (p *prefixWriter) line(l []byte) error {
 }
 
 // Exec runs a command in a running workload of a release and returns its exit code.
-func (ct *Containers) Exec(ctx context.Context, current, workload string, options ports.ExecOptions) (int, error) {
-	if _, err := ct.store.GetRelease(ctx, current); err != nil {
+func (ct *Containers) Exec(ctx context.Context, releaseName, workload string, options ports.ExecOptions) (int, error) {
+	if _, err := ct.store.GetRelease(ctx, releaseName); err != nil {
 		return -1, err
 	}
-	applied, err := ct.store.ListResources(ctx, current)
+	applied, err := ct.store.ListResources(ctx, releaseName)
 	if err != nil {
 		return -1, err
 	}
@@ -160,5 +160,5 @@ func (ct *Containers) Exec(ctx context.Context, current, workload string, option
 		}
 		names = append(names, a.Name)
 	}
-	return -1, fmt.Errorf("release %s has no workload %q (workloads: %s)", current, workload, strings.Join(names, ", "))
+	return -1, fmt.Errorf("release %s has no workload %q (workloads: %s)", releaseName, workload, strings.Join(names, ", "))
 }

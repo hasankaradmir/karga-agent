@@ -225,3 +225,20 @@ func TestUninstallStatuses(t *testing.T) {
 		t.Fatalf("runs current: %s", r.Status)
 	}
 }
+
+// An upgrade to the package and values in force is no new revision unless forced or the runtime
+// needs a change (U1).
+func TestUpgradeIsNoOp(t *testing.T) {
+	for _, c := range []struct {
+		unchanged, force, planHasChanges, want bool
+	}{
+		{true, false, false, true},
+		{true, true, false, false},
+		{true, false, true, false},
+		{false, false, false, false},
+	} {
+		if got := UpgradeIsNoOp(c.unchanged, c.force, c.planHasChanges); got != c.want {
+			t.Errorf("UpgradeIsNoOp(%v, %v, %v) = %v, want %v", c.unchanged, c.force, c.planHasChanges, got, c.want)
+		}
+	}
+}

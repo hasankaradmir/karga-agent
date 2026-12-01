@@ -92,10 +92,10 @@ func (repair planned) run(ctx context.Context) error {
 }
 
 // lostVolume is the repair of a Volume gone from Docker: it fails, saying what the user can do.
-func lostVolume(current, volume string) func(context.Context) error {
+func lostVolume(releaseName, volume string) func(context.Context) error {
 	return func(context.Context) error {
 		return fmt.Errorf("volume %s is missing in Docker, so its files are gone; karga does not create it empty on its own. "+
-			"'karga reconcile %s --empty-volumes' creates it, then 'karga volume restore %s %s <backup>' puts a backup back", volume, current, current, volume)
+			"'karga reconcile %s --empty-volumes' creates it, then 'karga volume restore %s %s <backup>' puts a backup back", volume, releaseName, releaseName, volume)
 	}
 }
 
@@ -366,7 +366,7 @@ func (rp *Repairs) recreate(ctx context.Context, runtime ports.Runtime, operatio
 
 // healed marks a workload applied again once its container, created from the current revision by
 // an earlier (interrupted) repair, runs: its digest label says which spec it runs.
-func (rp *Repairs) healed(ctx context.Context, runtime ports.Runtime, current string, applied release.AppliedResource) {
+func (rp *Repairs) healed(ctx context.Context, runtime ports.Runtime, releaseName string, applied release.AppliedResource) {
 	status, err := runtime.GetWorkload(ctx, applied.RuntimeName)
 	if err != nil || status.State != ports.StateRunning || status.Labels[ports.LabelDigest] == "" {
 		return
@@ -375,8 +375,8 @@ func (rp *Repairs) healed(ctx context.Context, runtime ports.Runtime, current st
 		return // a container of another revision (a failed upgrade's) stays failed
 	}
 	applied.Digest = status.Labels[ports.LabelDigest]
-	if err := rp.journal.Store.SaveResource(context.WithoutCancel(ctx), current, applied); err != nil {
-		rp.journal.Log.Warn("reconcile: record repaired workload", "release", current, "workload", applied.Name, "error", err)
+	if err := rp.journal.Store.SaveResource(context.WithoutCancel(ctx), releaseName, applied); err != nil {
+		rp.journal.Log.Warn("reconcile: record repaired workload", "release", releaseName, "workload", applied.Name, "error", err)
 	}
 }
 
