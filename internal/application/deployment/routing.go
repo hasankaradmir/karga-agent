@@ -68,6 +68,19 @@ func (r *run) proxy() string {
 	return ""
 }
 
+// routedWorkload is the workload whose routes the proxy must serve after change c: a changed
+// workload behind a Service (every one when the proxy changed), or the workload of a changed Service.
+func (r *run) routedWorkload(c planning.Change) string {
+	if r.svcs.Behind(c.Name) && c.Kind == resource.KindWorkload && (r.waitAll || c.Action != planning.ActionUnchanged) {
+		return c.Name
+	}
+	changedService := c.Kind == resource.KindService && c.Action != planning.ActionUnchanged && c.Action != planning.ActionDelete
+	if s := r.svcs.Service(c.Name); changedService && s != nil {
+		return s.Workload
+	}
+	return ""
+}
+
 // retireProxy drains and removes the proxy a replaced one took over from, once the gateway routes
 // to the new one: in the release's networks both answer to the Services' names until then.
 func (r *run) retireProxy(ctx context.Context) error {
@@ -113,15 +126,9 @@ func (r *run) routeProxy(ctx context.Context) error {
 	}
 	want := map[string]string{}
 	for _, c := range r.req.Plan.Changes {
-		changedService := c.Kind == resource.KindService && c.Action != planning.ActionUnchanged && c.Action != planning.ActionDelete
-		if r.svcs.Behind(c.Name) && c.Kind == resource.KindWorkload && (r.waitAll || c.Action != planning.ActionUnchanged) {
-			if rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(c.Name)); err == nil {
-				maps.Copy(want, releaseproxy.Want(r.svcs, c.Name, planning.BackendAlias(c.Name, rev)))
-			}
-		}
-		if s := r.svcs.Service(c.Name); changedService && s != nil {
-			if rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(s.Workload)); err == nil {
-				maps.Copy(want, releaseproxy.Want(r.svcs, s.Workload, planning.BackendAlias(s.Workload, rev)))
+		if w := r.routedWorkload(c); w != "" {
+			if rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(w)); err == nil {
+				maps.Copy(want, releaseproxy.Want(r.svcs, w, planning.BackendAlias(w, rev)))
 			}
 		}
 	}

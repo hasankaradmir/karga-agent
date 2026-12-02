@@ -79,18 +79,19 @@ func (r *run) prepare(ctx context.Context) error {
 		return err
 	}
 	r.svcs = releaseproxy.ServicesOf(r.req.Resources)
+	if err := r.pullImages(ctx); err != nil {
+		return err
+	}
+	r.owned, err = managedObjects(ctx, r.rt, r.req.Release)
+	return err
+}
+
+// pullImages pulls the images of the workloads and the proxy the plan creates or updates, and the
+// gateway's when the release publishes a Service.
+func (r *run) pullImages(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
-		if c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate {
-			continue
-		}
-		if w, ok := workloadOf(c); ok {
-			progress.Report(ctx, c.Kind, c.Name, progress.PhasePull, "image %s (%s)", w.Image, w.PullPolicy)
-			if err := r.pull(ctx, c.Kind, c.Name, w.Image, w.PullPolicy); err != nil {
-				return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
-			}
-		}
-		if c.Kind == planning.KindProxy {
-			if err := r.pull(ctx, c.Kind, c.Name, c.Proxy.Image, "if-not-present"); err != nil {
+		if c.Action == planning.ActionCreate || c.Action == planning.ActionUpdate {
+			if err := r.pullFor(ctx, c); err != nil {
 				return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 			}
 		}
@@ -100,8 +101,21 @@ func (r *run) prepare(ctx context.Context) error {
 			return fmt.Errorf("gateway: %w", err)
 		}
 	}
-	r.owned, err = managedObjects(ctx, r.rt, r.req.Release)
-	return err
+	return nil
+}
+
+// pullFor pulls the image change c needs: its workload's, or the proxy's.
+func (r *run) pullFor(ctx context.Context, c planning.Change) error {
+	if w, ok := workloadOf(c); ok {
+		progress.Report(ctx, c.Kind, c.Name, progress.PhasePull, "image %s (%s)", w.Image, w.PullPolicy)
+		if err := r.pull(ctx, c.Kind, c.Name, w.Image, w.PullPolicy); err != nil {
+			return err
+		}
+	}
+	if c.Kind == planning.KindProxy {
+		return r.pull(ctx, c.Kind, c.Name, c.Proxy.Image, "if-not-present")
+	}
+	return nil
 }
 
 // removeWorkloads removes the workloads the plan deletes.
@@ -198,29 +212,39 @@ func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 	case *resource.VolumeSpec:
 		err = ownedOK(r.owned, ports.ObjectVolume, name, r.rt.CreateVolume(ctx, VolumeRequest(r.req.Release, r.req.Revision, c.Name, s)))
 	case *resource.WorkloadSpec:
-		lbl[ports.LabelDigest] = c.Digest
-		if c.Action == planning.ActionUpdate && c.Strategy == resource.StrategyReplace {
-			touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
-			r.disrupted = r.disrupted || touched
-			if rerr != nil && !touched {
-				_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: release.StepKept, Error: rerr.Error()})
-				err := fmt.Errorf("%s %q: %w (the previous container is still running)", c.Kind, c.Name, rerr)
-				// Workloads recreated earlier in this plan are waited for like on success: ones that do not
-				// become ready are stopped and reported failed, so the next plan recreates them.
-				return errors.Join(err, r.waitPending(ctx))
-			}
-			err = rerr
-			break
-		}
-		r.disrupted = true
-		err = r.recreateWorkload(ctx, c, s, lbl)
-		r.changed = append(r.changed, c)
-		if err == nil {
-			err = r.routeRecreated(ctx, c)
+		var final bool
+		if final, err = r.applyWorkload(ctx, c, s, lbl); final {
+			return err
 		}
 	}
 	// Config and Secret have no runtime object: they were materialized in prepare.
 	return r.report(ctx, c, c.Action, err)
+}
+
+// applyWorkload replaces workload c's container (strategy replace) or recreates it. final says err
+// is the change's outcome already, reported: a replace that failed before touching anything keeps
+// the previous container, and the workloads recreated earlier are waited for as on success.
+func (r *run) applyWorkload(ctx context.Context, c planning.Change, s *resource.WorkloadSpec, lbl map[string]string) (final bool, err error) {
+	lbl[ports.LabelDigest] = c.Digest
+	if c.Action == planning.ActionUpdate && c.Strategy == resource.StrategyReplace {
+		touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
+		r.disrupted = r.disrupted || touched
+		if rerr != nil && !touched {
+			_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: release.StepKept, Error: rerr.Error()})
+			err := fmt.Errorf("%s %q: %w (the previous container is still running)", c.Kind, c.Name, rerr)
+			// Workloads recreated earlier in this plan are waited for like on success: ones that do not
+			// become ready are stopped and reported failed, so the next plan recreates them.
+			return true, errors.Join(err, r.waitPending(ctx))
+		}
+		return false, rerr
+	}
+	r.disrupted = true
+	err = r.recreateWorkload(ctx, c, s, lbl)
+	r.changed = append(r.changed, c)
+	if err == nil {
+		err = r.routeRecreated(ctx, c)
+	}
+	return false, err
 }
 
 // deleteRemoved deletes the networks and volumes (retention: delete) the plan removes, last first.
