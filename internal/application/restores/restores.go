@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
@@ -155,19 +156,7 @@ func (s *Service) restore(ctx context.Context, in restoreInput, emit progress.Em
 	begun = true
 	defer func() { op.Downtime = res.Downtime; s.journal.Finish(ctx, op, err) }()
 	began := s.journal.Now()
-	defer func() {
-		if errors.Is(err, errWrite) {
-			err = s.keepStopped(ctx, rel, in, res, err)
-			return
-		}
-		err = errors.Join(err, s.volumes.Start(ctx, sc, res.Stopped, emit))
-		if len(res.Stopped) > 0 {
-			res.Downtime = s.journal.Now().Sub(began)
-		}
-		if errors.Is(err, mounting.ErrNotReady) {
-			err = fmt.Errorf("volume %s of %s restored, but %w", in.Volume, in.Release, err)
-		}
-	}()
+	defer func() { err = s.finishRestore(ctx, in, rel, sc, res, began, emit, err) }()
 	if res.Stopped, err = s.volumes.Stop(ctx, sc, emit); err != nil {
 		return res, err
 	}
@@ -179,6 +168,24 @@ func (s *Service) restore(ctx context.Context, in restoreInput, emit progress.Em
 		return res, err
 	}
 	return res, s.writeRestore(ctx, in, p, emit)
+}
+
+// finishRestore ends a restore that stopped what it began at with err: a volume it failed writing
+// keeps its workloads stopped (keepStopped); otherwise they start again, in order and ready, and
+// one that does not get ready says the volume was restored anyway.
+func (s *Service) finishRestore(ctx context.Context, in restoreInput, rel release.Release, sc mounts.Scope, res *mounting.Result,
+	began time.Time, emit progress.Emit, err error) error {
+	if errors.Is(err, errWrite) {
+		return s.keepStopped(ctx, rel, in, res, err)
+	}
+	err = errors.Join(err, s.volumes.Start(ctx, sc, res.Stopped, emit))
+	if len(res.Stopped) > 0 {
+		res.Downtime = s.journal.Now().Sub(began)
+	}
+	if errors.Is(err, mounting.ErrNotReady) {
+		err = fmt.Errorf("volume %s of %s restored, but %w", in.Volume, in.Release, err)
+	}
+	return err
 }
 
 // restorePoint keeps the volume's files as its restore point (point), recorded as a step of op

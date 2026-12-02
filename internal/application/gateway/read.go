@@ -107,16 +107,7 @@ func (g *Gateway) Routes(ctx context.Context) ([]Exposed, error) {
 			if !ok || !defined {
 				continue
 			}
-			route := "tcp"
-			if r.Host != "" {
-				route = r.Host + r.Path
-				switch {
-				case r.PathType == resource.PathExact:
-					route += " (exact)"
-				case r.To != "":
-					route += " → " + r.To
-				}
-			}
+			route := routeText(r)
 			out = append(out, Exposed{Listener: fmt.Sprintf("%s:%d", l.Name, l.Port), Route: route, Release: t.Release,
 				Service: fmt.Sprintf("%s:%d", r.Service, r.Port), Upstream: up})
 		}
@@ -128,6 +119,21 @@ func (g *Gateway) Routes(ctx context.Context) ([]Exposed, error) {
 		return out[i].Route < out[j].Route
 	})
 	return out, nil
+}
+
+// routeText shows route r: tcp, or its host and path, exact or rewritten to its to.
+func routeText(r Route) string {
+	if r.Host == "" {
+		return "tcp"
+	}
+	route := r.Host + r.Path
+	switch {
+	case r.PathType == resource.PathExact:
+		route += " (exact)"
+	case r.To != "":
+		route += " → " + r.To
+	}
+	return route
 }
 
 // Users returns, per listener, the release/service names that expose something on it.

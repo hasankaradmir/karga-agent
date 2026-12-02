@@ -24,34 +24,49 @@ func (g *Gateway) Check(ctx context.Context, rel string, rs []resource.Resource)
 	if err != nil {
 		return nil, err
 	}
-	held := claimsOf(targets, rel)
-	var errs []error
-	tested := map[string]bool{}
+	c := exposureCheck{g: g, settings: settings, held: claimsOf(targets, rel), rel: rel, tested: map[string]bool{}}
 	for _, r := range rs {
 		s, ok := r.Spec.(*resource.ServiceSpec)
 		if !ok {
 			continue
 		}
 		for _, e := range s.Expose {
-			where := fmt.Sprintf("%s %q: expose %s on listener %s", resource.KindService, r.Metadata.Name, e.Port, e.Listener)
-			l, ok := gatewaydomain.ListenerOf(settings, e.Listener)
-			if !ok {
-				errs = append(errs, fmt.Errorf("%s: no such gateway listener; the host's administrator adds it to the gateway document ('karga gateway edit': listeners: - {name: %s, port: <port>, protocol: tcp|http|https})", where, e.Listener))
-				continue
-			}
-			if err := gatewaydomain.ProtocolError(where, l, e); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			errs = append(errs, held.Conflicts(where, l, e, rel)...)
-			if !held.InUse(l.Name) && !tested[l.Name] {
-				tested[l.Name] = true
-				e, w := g.portFree(where, settings, l)
-				errs, warnings = append(errs, e...), append(warnings, w...)
-			}
+			c.check(r.Metadata.Name, e)
 		}
 	}
-	return warnings, errors.Join(errs...)
+	return c.warnings, errors.Join(c.errs...)
+}
+
+// exposureCheck is one Check: what it holds against, and what it found so far.
+type exposureCheck struct {
+	g        *Gateway
+	settings gatewaydomain.Settings
+	held     gatewaydomain.Claims
+	rel      string
+	tested   map[string]bool // listeners whose port was bound once
+	errs     []error
+	warnings []string
+}
+
+// check checks exposure e of Service service: a listener that exists and fits it, claims of other
+// releases, and, for a listener nobody uses yet, its port free on this machine.
+func (c *exposureCheck) check(service string, e resource.Exposure) {
+	where := fmt.Sprintf("%s %q: expose %s on listener %s", resource.KindService, service, e.Port, e.Listener)
+	l, ok := gatewaydomain.ListenerOf(c.settings, e.Listener)
+	if !ok {
+		c.errs = append(c.errs, fmt.Errorf("%s: no such gateway listener; the host's administrator adds it to the gateway document ('karga gateway edit': listeners: - {name: %s, port: <port>, protocol: tcp|http|https})", where, e.Listener))
+		return
+	}
+	if err := gatewaydomain.ProtocolError(where, l, e); err != nil {
+		c.errs = append(c.errs, err)
+		return
+	}
+	c.errs = append(c.errs, c.held.Conflicts(where, l, e, c.rel)...)
+	if !c.held.InUse(l.Name) && !c.tested[l.Name] {
+		c.tested[l.Name] = true
+		errs, warnings := c.g.portFree(where, c.settings, l)
+		c.errs, c.warnings = append(c.errs, errs...), append(c.warnings, warnings...)
+	}
 }
 
 // claimsOf is what the releases other than rel hold on the gateway, of targets' routes.

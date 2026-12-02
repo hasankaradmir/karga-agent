@@ -179,16 +179,7 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 			return err
 		}
 	}
-	if err := edge.Ensure(ctx, rt, p.platform.EdgePool()); err != nil {
-		return err
-	}
-	avoid := "" // a proxy this one replaces keeps its address until it goes
-	if c.Applied != nil {
-		if st, err := rt.GetWorkload(ctx, c.Applied.RuntimeName); err == nil {
-			avoid = st.Labels[edge.LabelIP]
-		}
-	}
-	ip, err := edge.IP(ctx, rt, p.files.Gateway, p.platform.EdgePool(), request.Release, avoid)
+	ip, err := p.edgeAddress(ctx, rt, request.Release, c)
 	if err != nil {
 		return err
 	}
@@ -200,15 +191,36 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 	if err := rt.CreateWorkload(ctx, wr); err != nil {
 		return err
 	}
-	for _, n := range sortedNetworks(*c.Proxy)[1:] {
-		if err := rt.ConnectNetwork(ctx, wr.Name, release.RuntimeName(request.Release, n), c.Proxy.Networks[n], ""); err != nil {
-			return err
-		}
-	}
-	if err := rt.ConnectNetwork(ctx, wr.Name, edge.Network, nil, ip); err != nil {
+	if err := connectNetworks(ctx, rt, request.Release, wr.Name, *c.Proxy, ip); err != nil {
 		return err
 	}
 	return rt.StartWorkload(ctx, wr.Name)
+}
+
+// edgeAddress is the edge address of proxy c, on an edge network that exists: of the release's
+// pair, the one a proxy c replaces does not hold (it keeps its address until it goes).
+func (p *Proxies) edgeAddress(ctx context.Context, rt ports.Runtime, rel string, c planning.Change) (string, error) {
+	if err := edge.Ensure(ctx, rt, p.platform.EdgePool()); err != nil {
+		return "", err
+	}
+	avoid := ""
+	if c.Applied != nil {
+		if st, err := rt.GetWorkload(ctx, c.Applied.RuntimeName); err == nil {
+			avoid = st.Labels[edge.LabelIP]
+		}
+	}
+	return edge.IP(ctx, rt, p.files.Gateway, p.platform.EdgePool(), rel, avoid)
+}
+
+// connectNetworks connects proxy container name to the release's networks after its first, and to
+// the edge network at ip.
+func connectNetworks(ctx context.Context, rt ports.Runtime, rel, name string, spec planning.ProxySpec, ip string) error {
+	for _, n := range sortedNetworks(spec)[1:] {
+		if err := rt.ConnectNetwork(ctx, name, release.RuntimeName(rel, n), spec.Networks[n], ""); err != nil {
+			return err
+		}
+	}
+	return rt.ConnectNetwork(ctx, name, edge.Network, nil, ip)
 }
 
 // Remove deletes the proxy container c had; with dropConfig the release's proxy files go too.

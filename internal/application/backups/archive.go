@@ -81,14 +81,6 @@ func Open(r io.Reader, name string) (Manifest, *tar.Reader, error) {
 
 // retar copies tar entries below from/ to below to/ (the entry from itself becomes to).
 func retar(tr *tar.Reader, tw *tar.Writer, from, to string) error {
-	rename := func(name string) (string, bool) {
-		name = strings.TrimPrefix(name, "./")
-		if name == from || name == from+"/" {
-			return to + "/", true
-		}
-		rest, ok := strings.CutPrefix(name, from+"/")
-		return to + "/" + rest, ok
-	}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -97,15 +89,8 @@ func retar(tr *tar.Reader, tw *tar.Writer, from, to string) error {
 		if err != nil {
 			return err
 		}
-		name, ok := rename(h.Name)
-		if !ok {
+		if !moveEntry(h, from, to) {
 			continue
-		}
-		h.Name = name
-		if h.Typeflag == tar.TypeLink {
-			if h.Linkname, ok = rename(h.Linkname); !ok {
-				continue
-			}
 		}
 		if err := tw.WriteHeader(h); err != nil {
 			return err
@@ -114,6 +99,32 @@ func retar(tr *tar.Reader, tw *tar.Writer, from, to string) error {
 			return err
 		}
 	}
+}
+
+// moveEntry renames entry h, and a hard link's target, from below from/ to below to/; false leaves
+// it out (it, or what it links to, is not below from/).
+func moveEntry(h *tar.Header, from, to string) bool {
+	name, ok := moved(h.Name, from, to)
+	if !ok {
+		return false
+	}
+	h.Name = name
+	if h.Typeflag == tar.TypeLink {
+		if h.Linkname, ok = moved(h.Linkname, from, to); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// moved is name below from/ as below to/ (from itself becomes to/); false when it is not below from.
+func moved(name, from, to string) (string, bool) {
+	name = strings.TrimPrefix(name, "./")
+	if name == from || name == from+"/" {
+		return to + "/", true
+	}
+	rest, ok := strings.CutPrefix(name, from+"/")
+	return to + "/" + rest, ok
 }
 
 // Extract copies the volume's files of a backup, read from tr after Open, to tw, relative to the

@@ -64,31 +64,45 @@ func (s *Service) recreatePlan(ctx context.Context, rel, volume string) (ports.V
 	if err != nil {
 		return ports.VolumeRequest{}, nil, err
 	}
-	var vol ports.VolumeRequest
-	var out []deployment.Mounter
+	var set recreateSet
 	paths := map[int]map[planning.Key]string{}
 	for _, a := range applied {
-		r, err := resource.DecodeStored(a.Spec)
-		if err != nil && (a.Kind == resource.KindVolume || a.Kind == resource.KindWorkload) {
-			return vol, nil, err
-		}
-		switch spec := r.Spec.(type) {
-		case *resource.VolumeSpec:
-			if a.Name == volume {
-				vol = deployment.VolumeRequest(rel, a.Revision, a.Name, spec)
-			}
-		case *resource.WorkloadSpec:
-			if !mountsVolume(spec, volume) {
-				continue
-			}
-			files, err := s.cachedFiles(ctx, rel, a.Revision, paths)
-			if err != nil {
-				return vol, nil, err
-			}
-			out = append(out, deployment.Mounter{Name: a.Name, Container: a.RuntimeName, Digest: a.Digest, Revision: a.Revision, Spec: spec, Paths: files})
+		if err := s.addToRecreate(ctx, rel, volume, a, paths, &set); err != nil {
+			return set.vol, nil, err
 		}
 	}
-	return vol, out, nil
+	return set.vol, set.mounters, nil
+}
+
+// recreateSet is what emptying a volume recreates: the volume, and the workloads mounting it.
+type recreateSet struct {
+	vol      ports.VolumeRequest
+	mounters []deployment.Mounter
+}
+
+// addToRecreate adds applied resource a of release rel to set if it is volume or mounts it (with
+// its revision's files, made once per revision in paths).
+func (s *Service) addToRecreate(ctx context.Context, rel, volume string, a release.AppliedResource, paths map[int]map[planning.Key]string, set *recreateSet) error {
+	r, err := resource.DecodeStored(a.Spec)
+	if err != nil && (a.Kind == resource.KindVolume || a.Kind == resource.KindWorkload) {
+		return err
+	}
+	switch spec := r.Spec.(type) {
+	case *resource.VolumeSpec:
+		if a.Name == volume {
+			set.vol = deployment.VolumeRequest(rel, a.Revision, a.Name, spec)
+		}
+	case *resource.WorkloadSpec:
+		if !mountsVolume(spec, volume) {
+			return nil
+		}
+		files, err := s.cachedFiles(ctx, rel, a.Revision, paths)
+		if err != nil {
+			return err
+		}
+		set.mounters = append(set.mounters, deployment.Mounter{Name: a.Name, Container: a.RuntimeName, Digest: a.Digest, Revision: a.Revision, Spec: spec, Paths: files})
+	}
+	return nil
 }
 
 // mountsVolume reports whether workload spec mounts volume.

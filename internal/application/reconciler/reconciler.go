@@ -154,12 +154,7 @@ func (l *Loop) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	wg.Go(func() { l.watch(ctx) })
 	defer func() {
-		l.mu.Lock()
-		for name, t := range l.retries {
-			t.Stop()
-			delete(l.retries, name)
-		}
-		l.mu.Unlock()
+		l.stopRetries()
 		wg.Wait()
 	}()
 	var tick <-chan time.Time
@@ -176,18 +171,32 @@ func (l *Loop) Run(ctx context.Context) {
 		case <-tick:
 			l.all(ctx)
 		case <-l.q.wake:
-			names := l.q.take()
-			if slices.Contains(names, "") {
-				l.all(ctx)
-				continue
-			}
-			for _, name := range names {
-				if ctx.Err() != nil {
-					return
-				}
-				l.one(ctx, name)
-			}
+			l.queued(ctx, l.q.take())
 		}
+	}
+}
+
+// queued reconciles the releases names asks for; "" asks for every release.
+func (l *Loop) queued(ctx context.Context, names []string) {
+	if slices.Contains(names, "") {
+		l.all(ctx)
+		return
+	}
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return
+		}
+		l.one(ctx, name)
+	}
+}
+
+// stopRetries stops the retry timers.
+func (l *Loop) stopRetries() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for name, t := range l.retries {
+		t.Stop()
+		delete(l.retries, name)
 	}
 }
 
