@@ -9,16 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"path/filepath"
 	"slices"
-	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
@@ -28,53 +24,6 @@ import (
 // ContainerName is the gateway's container: the machine's single Envoy, which belongs to no
 // release; karga creates it when a Service is exposed and removes it when none is.
 const ContainerName = "karga-gateway"
-
-// Port is a service port of a release proxy the gateway forwards to, at the proxy's edge address
-// (D42).
-type Port struct {
-	Service string
-	Port    int
-}
-
-// Route attaches a service port to a gateway listener: by Host and Path (a prefix) on an http or
-// https listener, or alone on a tcp one.
-type Route struct {
-	Service  string `yaml:"service"`
-	Port     int    `yaml:"port"`
-	Listener string `yaml:"listener"`
-	Host     string `yaml:"host,omitempty"`
-	// Path and PathType (prefix, by segment, or exact) select the requests; To (with a prefix)
-	// replaces the prefix in what the service receives.
-	Path     string `yaml:"path,omitempty"`
-	PathType string `yaml:"pathType,omitempty"`
-	To       string `yaml:"to,omitempty"`
-	// TLSSecret and CertDir (its materialized directory, with tls.crt and tls.key) serve HTTPS.
-	TLSSecret string `yaml:"tlsSecret,omitempty"`
-	CertDir   string `yaml:"certDir,omitempty"`
-}
-
-// key is what the route takes on its listener (resource.Exposure.RouteKey).
-func (r Route) key() string {
-	return resource.Exposure{Host: r.Host, Path: r.Path, PathType: r.PathType}.RouteKey()
-}
-
-// Target is one release proxy the gateway forwards to, with what its release exposes.
-type Target struct {
-	Release, Container string
-	// IP is the proxy's address on the edge network.
-	IP     string
-	Ports  []Port
-	Routes []Route
-}
-
-// upstream is where the gateway reaches a service port of the target: its proxy's edge address
-// and the service port itself.
-func (t Target) upstream(service string, port int) (string, bool) {
-	if !slices.ContainsFunc(t.Ports, func(p Port) bool { return p.Service == service && p.Port == port }) {
-		return "", false
-	}
-	return net.JoinHostPort(t.IP, strconv.Itoa(port)), true
-}
 
 // Gateway is the gateway as karga-agent runs it: a container on rt, configured through the
 // host's proxies, with its files.
@@ -112,44 +61,6 @@ type Runtime interface {
 	StartWorkload(ctx context.Context, name string) error
 	ListLabeled(ctx context.Context, key string) ([]ports.Object, error)
 	Logs(ctx context.Context, name string, tail int, follow bool, w io.Writer) error
-}
-
-// findTargets lists every release proxy that publishes upstream ports, with its release's routes.
-func (g *Gateway) findTargets(ctx context.Context) ([]Target, error) {
-	rt := g.rt
-	objs, err := rt.ListLabeled(ctx, edge.LabelIP)
-	if err != nil {
-		return nil, err
-	}
-	var out []Target
-	revisions := map[string]int{}
-	revision := func(o ports.Object) int { n, _ := strconv.Atoi(o.Labels[ports.LabelRevision]); return n }
-	for _, o := range objs {
-		rel := o.Labels[ports.LabelRelease]
-		proxy, routes, err := g.readExpose(rel)
-		if err != nil {
-			g.leftOut(rel, err)
-			continue
-		}
-		t := Target{Release: rel, Container: o.Name, IP: o.Labels[edge.LabelIP], Routes: routes}
-		for _, r := range routes {
-			if _, seen := t.upstream(r.Service, r.Port); !seen {
-				t.Ports = append(t.Ports, Port{Service: r.Service, Port: r.Port})
-			}
-		}
-		// While a proxy replaces another, both are labeled: the gateway uses the one Expose named,
-		// or else the newer one.
-		i := slices.IndexFunc(out, func(x Target) bool { return x.Release == rel })
-		switch {
-		case i < 0:
-			out = append(out, t)
-		case proxy == o.Name || proxy != out[i].Container && revision(o) > revisions[out[i].Container]:
-			out[i] = t
-		}
-		revisions[o.Name] = revision(o)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Release < out[j].Release })
-	return out, nil
 }
 
 // Sync rewrites the gateway from the settings and every release's proxy, and creates or removes
@@ -236,23 +147,6 @@ func gateways(ctx context.Context, rt Runtime) ([]ports.Object, error) {
 		return nil, err
 	}
 	return slices.DeleteFunc(objs, func(o ports.Object) bool { return o.Labels[ports.LabelComponent] != "gateway" }), nil
-}
-
-// Current returns the gateway container: the one made from this server's settings if it exists,
-// else any; ports.ErrNotFound when there is none.
-func (g *Gateway) Current(ctx context.Context) (string, error) {
-	gws, err := gateways(ctx, g.rt)
-	if err != nil {
-		return "", err
-	}
-	if len(gws) == 0 {
-		return "", fmt.Errorf("gateway %w", ports.ErrNotFound)
-	}
-	want := request(g.platform.Proxies, g.files.Gateway.Dir()).Name
-	if i := slices.IndexFunc(gws, func(o ports.Object) bool { return o.Name == want }); i >= 0 {
-		return gws[i].Name, nil
-	}
-	return gws[0].Name, nil
 }
 
 func (g *Gateway) syncLocked(ctx context.Context, self string) ([]Target, error) {
@@ -342,25 +236,6 @@ func (g *Gateway) startIfStopped(ctx context.Context, name string) error {
 	return nil
 }
 
-// targetsOf is what the gateway routes to. Another release's certificate that cannot be read leaves
-// its routes out; self's fails.
-func (g *Gateway) targetsOf(ctx context.Context, self string) ([]Target, error) {
-	targets, err := g.findTargets(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for i := range targets {
-		if err := g.readableCerts(targets[i]); err != nil {
-			if targets[i].Release == self {
-				return nil, err
-			}
-			g.leftOut(targets[i].Release, err)
-			targets[i].Routes, targets[i].Ports = nil, nil
-		}
-	}
-	return targets, nil
-}
-
 // writeConfig writes the gateway's configuration and certificates into dir. Certificates go first:
 // a listener referencing a missing file would be rejected.
 func (g *Gateway) writeConfig(ctx context.Context, dir string, settings gatewaydomain.Settings, targets []Target) error {
@@ -436,118 +311,4 @@ func (g *Gateway) Wait(ctx context.Context, rel string, targets []Target) error 
 		return err
 	}
 	return h.Proxies.WaitReady(ctx, g.adminDir(name), want, platform.ProxyReadyTimeout)
-}
-
-// State is the health of the gateway.
-type State struct {
-	// Container is the gateway container's state, or "missing" when no release needs it.
-	Container string
-	Ready     bool
-	Version   string
-	Image     string
-	Listen    []string
-	AccessLog bool
-	// Revision is the settings revision in force (0: the defaults, none applied).
-	Revision int
-	// Error says why the admin API could not be read, if it could not.
-	Error string
-}
-
-// Health reads the gateway container and Envoy's admin API.
-func (g *Gateway) Health(ctx context.Context) (State, error) {
-	rt, h := g.rt, g.platform
-	settings, rev, err := g.files.Settings.Settings(0)
-	if err != nil {
-		return State{}, err
-	}
-	st := State{AccessLog: settings.AccessLog, Listen: settings.Listen, Revision: rev}
-	name, err := g.Current(ctx)
-	var ws ports.WorkloadStatus
-	if err == nil {
-		ws, err = rt.GetWorkload(ctx, name)
-	}
-	switch {
-	case errors.Is(err, ports.ErrNotFound):
-		st.Container = "missing"
-		return st, nil
-	case err != nil:
-		return st, err
-	}
-	st.Container = ws.State
-	if src := ws.Labels[labelSource]; strings.Contains(src, " ") {
-		st.Image = src[strings.LastIndex(src, " ")+1:]
-	}
-	if st.Ready, err = h.Proxies.Live(ctx, g.adminDir(name)); err != nil {
-		st.Error = err.Error()
-		return st, nil
-	}
-	st.Version, _ = h.Proxies.Version(ctx, g.adminDir(name))
-	return st, nil
-}
-
-// Exposed is a service port the gateway serves on a listener.
-type Exposed struct {
-	Listener string // name:port
-	Route    string // "tcp" or host+path
-	Release  string
-	Service  string // name:port
-	Upstream string
-}
-
-// Routes lists what the gateway serves, as computed from the release proxies.
-func (g *Gateway) Routes(ctx context.Context) ([]Exposed, error) {
-	settings, err := ReadSettings(g.files.Settings)
-	if err != nil {
-		return nil, err
-	}
-	targets, err := g.findTargets(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var out []Exposed
-	for _, t := range targets {
-		for _, r := range t.Routes {
-			up, ok := t.upstream(r.Service, r.Port)
-			l, defined := gatewaydomain.ListenerOf(settings, r.Listener)
-			if !ok || !defined {
-				continue
-			}
-			route := "tcp"
-			if r.Host != "" {
-				route = r.Host + r.Path
-				switch {
-				case r.PathType == resource.PathExact:
-					route += " (exact)"
-				case r.To != "":
-					route += " → " + r.To
-				}
-			}
-			out = append(out, Exposed{Listener: fmt.Sprintf("%s:%d", l.Name, l.Port), Route: route, Release: t.Release,
-				Service: fmt.Sprintf("%s:%d", r.Service, r.Port), Upstream: up})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Listener != out[j].Listener {
-			return out[i].Listener < out[j].Listener
-		}
-		return out[i].Route < out[j].Route
-	})
-	return out, nil
-}
-
-// Users returns, per listener, the release/service names that expose something on it.
-func (g *Gateway) Users(ctx context.Context) (map[string][]string, error) {
-	targets, err := g.findTargets(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]string{}
-	for _, t := range targets {
-		for _, r := range t.Routes {
-			if u := t.Release + "/" + r.Service; !slices.Contains(out[r.Listener], u) {
-				out[r.Listener] = append(out[r.Listener], u)
-			}
-		}
-	}
-	return out, nil
 }
