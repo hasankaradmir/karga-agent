@@ -77,26 +77,8 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	if err := config.EnsureHome(config.Config{Home: cfg.Home}); err != nil {
-		return nil, err
-	}
-	// Uploaded packages and volume backups wait here, private to karga-agent.
-	if err := os.MkdirAll(homedir.Layout(cfg.Home).Tmp(), 0o700); err != nil {
-		return nil, err
-	}
-	unlock, err := lockHome(cfg.Home)
+	store, unlock, err := openHome(cfg.Home)
 	if err != nil {
-		return nil, err
-	}
-	// Nothing writes in the home yet: what a crash left half written goes (gateway settings,
-	// proxy configurations, a revision's files; the state's own too).
-	if err := fsutil.RemoveTemporary(cfg.Home); err != nil {
-		unlock()
-		return nil, err
-	}
-	store, err := filestore.Open(cfg.Home)
-	if err != nil {
-		unlock()
 		return nil, err
 	}
 	var redact func(string)
@@ -131,6 +113,31 @@ func New(ctx context.Context, cfg Config, rt ports.Runtime) (*Server, error) {
 		s.loop = reconciler.New(q, svc.Reads, svc.Repairs, rt, reconciler.Options{Interval: cfg.ReconcileInterval, Log: cfg.Log})
 	}
 	return s, nil
+}
+
+// openHome makes KARGA_HOME ready, takes it for this process, removes what a crash left half
+// written (nothing writes there yet) and opens the state. unlock lets the home go.
+func openHome(home string) (store *filestore.Store, unlock func(), err error) {
+	if err := config.EnsureHome(config.Config{Home: home}); err != nil {
+		return nil, nil, err
+	}
+	// Uploaded packages and volume backups wait here, private to karga-agent.
+	if err := os.MkdirAll(homedir.Layout(home).Tmp(), 0o700); err != nil {
+		return nil, nil, err
+	}
+	if unlock, err = lockHome(home); err != nil {
+		return nil, nil, err
+	}
+	// Gateway settings, proxy configurations, a revision's files and the state's own.
+	if err := fsutil.RemoveTemporary(home); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	if store, err = filestore.Open(home); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return store, unlock, nil
 }
 
 // lockHome makes sure only one server uses a KARGA_HOME.

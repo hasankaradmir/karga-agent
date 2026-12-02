@@ -25,24 +25,31 @@ func (r WorkloadRequest) Validate() error {
 		errs = append(errs, errors.New("a workload on the host network has no networks or ports"))
 	}
 	for _, p := range r.Ports {
-		if !resource.ValidPort(p.ContainerPort) {
-			errs = append(errs, fmt.Errorf("invalid port %d", p.ContainerPort))
-		}
-		if !slices.Contains(resource.Protocols(), strings.ToLower(p.Protocol)) {
-			errs = append(errs, fmt.Errorf("port %d: invalid protocol %q", p.ContainerPort, p.Protocol))
-		}
-		if p.HostPort == 0 {
-			continue
-		}
-		if !resource.ValidPort(p.HostPort) {
-			errs = append(errs, fmt.Errorf("invalid host port %d", p.HostPort))
-		}
-		if _, err := netip.ParseAddr(p.HostIP); err != nil {
-			errs = append(errs, fmt.Errorf("host IP %q: %w", p.HostIP, err))
-		}
+		errs = append(errs, portErrs(p)...)
 	}
 	if len(errs) == 0 {
 		return nil
 	}
 	return fmt.Errorf("workload %s: %w: %w", r.Name, ErrInvalid, errors.Join(errs...))
+}
+
+// portErrs checks port p: its number and protocol, and a published one's host port and address.
+func portErrs(p PortBinding) []error {
+	var errs []error
+	if !resource.ValidPort(p.ContainerPort) {
+		errs = append(errs, fmt.Errorf("invalid port %d", p.ContainerPort))
+	}
+	if !slices.Contains(resource.Protocols(), strings.ToLower(p.Protocol)) {
+		errs = append(errs, fmt.Errorf("port %d: invalid protocol %q", p.ContainerPort, p.Protocol))
+	}
+	if p.HostPort == 0 {
+		return errs
+	}
+	if !resource.ValidPort(p.HostPort) {
+		errs = append(errs, fmt.Errorf("invalid host port %d", p.HostPort))
+	}
+	if _, err := netip.ParseAddr(p.HostIP); err != nil {
+		errs = append(errs, fmt.Errorf("host IP %q: %w", p.HostIP, err))
+	}
+	return errs
 }

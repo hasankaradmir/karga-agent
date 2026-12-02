@@ -334,10 +334,21 @@ func (r *Runtime) Exec(ctx context.Context, name string, o ports.ExecOptions) (i
 		return -1, wrap(err, "attach to exec in "+name)
 	}
 	defer at.Close()
+	if canceled, err := r.streamExec(ctx, cr.ID, at, o); canceled {
+		return -1, err
+	} else if err != nil {
+		return -1, fmt.Errorf("exec in %s: %w", name, err)
+	}
+	return r.execExit(ctx, cr.ID, name)
+}
+
+// streamExec passes resizes and stdin to exec id, and its output to o's writers until it ends; when
+// ctx ends first, canceled is set and err is ctx.Err().
+func (r *Runtime) streamExec(ctx context.Context, id string, at client.ExecAttachResult, o ports.ExecOptions) (canceled bool, err error) {
 	if o.Resize != nil {
 		go func() {
 			for sz := range o.Resize {
-				_, _ = r.c.ExecResize(ctx, cr.ID, client.ExecResizeOptions{Width: sz[0], Height: sz[1]})
+				_, _ = r.c.ExecResize(ctx, id, client.ExecResizeOptions{Width: sz[0], Height: sz[1]})
 			}
 		}()
 	}
@@ -360,14 +371,18 @@ func (r *Runtime) Exec(ctx context.Context, name string, o ports.ExecOptions) (i
 	select {
 	case err := <-done:
 		if err != nil && !errors.Is(err, io.EOF) {
-			return -1, fmt.Errorf("exec in %s: %w", name, err)
+			return false, err
 		}
+		return false, nil
 	case <-ctx.Done():
-		return -1, ctx.Err()
+		return true, ctx.Err()
 	}
-	// The output ends a moment before the process is reported as exited.
+}
+
+// execExit is exec id's exit code: the output ends a moment before the process is reported as exited.
+func (r *Runtime) execExit(ctx context.Context, id, name string) (int, error) {
 	for range 50 {
-		ins, err := r.c.ExecInspect(ctx, cr.ID, client.ExecInspectOptions{})
+		ins, err := r.c.ExecInspect(ctx, id, client.ExecInspectOptions{})
 		if err != nil {
 			return -1, wrap(err, "inspect exec in "+name)
 		}

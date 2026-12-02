@@ -66,8 +66,7 @@ func (r *Runtime) EnsureImage(ctx context.Context, ref, policy string, progress 
 // readPull reads a pull's messages to the end, calling alive at each, as the client's Wait does (an error message becomes
 // an error of its HTTP code), and reports the bytes downloaded so far of the layers seen so far.
 func readPull(msgs iter.Seq2[jsonstream.Message, error], alive func(), progress func(current, total int64)) error {
-	type layer struct{ current, total int64 }
-	layers := map[string]*layer{}
+	layers := pullLayers{}
 	for m, err := range msgs {
 		if err != nil {
 			return err
@@ -78,29 +77,43 @@ func readPull(msgs iter.Seq2[jsonstream.Message, error], alive func(), progress 
 		if m.Error != nil {
 			return &pullError{msg: m.Error.Message, errdef: errhttp.ToNative(m.Error.Code)}
 		}
-		if progress == nil || m.ID == "" {
-			continue
+		if progress != nil && m.ID != "" && layers.update(m) {
+			progress(layers.sum())
 		}
-		l := layers[m.ID]
-		switch {
-		case m.Status == "Downloading" && m.Progress != nil && m.Progress.Total > 0:
-			if l == nil {
-				l = &layer{}
-				layers[m.ID] = l
-			}
-			l.current, l.total = m.Progress.Current, m.Progress.Total
-		case m.Status == "Download complete" && l != nil:
-			l.current = l.total
-		default:
-			continue
-		}
-		var current, total int64
-		for _, l := range layers {
-			current, total = current+l.current, total+l.total
-		}
-		progress(current, total)
 	}
 	return nil
+}
+
+// pullLayers is how far each layer of a pull got, by layer id.
+type pullLayers map[string]*pullLayer
+
+// pullLayer is the bytes of one layer downloaded so far, of its total.
+type pullLayer struct{ current, total int64 }
+
+// update records message m of a layer; false when it says nothing of how far the layer got.
+func (p pullLayers) update(m jsonstream.Message) bool {
+	l := p[m.ID]
+	switch {
+	case m.Status == "Downloading" && m.Progress != nil && m.Progress.Total > 0:
+		if l == nil {
+			l = &pullLayer{}
+			p[m.ID] = l
+		}
+		l.current, l.total = m.Progress.Current, m.Progress.Total
+	case m.Status == "Download complete" && l != nil:
+		l.current = l.total
+	default:
+		return false
+	}
+	return true
+}
+
+// sum is the bytes of every layer seen so far, downloaded and in all.
+func (p pullLayers) sum() (current, total int64) {
+	for _, l := range p {
+		current, total = current+l.current, total+l.total
+	}
+	return current, total
 }
 
 // pullError is an error the daemon reported in a pull's messages, with its kind (errdefs).

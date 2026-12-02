@@ -207,14 +207,8 @@ func (s *Store) readYAML(name string, v any) error {
 func (s *Store) list(dir string) ([]string, error) {
 	seen := map[string]bool{}
 	if s.tx == nil || !s.tx.gone(dir) {
-		entries, err := os.ReadDir(s.path(dir))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := s.listDisk(dir, seen); err != nil {
 			return nil, err
-		}
-		for _, e := range entries {
-			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-				seen[e.Name()] = true
-			}
 		}
 	}
 	if s.tx != nil {
@@ -232,6 +226,20 @@ func (s *Store) list(dir string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// listDisk marks in seen the files of dir on disk, leaving hidden ones out; a missing dir has none.
+func (s *Store) listDisk(dir string, seen map[string]bool) error {
+	entries, err := os.ReadDir(s.path(dir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			seen[e.Name()] = true
+		}
+	}
+	return nil
 }
 
 func encode(v any) ([]byte, error) {

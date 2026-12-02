@@ -151,16 +151,29 @@ func operations(t *testing.T, s ports.StateStore) {
 	ctx := context.Background()
 	opts := release.Options{DeleteVolumes: true, Strategy: "replace", Timeout: 90 * time.Second, KeepHistory: true}
 	op := release.Operation{Release: "web", Type: "install", Revision: 1, PID: 42, Hostname: "h", Actor: "alice", Options: opts, StartedAt: time.Now()}
+	id := beginOperation(ctx, t, s, op)
+	running := takeOverOperation(ctx, t, s, op, id)
+	finishOperation(ctx, t, s, running)
+}
+
+// beginOperation begins op on release web and checks what the store records of it.
+func beginOperation(ctx context.Context, t *testing.T, s ports.StateStore, op release.Operation) int64 {
+	t.Helper()
 	id, err := s.BeginOperation(ctx, op, nil)
 	must(t, err)
 	must(t, s.SaveOperationSteps(ctx, "web", id, []release.Step{{Kind: "Workload", Name: "redis", Action: "create", Status: "done"}}))
-
 	running, err := s.RunningOperation(ctx, "web")
 	must(t, err)
-	if running.ID != id || running.PID != 42 || running.Actor != "alice" || running.Options != opts || len(running.Steps) != 1 {
+	if running.ID != id || running.PID != 42 || running.Actor != "alice" || running.Options != op.Options || len(running.Steps) != 1 {
 		t.Fatalf("running: %+v", running)
 	}
+	return id
+}
 
+// takeOverOperation begins op again while operation id runs: refused unless the running one is
+// accepted, which marks it aborted. It returns the new running operation.
+func takeOverOperation(ctx context.Context, t *testing.T, s ports.StateStore, op release.Operation, id int64) release.Operation {
+	t.Helper()
 	locked := errors.New("locked")
 	if _, err := s.BeginOperation(ctx, op, func(*release.Operation) error { return locked }); !errors.Is(err, locked) {
 		t.Fatalf("second begin: %v", err)
@@ -171,7 +184,7 @@ func operations(t *testing.T, s ports.StateStore) {
 	if id2 <= id {
 		t.Fatalf("ids must grow: %d then %d", id, id2)
 	}
-	running, err = s.RunningOperation(ctx, "web")
+	running, err := s.RunningOperation(ctx, "web")
 	must(t, err)
 	if running.ID != id2 {
 		t.Fatalf("running after force: %+v", running)
@@ -186,7 +199,12 @@ func operations(t *testing.T, s ports.StateStore) {
 	if len(ops) != 2 || ops[1].Status != release.OperationAborted {
 		t.Fatalf("aborted: %+v", ops)
 	}
+	return running
+}
 
+// finishOperation finishes running as failed; operations outlive their release, like an audit log.
+func finishOperation(ctx context.Context, t *testing.T, s ports.StateStore, running release.Operation) {
+	t.Helper()
 	running.Status, running.Error = release.OperationFailed, "boom"
 	must(t, s.FinishOperation(ctx, running))
 	if _, err := s.RunningOperation(ctx, "web"); !errors.Is(err, ports.ErrNotFound) {
@@ -195,11 +213,10 @@ func operations(t *testing.T, s ports.StateStore) {
 	if all, err := s.RunningOperations(ctx); err != nil || len(all) != 0 {
 		t.Fatalf("running operations after finish: %+v %v", all, err)
 	}
-	ops, _ = s.ListOperations(ctx, "web", 0, 10)
+	ops, _ := s.ListOperations(ctx, "web", 0, 10)
 	if ops[0].Status != release.OperationFailed || ops[0].Error != "boom" || ops[0].FinishedAt.IsZero() {
 		t.Fatalf("finished: %+v", ops[0])
 	}
-	// Operations outlive their release, like an audit log.
 	must(t, s.SaveRelease(ctx, release.Release{Name: "web"}))
 	must(t, s.DeleteRelease(ctx, "web"))
 	if ops, _ := s.ListOperations(ctx, "web", 0, 10); len(ops) != 2 {

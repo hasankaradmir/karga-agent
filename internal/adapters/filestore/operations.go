@@ -187,39 +187,14 @@ func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunnin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch running, err := s.running(op.Release); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return 0, err
-	case onRunning == nil:
-		return 0, fmt.Errorf("release %s has a running %s operation (id %d)", op.Release, running.Type, running.ID)
-	default:
-		if err := onRunning(&running); err != nil {
-			return 0, err
-		}
-		if running.Status == release.OperationRunning {
-			return 0, fmt.Errorf("release %s: operation %d left running", op.Release, running.ID)
-		}
-		running.FinishedAt = time.Now()
-		if err := s.writeOp(running); err != nil {
-			return 0, err
-		}
-	}
-	var next struct {
-		ID int64 `yaml:"id"`
-	}
-	if err := s.readYAML("next-operation.yaml", &next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := s.settleRunning(op.Release, onRunning); err != nil {
 		return 0, err
 	}
-	if next.ID == 0 {
-		next.ID = 1
-	}
-	op.ID, op.Status = next.ID, release.OperationRunning
-	next.ID++
-	data, err := encode(next)
+	id, data, err := s.nextID()
 	if err != nil {
 		return 0, err
 	}
+	op.ID, op.Status = id, release.OperationRunning
 	// The counter goes first (a crash only skips an id), then the marker (a crash leaves it naming
 	// nothing), then the operation.
 	if err := s.commit("next-operation.yaml", data); err != nil {
@@ -235,6 +210,45 @@ func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunnin
 		return 0, err
 	}
 	return op.ID, s.prune(op.Release)
+}
+
+// settleRunning ends the operation still marked running on release rel through onRunning; without
+// onRunning one is an error, and so is one onRunning leaves running.
+func (s *Store) settleRunning(rel string, onRunning func(*release.Operation) error) error {
+	running, err := s.running(rel)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case onRunning == nil:
+		return fmt.Errorf("release %s has a running %s operation (id %d)", rel, running.Type, running.ID)
+	}
+	if err := onRunning(&running); err != nil {
+		return err
+	}
+	if running.Status == release.OperationRunning {
+		return fmt.Errorf("release %s: operation %d left running", rel, running.ID)
+	}
+	running.FinishedAt = time.Now()
+	return s.writeOp(running)
+}
+
+// nextID is the id the next operation gets, and the counter to commit for the one after it.
+func (s *Store) nextID() (int64, []byte, error) {
+	var next struct {
+		ID int64 `yaml:"id"`
+	}
+	if err := s.readYAML("next-operation.yaml", &next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 0, nil, err
+	}
+	if next.ID == 0 {
+		next.ID = 1
+	}
+	id := next.ID
+	next.ID++
+	data, err := encode(next)
+	return id, data, err
 }
 
 // prune removes rel's oldest operations beyond keepOperations.

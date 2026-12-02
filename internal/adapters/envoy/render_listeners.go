@@ -199,38 +199,47 @@ func httpListener(l HTTPListener, logs []*accesslogv3.AccessLog) (*listenerv3.Li
 		}},
 	}
 	for _, host := range slices.Sorted(maps.Keys(l.Certs)) {
-		var routes []HTTPRoute
-		for _, r := range l.Routes {
-			if r.Host == host {
-				routes = append(routes, r)
-			}
-		}
-		cert := l.Certs[host]
-		tlsCtx, err := pack(&tlsv3.DownstreamTlsContext{CommonTlsContext: &tlsv3.CommonTlsContext{
-			TlsParams: &tlsv3.TlsParameters{TlsMinimumProtocolVersion: tlsv3.TlsParameters_TLSv1_2},
-			TlsCertificates: []*tlsv3.TlsCertificate{{
-				CertificateChain: &corev3.DataSource{Specifier: &corev3.DataSource_Filename{Filename: cert.Chain}},
-				PrivateKey:       &corev3.DataSource{Specifier: &corev3.DataSource_Filename{Filename: cert.Key}},
-			}},
-		}})
+		chain, err := tlsChain(name, host, l, filters, logs)
 		if err != nil {
 			return nil, err
 		}
-		manager, err := pack(hcm(name, filters, l.Limits.IdleTimeout, virtualHosts(routes, l.Limits.Timeout), logs))
-		if err != nil {
-			return nil, err
-		}
-		lis.FilterChains = append(lis.FilterChains, &listenerv3.FilterChain{
-			FilterChainMatch: &listenerv3.FilterChainMatch{ServerNames: []string{host}},
-			TransportSocket: &corev3.TransportSocket{
-				Name: "envoy.transport_sockets.tls", ConfigType: &corev3.TransportSocket_TypedConfig{TypedConfig: tlsCtx},
-			},
-			Filters: []*listenerv3.Filter{{
-				Name: "envoy.filters.network.http_connection_manager", ConfigType: &listenerv3.Filter_TypedConfig{TypedConfig: manager},
-			}},
-		})
+		lis.FilterChains = append(lis.FilterChains, chain)
 	}
 	return lis, nil
+}
+
+// tlsChain is the filter chain of https listener l for host: its certificate, then its routes.
+func tlsChain(name, host string, l HTTPListener, filters []*hcmv3.HttpFilter, logs []*accesslogv3.AccessLog) (*listenerv3.FilterChain, error) {
+	var routes []HTTPRoute
+	for _, r := range l.Routes {
+		if r.Host == host {
+			routes = append(routes, r)
+		}
+	}
+	cert := l.Certs[host]
+	tlsCtx, err := pack(&tlsv3.DownstreamTlsContext{CommonTlsContext: &tlsv3.CommonTlsContext{
+		TlsParams: &tlsv3.TlsParameters{TlsMinimumProtocolVersion: tlsv3.TlsParameters_TLSv1_2},
+		TlsCertificates: []*tlsv3.TlsCertificate{{
+			CertificateChain: &corev3.DataSource{Specifier: &corev3.DataSource_Filename{Filename: cert.Chain}},
+			PrivateKey:       &corev3.DataSource{Specifier: &corev3.DataSource_Filename{Filename: cert.Key}},
+		}},
+	}})
+	if err != nil {
+		return nil, err
+	}
+	manager, err := pack(hcm(name, filters, l.Limits.IdleTimeout, virtualHosts(routes, l.Limits.Timeout), logs))
+	if err != nil {
+		return nil, err
+	}
+	return &listenerv3.FilterChain{
+		FilterChainMatch: &listenerv3.FilterChainMatch{ServerNames: []string{host}},
+		TransportSocket: &corev3.TransportSocket{
+			Name: "envoy.transport_sockets.tls", ConfigType: &corev3.TransportSocket_TypedConfig{TypedConfig: tlsCtx},
+		},
+		Filters: []*listenerv3.Filter{{
+			Name: "envoy.filters.network.http_connection_manager", ConfigType: &listenerv3.Filter_TypedConfig{TypedConfig: manager},
+		}},
+	}, nil
 }
 
 // redirectHost answers every plain request for host with a redirect to HTTPS.
@@ -258,49 +267,57 @@ func virtualHosts(routes []HTTPRoute, timeout time.Duration) []*routev3.VirtualH
 	var out []*routev3.VirtualHost
 	for _, h := range slices.Sorted(maps.Keys(byHost)) {
 		rs := byHost[h]
-		slices.SortFunc(rs, func(a, b HTTPRoute) int {
-			ap, bp := matchPath(a), matchPath(b)
-			switch {
-			case a.Exact != b.Exact:
-				if a.Exact {
-					return -1
-				}
-				return 1
-			case len(ap) != len(bp):
-				return len(bp) - len(ap)
-			}
-			return strings.Compare(a.Path, b.Path)
-		})
+		slices.SortFunc(rs, routeOrder)
 		vh := &routev3.VirtualHost{Name: h, Domains: []string{h, h + ":*"}}
 		for _, r := range rs {
-			action := &routev3.RouteAction{
-				ClusterSpecifier: &routev3.RouteAction_Cluster{Cluster: r.Cluster},
-				// Only connect failures are retried: the request has not reached a backend yet.
-				RetryPolicy: &routev3.RetryPolicy{RetryOn: "connect-failure", NumRetries: wrapperspb.UInt32(2)},
-				// No overall deadline unless the listener sets one (Envoy's default is 15s):
-				// uploads, reports, server-sent events and long polls run until done; the idle
-				// timeout ends idle ones.
-				Timeout: durationpb.New(timeout),
-			}
-			route := &routev3.Route{Match: pathMatch(r), Action: &routev3.Route_Route{Route: action}}
-			if prefix := strings.TrimSuffix(matchPath(r), "/"); !r.Exact && r.To != "" {
-				// prefix_rewrite would turn /x/y into //y with a by-segment match.
-				action.RegexRewrite = &matcherv3.RegexMatchAndSubstitute{
-					Pattern:      &matcherv3.RegexMatcher{Regex: "^" + regexp.QuoteMeta(prefix) + "/?(.*)"},
-					Substitution: strings.TrimSuffix(r.To, "/") + "/\\1",
-				}
-				if prefix != "" {
-					route.RequestHeadersToAdd = []*corev3.HeaderValueOption{{
-						Header:       &corev3.HeaderValue{Key: "x-forwarded-prefix", Value: prefix},
-						AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-					}}
-				}
-			}
-			vh.Routes = append(vh.Routes, route)
+			vh.Routes = append(vh.Routes, httpRoute(r, timeout))
 		}
 		out = append(out, vh)
 	}
 	return out
+}
+
+// routeOrder orders a host's routes as Envoy tries them: exact paths first, then longer prefixes.
+func routeOrder(a, b HTTPRoute) int {
+	ap, bp := matchPath(a), matchPath(b)
+	switch {
+	case a.Exact != b.Exact:
+		if a.Exact {
+			return -1
+		}
+		return 1
+	case len(ap) != len(bp):
+		return len(bp) - len(ap)
+	}
+	return strings.Compare(a.Path, b.Path)
+}
+
+// httpRoute is route r to its cluster, rewritten to its to when it has one.
+func httpRoute(r HTTPRoute, timeout time.Duration) *routev3.Route {
+	action := &routev3.RouteAction{
+		ClusterSpecifier: &routev3.RouteAction_Cluster{Cluster: r.Cluster},
+		// Only connect failures are retried: the request has not reached a backend yet.
+		RetryPolicy: &routev3.RetryPolicy{RetryOn: "connect-failure", NumRetries: wrapperspb.UInt32(2)},
+		// No overall deadline unless the listener sets one (Envoy's default is 15s):
+		// uploads, reports, server-sent events and long polls run until done; the idle
+		// timeout ends idle ones.
+		Timeout: durationpb.New(timeout),
+	}
+	route := &routev3.Route{Match: pathMatch(r), Action: &routev3.Route_Route{Route: action}}
+	if prefix := strings.TrimSuffix(matchPath(r), "/"); !r.Exact && r.To != "" {
+		// prefix_rewrite would turn /x/y into //y with a by-segment match.
+		action.RegexRewrite = &matcherv3.RegexMatchAndSubstitute{
+			Pattern:      &matcherv3.RegexMatcher{Regex: "^" + regexp.QuoteMeta(prefix) + "/?(.*)"},
+			Substitution: strings.TrimSuffix(r.To, "/") + "/\\1",
+		}
+		if prefix != "" {
+			route.RequestHeadersToAdd = []*corev3.HeaderValueOption{{
+				Header:       &corev3.HeaderValue{Key: "x-forwarded-prefix", Value: prefix},
+				AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+			}}
+		}
+	}
+	return route
 }
 
 // matchPath is a route's path as matched: a prefix without its trailing "/" ("/" stays).
