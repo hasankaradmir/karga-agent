@@ -159,19 +159,24 @@ karga-agent is layered (ADR-0020), each layer importing only those below it, whi
 `forbidigo` enforce:
 
 - **Domain** (`internal/domain`): the model and its rules in plain Go over `karga-sdk/resource`
-  (the shared language): releases and their lifecycle, the plan, the gateway settings, what a
-  volume operation stops. No ports, no use cases, no files.
+  (the shared language): releases and their lifecycle, what a repair recreates
+  (`release.MissingRepairs`), the plan, the gateway settings and who may claim a listener, route or
+  certificate (`gateway.Claims`), the address pools (`addressing`), the health check rules
+  (`health`), the files a Config or Secret gives (`materials`), what a volume operation stops. No
+  ports, no use cases, no files.
 - **Application** (`internal/application`): the use cases. They orchestrate the domain and reach
-  the container runtime, the state, the proxies, the host's network and every file only through
+  the container runtime, the state, the proxies, network probes and port tests, and every file only through
   `ports` (`Runtime`, `StateStore`, `ProxyControl`, `NetProbe` and the file ports); the application
   has no `KARGA_HOME` path and calls no file function.
-- **Adapters** (`internal/adapters`): the ports' implementations (Docker, the file store, Envoy, the
-  host network, `homefs`) and the driving one, `socketapi`, the only package that knows the API.
+- **Adapters** (`internal/adapters`): the ports' implementations (Docker, the file store, Envoy,
+  network probes (`netprobe`), `homefs`) and the driving one, `socketapi`, the only package that
+  knows the API.
 - **Composition root** (`internal/bootstrap`, `cmd`): picks the adapters and passes them down; no
   package holds mutable state of its own.
 
 Every runtime adapter passes the same contract suite (`internal/ports/runtimetest`); the fake runtime
-used by unit tests (`internal/testing/fakeruntime`) passes it too.
+used by unit tests (`internal/testing/fakeruntime`) passes it too. The state store (`filestore`)
+passes its own (`internal/ports/storetest`).
 
 ## 3. Packages
 

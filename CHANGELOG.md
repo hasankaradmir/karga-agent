@@ -15,7 +15,7 @@ karga-agent before its first release: the per-host server of karga (D49).
 - **Repairs:** a reconciler keeps every release as declared (removed, stopped, unhealthy or
   hand-changed containers), with back-off, give-up and pause/resume. Each missing resource backs
   off on its own: a workload removed right after another was recreated is recreated at once.
-- **Networking:** nothing a package runs publishes a port; a release proxy per release and a host
+- **Networking:** nothing a package runs publishes a port; a release proxy per release and a
   gateway (Envoy) whose listeners are set by gateway documents with history and rollback.
   Release networks get a `/24` of `--release-subnets` (default `10.214.0.0/16`), which packages
   read as `.Host.ReleaseSubnets` to trust their release proxy (D51).
@@ -27,19 +27,14 @@ karga-agent before its first release: the per-host server of karga (D49).
   with the same karga-sdk.
 - **Install:** `make dist` and `scripts/install.sh` (checksums, a `karga` system user, the
   `karga-agent` systemd unit).
-- **Code layout:** domain, application, ports and adapters (ADR-0020); the release service's use
-  cases hold only what they use; secret material is kept in one package
-  (`application/secrets`); repairs, recovery and the deploy steps they share have their own packages, and so does the
-  release proxy. What the proxies and probes need of the machine is `application/platform`; there is
-  no "host" in the code's names any more (`domain/gateway`, `adapters/netprobe`, `ports.NetProbe`).
-  The address pools' rules are pure functions in `domain/addressing`.
-  Progress events are one type in `application/progress`, shared by deployments and volumes.
-  The health check rules are `domain/health`; waiting for and checking workloads is
-  `application/readiness`, which status and repairs use without the deployment executor.
-  The edge network is `application/edge`; the gateway lock is `journal.LockGateway`.
-  Who may claim a gateway listener, route or certificate is a domain rule (`gateway.Claims`).
-  Volume backups and restores are separate use cases (`application/backups`, `application/restores`),
-  sharing `application/mounting`.
-  `golangci-lint` keeps functions small: cognitive complexity 15, nesting 6, 60 lines or 40 statements.
-  Which files a Config or Secret gives is `domain/materials`; writing and reading them is
-  `application/materials`, and the file adapter no longer knows resource kinds.
+- **Code layout:** domain, application, ports and adapters (ADR-0020). The domain holds the rules:
+  releases and repairs (`release.MissingRepairs`), the plan, the gateway settings and listener
+  claims (`gateway.Claims`), the address pools (`addressing`), health checks (`health`) and the
+  files a Config or Secret gives (`materials`). Each use case has its own package: deploy steps,
+  repairs, recovery, volume backups and restores (sharing `mounting`), secret material
+  (`secrets`), Config and Secret files (`materials`), readiness, progress events, the release proxy,
+  the edge network and the gateway; the executor keeps the order of a deployment apart from its
+  routing steps. What the proxies and probes need of the machine is `application/platform`; no
+  name in the code says "host" (`domain/gateway`, `adapters/netprobe`, `ports.NetProbe`), and the
+  file adapter knows no resource kind. `golangci-lint` keeps functions small: cognitive complexity
+  15, nesting 6, 60 lines or 40 statements.

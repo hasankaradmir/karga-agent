@@ -263,7 +263,7 @@ make test-linux         # integration and e2e tests in a Linux VM (OrbStack or L
 
 `make scenario` drives the built binaries through what a user does: a replace upgrade, a volume
 backup, restore and undo-restore, repairs, a rollback, karga-agent killed mid-upgrade and its resume,
-the host gateway, gateway documents and uninstalls, and leaves nothing behind. Run it before a
+the gateway, gateway documents and uninstalls, and leaves nothing behind. Run it before a
 merge that changes behavior; from macOS, `make test-linux TARGETS=scenario`.
 
 The e2e tests drive the karga CLI: `KARGA_CLI` names a binary, otherwise it is built from
