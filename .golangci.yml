@@ -10,18 +10,18 @@ linters:
     - exhaustive
     - depguard
     - forbidigo
-    # Complexity stays where tour 15 left it: a function above these is split, not excused.
+    # Complexity stays where tour 16 left it: a function above these is split, not excused.
     - gocognit
     - nestif
     - funlen
   settings:
     gocognit:
-      min-complexity: 20
+      min-complexity: 15
     nestif:
       min-complexity: 6
     funlen:
-      lines: 70
-      statements: 45
+      lines: 60
+      statements: 40
     exhaustive:
       default-signifies-exhaustive: true # a default is a decision, not a gap
     # The application touches no file itself (exclusions below keep this to internal/application).

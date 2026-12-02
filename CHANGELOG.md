@@ -40,6 +40,6 @@ karga-agent before its first release: the per-host server of karga (D49).
   Who may claim a gateway listener, route or certificate is a domain rule (`gateway.Claims`).
   Volume backups and restores are separate use cases (`application/backups`, `application/restores`),
   sharing `application/mounting`.
-  `golangci-lint` keeps functions small: cognitive complexity 20, nesting 6, 70 lines or 45 statements.
+  `golangci-lint` keeps functions small: cognitive complexity 15, nesting 6, 60 lines or 40 statements.
   Which files a Config or Secret gives is `domain/materials`; writing and reading them is
   `application/materials`, and the file adapter no longer knows resource kinds.
