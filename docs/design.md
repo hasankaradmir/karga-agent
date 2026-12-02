@@ -99,6 +99,9 @@ internal/application/restores   volume restores, restore points and undo, finish
 internal/application/mounting   what both share: the workloads mounting a volume, stopping and
                                 starting them in dependsOn order
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
+internal/application/materials  a revision's Config and Secret files: written for mounting (the
+                                redactor learns the values first), envFrom values, restored for a
+                                recreated volume (materials.Materializer)
 internal/application/readiness  whether workloads are ready and healthy: the deployment's wait, the
                                 one-off check status and repairs make (readiness.Checker)
 internal/application/progress   the live progress events of a deployment or a volume operation
@@ -123,6 +126,8 @@ internal/domain/gateway         the gateway settings: document, validation, list
                                 listener, host and path or certificate (Claims), protocol fit
 internal/domain/addressing      the address pools' rules: edge and release subnets, the free /24, the
                                 pair of edge addresses a release proxy gets (PickPair)
+internal/domain/materials       which files a resource gives its containers to mount (DirsOf: a
+                                Config's files, a Secret's values, in configs/ and secrets/)
 internal/domain/health          the rules of karga's tcp/http health checks: interval, start period,
                                 retries, when failures make a workload unhealthy (health.Tracker)
 internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid;

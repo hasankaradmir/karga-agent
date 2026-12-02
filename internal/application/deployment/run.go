@@ -78,7 +78,7 @@ func (r *run) prepare(ctx context.Context) error {
 	if err := r.e.preflightLocked(ctx, r.rt, info, r.req); err != nil {
 		return err
 	}
-	if r.paths, err = r.e.Materialize(r.req.Release, r.req.Revision, r.req.Resources); err != nil {
+	if r.paths, err = r.e.materials.Materialize(r.req.Release, r.req.Revision, r.req.Resources); err != nil {
 		return err
 	}
 	r.svcs = releaseproxy.ServicesOf(r.req.Resources)

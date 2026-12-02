@@ -15,6 +15,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/materials"
 	"github.com/hasankaradmir/karga-agent/internal/application/mounting"
 	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/domain/mounts"
@@ -33,19 +34,22 @@ type Deps struct {
 	Journal *journal.Journal
 	Runtime ports.Runtime
 	Env     *deployment.Env
-	Volumes *mounting.Volumes
-	Files   ports.VolumeFiles
-	Secrets Secrets
+	// Materials writes a revision's Config and Secret files again for a volume recreated.
+	Materials *materials.Materializer
+	Volumes   *mounting.Volumes
+	Files     ports.VolumeFiles
+	Secrets   Secrets
 }
 
 // Service writes backups into volumes.
 type Service struct {
-	journal *journal.Journal
-	runtime ports.Runtime
-	env     *deployment.Env
-	volumes *mounting.Volumes
-	files   ports.VolumeFiles
-	secrets Secrets
+	journal   *journal.Journal
+	runtime   ports.Runtime
+	env       *deployment.Env
+	materials *materials.Materializer
+	volumes   *mounting.Volumes
+	files     ports.VolumeFiles
+	secrets   Secrets
 	// FreeSpace is how many bytes can still be written where restore points are kept (the files';
 	// tests replace it).
 	FreeSpace func() (uint64, error)
@@ -53,7 +57,7 @@ type Service struct {
 
 // New returns the restore service of d.
 func New(d Deps) *Service {
-	return &Service{journal: d.Journal, runtime: d.Runtime, env: d.Env, volumes: d.Volumes, files: d.Files, secrets: d.Secrets,
+	return &Service{journal: d.Journal, runtime: d.Runtime, env: d.Env, materials: d.Materials, volumes: d.Volumes, files: d.Files, secrets: d.Secrets,
 		FreeSpace: d.Files.FreeSpace}
 }
 

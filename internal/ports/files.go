@@ -5,9 +5,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/hasankaradmir/karga-sdk/resource"
-
 	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/materials"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 )
 
@@ -24,11 +23,11 @@ type KeyStore interface {
 // ReleaseFiles are a release's files on the host: each revision's Config and Secret files, which its
 // workloads bind mount, and the release proxy's directory.
 type ReleaseFiles interface {
-	// Materialize writes the Configs and Secrets of rs for revision of rel and returns the directory
-	// of each, for bind mounting. Directories are updated in place, never removed and recreated:
-	// running containers keep the directory they mounted. Changed files are replaced atomically;
-	// files and resources rs no longer has are removed.
-	Materialize(rel string, revision int, rs []resource.Resource) (map[planning.Key]string, error)
+	// Materialize writes dirs (materials.DirsOf: a revision's Config and Secret files) for revision
+	// of rel and returns the directory of each resource, for bind mounting. Directories are updated
+	// in place, never removed and recreated: running containers keep the directory they mounted.
+	// Changed files are replaced atomically; files and resources dirs no longer has are removed.
+	Materialize(rel string, revision int, dirs []materials.Dir) (map[planning.Key]string, error)
 	// ReadMounted reads file name of a directory Materialize returned.
 	ReadMounted(dir, name string) ([]byte, error)
 	// SecretValue reads key of Secret secret as revision of rel materialized it (ErrNotFound: gone,

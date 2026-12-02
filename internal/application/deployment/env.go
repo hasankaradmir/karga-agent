@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/materials"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
@@ -19,7 +20,6 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/domain/addressing"
-	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -33,6 +33,7 @@ type Env struct {
 	files       ports.Files
 	allowedCaps []string
 	ready       *readiness.Checker
+	materials   *materials.Materializer
 	every       time.Duration
 	log         *slog.Logger
 }
@@ -69,7 +70,7 @@ func NewEnv(platform *platform.Platform, c EnvConfig) *Env {
 	}
 	poll, every := or(c.PollInterval, 500*time.Millisecond), or(c.WaitEvery, 2*time.Second)
 	return &Env{platform: platform, secrets: c.Secrets, proxies: releaseproxy.New(platform, c.Files), files: c.Files, allowedCaps: c.AllowedCaps,
-		ready: readiness.New(platform, poll, every), every: every, log: c.Log}
+		ready: readiness.New(platform, poll, every), materials: materials.New(c.Files.Releases, c.Secrets), every: every, log: c.Log}
 }
 
 // gateway is the gateway, logging to the environment's log.
@@ -92,12 +93,8 @@ func or(d, def time.Duration) time.Duration {
 	return def
 }
 
-// Materialize writes rs's Configs and Secrets for revision of rel (ports.ReleaseFiles), after giving
-// every secret value to the log redactor.
-func (e *Env) Materialize(rel string, revision int, rs []resource.Resource) (map[planning.Key]string, error) {
-	e.secrets.Register(rs)
-	return e.files.Releases.Materialize(rel, revision, rs)
-}
+// Materials writes and reads the Config and Secret files of the deployments.
+func (e *Env) Materials() *materials.Materializer { return e.materials }
 
 // Files are the files deployments keep.
 func (e *Env) Files() ports.Files { return e.files }

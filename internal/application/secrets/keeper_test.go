@@ -10,6 +10,7 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/domain/materials"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 )
 
@@ -38,7 +39,7 @@ func TestEncodeManifestHidesSecretValues(t *testing.T) {
 func TestRestoreAndRegister(t *testing.T) {
 	home := t.TempDir()
 	files := homefs.Files(home).Releases
-	if _, err := files.Materialize("app", 1, []resource.Resource{secret("db", "hunter2")}); err != nil {
+	if _, err := files.Materialize("app", 1, materials.DirsOf([]resource.Resource{secret("db", "hunter2")})); err != nil {
 		t.Fatal(err)
 	}
 	store, err := filestore.Open(home)

@@ -2,7 +2,6 @@ package deployment
 
 import (
 	"fmt"
-	"maps"
 	"strconv"
 	"time"
 
@@ -29,7 +28,7 @@ func (e *Env) workloadRequest(rel, name, container string, s *resource.WorkloadS
 	}
 	if len(s.EnvironmentFrom) > 0 {
 		var err error
-		if wr.Env, err = e.secretEnv(s, paths); err != nil {
+		if wr.Env, err = e.materials.SecretEnv(s, paths); err != nil {
 			return wr, err
 		}
 	}
@@ -46,28 +45,6 @@ func (e *Env) workloadRequest(rel, name, container string, s *resource.WorkloadS
 	applySecurity(&wr, s.Security)
 	applyLimits(&wr, s)
 	return wr, nil
-}
-
-// secretEnv is s's environment with the values environmentFrom takes from Secrets. The values come
-// from the Secret's materialized files: the stored manifest holds only the reference, and
-// Materialize has registered them with the log redactor. On an error it returns what it has.
-func (e *Env) secretEnv(s *resource.WorkloadSpec, paths map[planning.Key]string) (map[string]string, error) {
-	env := maps.Clone(s.Environment)
-	if env == nil {
-		env = map[string]string{}
-	}
-	for _, ef := range s.EnvironmentFrom {
-		dir, ok := paths[planning.Key{Kind: resource.KindSecret, Name: ef.Secret}]
-		if !ok {
-			return env, fmt.Errorf("environmentFrom %s: Secret %q was not materialized", ef.Name, ef.Secret)
-		}
-		v, err := e.files.Releases.ReadMounted(dir, ef.Key)
-		if err != nil {
-			return env, fmt.Errorf("environmentFrom %s: %w", ef.Name, err)
-		}
-		env[ef.Name] = string(v)
-	}
-	return env, nil
 }
 
 // mountsOf are s's mounts: volumes by their runtime name, Configs and Secrets from their

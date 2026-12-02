@@ -25,7 +25,7 @@ func TestEnvironmentFromSecret(t *testing.T) {
 	specs := func(password string) (map[planning.Key]string, string, string) {
 		t.Helper()
 		rs := []resource.Resource{secretRes("db", map[string]string{"password": password}), w}
-		paths, err := env.Materialize("web", 1, rs)
+		paths, err := env.Materials().Materialize("web", 1, rs)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -150,7 +150,7 @@ func New(deps Deps) (*Service, error) {
 	lifecycle := &Lifecycle{journal: j, planner: plans, deployer: deploys, revisions: history, secrets: keeper}
 	mounted := mounting.New(deps.Store, deps.Runtime, env)
 	volumeBackups := backups.New(backups.Deps{Journal: j, Runtime: deps.Runtime, Volumes: mounted, Files: deps.Files.Volumes})
-	volumeRestores := restores.New(restores.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Volumes: mounted, Files: deps.Files.Volumes, Secrets: keeper})
+	volumeRestores := restores.New(restores.Deps{Journal: j, Runtime: deps.Runtime, Env: env, Materials: env.Materials(), Volumes: mounted, Files: deps.Files.Volumes, Secrets: keeper})
 	return &Service{
 		Lifecycle: lifecycle,
 		Repairs: repairs.New(repairs.Deps{Journal: j, Planner: plans, Revisions: history, Secrets: keeper, History: repairHistory,

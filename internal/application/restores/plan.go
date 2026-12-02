@@ -120,8 +120,5 @@ func (s *Service) revisionFiles(ctx context.Context, rel string, revision int) (
 	if err != nil {
 		return nil, err
 	}
-	if err := s.secrets.RestoreSecrets(rel, revision, rs); err != nil {
-		return nil, err
-	}
-	return s.env.Materialize(rel, revision, rs)
+	return s.materials.Restore(rel, revision, rs, s.secrets.RestoreSecrets)
 }

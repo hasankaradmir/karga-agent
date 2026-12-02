@@ -187,6 +187,14 @@ linters:
               desc: the gateway and the release proxies use the edge network, not the other way
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/releaseproxy
               desc: the gateway and the release proxies use the edge network, not the other way
+        # A revision's Config and Secret files serve the executor, restores and status; they know none.
+        materials:
+          files:
+            - "**/internal/application/materials/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/
+              desc: the materializer depends on no other application package
         # The volume services sit beside the release service, which builds them: they must not reach
         # back into it (an import cycle, and the core the split was for).
         volumes:
