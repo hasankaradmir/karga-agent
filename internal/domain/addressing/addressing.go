@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"slices"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
@@ -43,34 +44,35 @@ func FreeReleaseSubnet(pool string, taken []netip.Prefix) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("release subnets %q: %w", pool, err)
 	}
-	for a := p.Masked().Addr(); p.Contains(a); {
-		next := netip.PrefixFrom(a, 24)
-		free := true
-		for _, t := range taken {
-			if t.Overlaps(next) {
-				free = false
-				break
-			}
-		}
-		if free {
+	for a, ok := p.Masked().Addr(), true; ok && p.Contains(a); a, ok = next24(a) {
+		if next := netip.PrefixFrom(a, 24); !overlapsAny(next, taken) {
 			return next.String(), nil
 		}
-		b := a.As4()
-		if b[2] == 255 { // the next /24 is in the next /16
-			if b[1] == 255 {
-				if b[0] == 255 {
-					break
-				}
-				b[0]++
-			}
-			b[1]++
-			b[2] = 0
-		} else {
-			b[2]++
-		}
-		a = netip.AddrFrom4(b)
 	}
 	return "", fmt.Errorf("no free /24 left in the release subnets %s: remove unused networks, or give karga-agent a larger --release-subnets", pool)
+}
+
+// overlapsAny reports whether a prefix of taken overlaps p.
+func overlapsAny(p netip.Prefix, taken []netip.Prefix) bool {
+	return slices.ContainsFunc(taken, func(t netip.Prefix) bool { return t.Overlaps(p) })
+}
+
+// next24 is the first address of the /24 after a's; false past the last of the IPv4 space.
+func next24(a netip.Addr) (netip.Addr, bool) {
+	b := a.As4()
+	switch {
+	case b[2] < 255:
+		b[2]++
+	case b[1] < 255: // the next /24 is in the next /16
+		b[1]++
+		b[2] = 0
+	case b[0] < 255:
+		b[0]++
+		b[1], b[2] = 0, 0
+	default:
+		return a, false
+	}
+	return netip.AddrFrom4(b), true
 }
 
 // ValidateEdgeSubnet checks an edge network range: IPv4, from /16 to /28.

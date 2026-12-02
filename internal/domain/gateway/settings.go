@@ -48,30 +48,38 @@ func Validate(s Settings) error {
 	}
 	names, portsUsed := map[string]bool{}, map[int]string{}
 	for _, l := range s.Listeners {
-		switch {
-		case !resource.IsDNSLabel(l.Name):
-			errs = append(errs, fmt.Errorf("listener %q: the name must be a DNS label", l.Name))
-		case names[l.Name]:
-			errs = append(errs, fmt.Errorf("listener %q is defined twice", l.Name))
-		}
-		names[l.Name] = true
-		if l.Port < 1 || l.Port > 65535 {
-			errs = append(errs, fmt.Errorf("listener %q: port %d out of range 1-65535", l.Name, l.Port))
-		} else if other, dup := portsUsed[l.Port]; dup {
-			errs = append(errs, fmt.Errorf("listener %q: port %d is used by listener %q", l.Name, l.Port, other))
-		}
-		portsUsed[l.Port] = l.Name
-		if l.Protocol != ProtocolTCP && l.Protocol != ProtocolHTTP && l.Protocol != ProtocolHTTPS {
-			errs = append(errs, fmt.Errorf("listener %q: protocol %q must be tcp, http or https", l.Name, l.Protocol))
-		}
-		if _, err := l.Limits(); err != nil {
-			errs = append(errs, fmt.Errorf("listener %q: %w", l.Name, err))
-		}
+		errs = append(errs, listenerErrs(l, names, portsUsed)...)
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%w: %w", fault.ErrInvalid, errors.Join(errs...))
 	}
 	return nil
+}
+
+// listenerErrs checks listener l: its name and port, unique among the listeners seen so far (names,
+// portsUsed, which it adds to), its protocol and its limits.
+func listenerErrs(l Listener, names map[string]bool, portsUsed map[int]string) []error {
+	var errs []error
+	switch {
+	case !resource.IsDNSLabel(l.Name):
+		errs = append(errs, fmt.Errorf("listener %q: the name must be a DNS label", l.Name))
+	case names[l.Name]:
+		errs = append(errs, fmt.Errorf("listener %q is defined twice", l.Name))
+	}
+	names[l.Name] = true
+	if l.Port < 1 || l.Port > 65535 {
+		errs = append(errs, fmt.Errorf("listener %q: port %d out of range 1-65535", l.Name, l.Port))
+	} else if other, dup := portsUsed[l.Port]; dup {
+		errs = append(errs, fmt.Errorf("listener %q: port %d is used by listener %q", l.Name, l.Port, other))
+	}
+	portsUsed[l.Port] = l.Name
+	if l.Protocol != ProtocolTCP && l.Protocol != ProtocolHTTP && l.Protocol != ProtocolHTTPS {
+		errs = append(errs, fmt.Errorf("listener %q: protocol %q must be tcp, http or https", l.Name, l.Protocol))
+	}
+	if _, err := l.Limits(); err != nil {
+		errs = append(errs, fmt.Errorf("listener %q: %w", l.Name, err))
+	}
+	return errs
 }
 
 // DefaultListeners are the listeners a new host starts with.

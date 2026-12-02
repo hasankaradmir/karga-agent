@@ -26,34 +26,43 @@ func Changes(applied, edited Settings) []SettingsChange {
 		out = append(out, SettingsChange{Kind: "accessLog", Action: "change", Fields: []string{onOff(applied.AccessLog) + " -> " + onOff(edited.AccessLog)}})
 	}
 	for _, l := range applied.Listeners {
-		n, ok := ListenerOf(edited, l.Name)
-		if !ok {
-			out = append(out, SettingsChange{Kind: "listener", Name: l.Name, Action: "remove"})
-			continue
-		}
-		var fields []string
-		for _, f := range listenerFields {
-			if a, b := f.get(l), f.get(n); a != b {
-				fields = append(fields, fmt.Sprintf("%s: %s -> %s", f.name, dash(a), dash(b)))
-			}
-		}
-		if len(fields) > 0 {
-			out = append(out, SettingsChange{Kind: "listener", Name: l.Name, Action: "change", Fields: fields})
+		if c, changed := listenerChange(l, edited); changed {
+			out = append(out, c)
 		}
 	}
 	for _, n := range edited.Listeners {
-		if _, ok := ListenerOf(applied, n.Name); ok {
-			continue
+		if _, ok := ListenerOf(applied, n.Name); !ok {
+			out = append(out, SettingsChange{Kind: "listener", Name: n.Name, Action: "add", Fields: setFields(n)})
 		}
-		var fields []string
-		for _, f := range listenerFields {
-			if v := f.get(n); v != "" {
-				fields = append(fields, f.name+": "+v)
-			}
-		}
-		out = append(out, SettingsChange{Kind: "listener", Name: n.Name, Action: "add", Fields: fields})
 	}
 	return out
+}
+
+// listenerChange is what becomes of applied listener l in edited: removed, or the fields that
+// change; false when it stays as it is.
+func listenerChange(l Listener, edited Settings) (SettingsChange, bool) {
+	n, ok := ListenerOf(edited, l.Name)
+	if !ok {
+		return SettingsChange{Kind: "listener", Name: l.Name, Action: "remove"}, true
+	}
+	var fields []string
+	for _, f := range listenerFields {
+		if a, b := f.get(l), f.get(n); a != b {
+			fields = append(fields, fmt.Sprintf("%s: %s -> %s", f.name, dash(a), dash(b)))
+		}
+	}
+	return SettingsChange{Kind: "listener", Name: l.Name, Action: "change", Fields: fields}, len(fields) > 0
+}
+
+// setFields are the fields of a new listener n that are set.
+func setFields(n Listener) []string {
+	var fields []string
+	for _, f := range listenerFields {
+		if v := f.get(n); v != "" {
+			fields = append(fields, f.name+": "+v)
+		}
+	}
+	return fields
 }
 
 var listenerFields = []struct {

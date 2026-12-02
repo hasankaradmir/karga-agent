@@ -25,4 +25,11 @@ func TestWithDependents(t *testing.T) {
 	if got, _ := WithDependents(rs, []string{"web"}); !slices.Equal(got, []string{"web"}) {
 		t.Fatalf("nothing depends on web: %v", got)
 	}
+	if got, _ := WithDependents(append(rs, wl("lonely", "nosuch")), []string{"db", "cache"}); !slices.Equal(got, []string{"cache", "db", "app", "worker"}) {
+		t.Fatalf("two at once, a dependency on no Service: %v", got)
+	}
+	cycle := []resource.Resource{wl("a", "b"), wl("b", "a"), svc("a", "a"), svc("b", "b")}
+	if _, err := WithDependents(cycle, []string{"a"}); err == nil {
+		t.Fatal("a cycle: no error")
+	}
 }
