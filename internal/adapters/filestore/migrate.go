@@ -47,29 +47,40 @@ func operationsPerFile(s *Store) error {
 		if !ok || checkRelease(rel) != nil {
 			continue
 		}
-		ops, err := s.oldOperations(n)
-		if err != nil {
-			return err
-		}
-		for _, op := range ops {
-			if op.Status == release.OperationRunning {
-				data, err := encode(runningFile{ID: op.ID})
-				if err != nil {
-					return err
-				}
-				if err := s.commit(runningPath(rel), data); err != nil {
-					return err
-				}
-			}
-			if err := s.writeOp(op); err != nil {
-				return err
-			}
-		}
-		if err := s.commit("operations/"+n, nil); err != nil {
+		if err := s.migrateRelease(n, rel); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// migrateRelease writes each operation of release rel's old file (operations/file) to a file of its
+// own, marks the running one, and then removes the old file.
+func (s *Store) migrateRelease(file, rel string) error {
+	ops, err := s.oldOperations(file)
+	if err != nil {
+		return err
+	}
+	for _, op := range ops {
+		if op.Status == release.OperationRunning {
+			if err := s.markRunning(rel, op.ID); err != nil {
+				return err
+			}
+		}
+		if err := s.writeOp(op); err != nil {
+			return err
+		}
+	}
+	return s.commit("operations/"+file, nil)
+}
+
+// markRunning records operation id as release rel's running one.
+func (s *Store) markRunning(rel string, id int64) error {
+	data, err := encode(runningFile{ID: id})
+	if err != nil {
+		return err
+	}
+	return s.commit(runningPath(rel), data)
 }
 
 // oldOperations reads a format 1 operations file.

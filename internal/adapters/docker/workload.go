@@ -63,6 +63,17 @@ func createOptions(req ports.WorkloadRequest) (client.ContainerCreateOptions, er
 	if !ok {
 		return client.ContainerCreateOptions{}, fmt.Errorf("create workload %s: unknown restart policy %q", req.Name, req.RestartPolicy)
 	}
+	cfg := containerConfig(req)
+	host := hostConfig(req, mode)
+	if err := bindPorts(req, cfg, host); err != nil {
+		return client.ContainerCreateOptions{}, err
+	}
+	return client.ContainerCreateOptions{Name: req.Name, Config: cfg, HostConfig: host, NetworkingConfig: networking(req, host)}, nil
+}
+
+// containerConfig is the container's own settings: image, command, environment, labels, user,
+// stop timeout and health check.
+func containerConfig(req ports.WorkloadRequest) *container.Config {
 	cfg := &container.Config{
 		Image:        req.Image,
 		Cmd:          append(append([]string{}, req.Command...), req.Args...),
@@ -75,6 +86,18 @@ func createOptions(req ports.WorkloadRequest) (client.ContainerCreateOptions, er
 		secs := int(req.StopTimeout.Seconds())
 		cfg.StopTimeout = &secs
 	}
+	if hc := req.HealthCheck; hc != nil {
+		cfg.Healthcheck = &container.HealthConfig{
+			Test: append([]string{"CMD"}, hc.Command...), Interval: hc.Interval, Timeout: hc.Timeout, Retries: hc.Retries,
+			StartPeriod: hc.StartPeriod,
+		}
+	}
+	return cfg
+}
+
+// hostConfig is what the host gives the container: restart policy mode, resources, capabilities,
+// mounts, logging and hardening.
+func hostConfig(req ports.WorkloadRequest, mode container.RestartPolicyMode) *container.HostConfig {
 	host := &container.HostConfig{
 		PortBindings:  network.PortMap{},
 		RestartPolicy: container.RestartPolicy{Name: mode},
@@ -84,34 +107,7 @@ func createOptions(req ports.WorkloadRequest) (client.ContainerCreateOptions, er
 		CapDrop:       req.CapDrop,
 		// Explicit even though these are Docker defaults.
 		Privileged: false,
-	}
-	if hc := req.HealthCheck; hc != nil {
-		cfg.Healthcheck = &container.HealthConfig{
-			Test: append([]string{"CMD"}, hc.Command...), Interval: hc.Interval, Timeout: hc.Timeout, Retries: hc.Retries,
-			StartPeriod: hc.StartPeriod,
-		}
-	}
-	for _, p := range req.Ports {
-		port, ok := network.PortFrom(uint16(p.ContainerPort), network.IPProtocol(p.Protocol))
-		if !ok {
-			return client.ContainerCreateOptions{}, fmt.Errorf("create workload %s: invalid port %d/%s", req.Name, p.ContainerPort, p.Protocol)
-		}
-		cfg.ExposedPorts[port] = struct{}{}
-		if p.HostPort == 0 {
-			continue
-		}
-		ip, err := netip.ParseAddr(p.HostIP)
-		if err != nil {
-			return client.ContainerCreateOptions{}, fmt.Errorf("create workload %s: host IP %q: %w", req.Name, p.HostIP, err)
-		}
-		host.PortBindings[port] = append(host.PortBindings[port], network.PortBinding{HostIP: ip, HostPort: strconv.Itoa(p.HostPort)})
-	}
-	for _, m := range req.Mounts {
-		t := mount.TypeVolume
-		if m.Type == ports.MountBind {
-			t = mount.TypeBind
-		}
-		host.Mounts = append(host.Mounts, mount.Mount{Type: t, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+		Mounts:     mounts(req.Mounts),
 	}
 	if req.MemoryBytes > 0 {
 		host.MemorySwap = req.MemoryBytes // no swap beyond the memory limit
@@ -129,16 +125,56 @@ func createOptions(req ports.WorkloadRequest) (client.ContainerCreateOptions, er
 		host.SecurityOpt = []string{"no-new-privileges"}
 	}
 	host.ReadonlyRootfs, host.Tmpfs = req.ReadOnlyRootfs, req.Tmpfs
-	var netCfg *network.NetworkingConfig
+	return host
+}
+
+// mounts are Docker's mounts of ms; nil when there are none.
+func mounts(ms []ports.Mount) []mount.Mount {
+	var out []mount.Mount
+	for _, m := range ms {
+		t := mount.TypeVolume
+		if m.Type == ports.MountBind {
+			t = mount.TypeBind
+		}
+		out = append(out, mount.Mount{Type: t, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+	}
+	return out
+}
+
+// bindPorts exposes req's ports in cfg and publishes those with a host port in host.
+func bindPorts(req ports.WorkloadRequest, cfg *container.Config, host *container.HostConfig) error {
+	for _, p := range req.Ports {
+		port, ok := network.PortFrom(uint16(p.ContainerPort), network.IPProtocol(p.Protocol))
+		if !ok {
+			return fmt.Errorf("create workload %s: invalid port %d/%s", req.Name, p.ContainerPort, p.Protocol)
+		}
+		cfg.ExposedPorts[port] = struct{}{}
+		if p.HostPort == 0 {
+			continue
+		}
+		ip, err := netip.ParseAddr(p.HostIP)
+		if err != nil {
+			return fmt.Errorf("create workload %s: host IP %q: %w", req.Name, p.HostIP, err)
+		}
+		host.PortBindings[port] = append(host.PortBindings[port], network.PortBinding{HostIP: ip, HostPort: strconv.Itoa(p.HostPort)})
+	}
+	return nil
+}
+
+// networking puts the container in the host's network namespace, or on its first network with its
+// aliases (the others are connected after).
+func networking(req ports.WorkloadRequest, host *container.HostConfig) *network.NetworkingConfig {
 	if req.HostNetwork {
 		host.NetworkMode = network.NetworkHost
-	} else if len(req.Networks) > 0 {
-		host.NetworkMode = container.NetworkMode(req.Networks[0])
-		netCfg = &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-			req.Networks[0]: {Aliases: req.Aliases},
-		}}
+		return nil
 	}
-	return client.ContainerCreateOptions{Name: req.Name, Config: cfg, HostConfig: host, NetworkingConfig: netCfg}, nil
+	if len(req.Networks) == 0 {
+		return nil
+	}
+	host.NetworkMode = container.NetworkMode(req.Networks[0])
+	return &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
+		req.Networks[0]: {Aliases: req.Aliases},
+	}}
 }
 
 func envList(env map[string]string) []string {
@@ -193,42 +229,68 @@ func (r *Runtime) GetWorkload(ctx context.Context, name string) (ports.WorkloadS
 	}
 	st := ports.WorkloadStatus{Name: name, Health: ports.HealthNone, RestartCount: res.Container.RestartCount}
 	if s := res.Container.State; s != nil {
-		st.State = string(s.Status)
-		st.ExitCode = s.ExitCode
-		st.OOMKilled = s.OOMKilled
-		if s.Health != nil && s.Health.Status != "" {
-			st.Health = string(s.Health.Status)
-		}
+		applyState(&st, s)
 	}
 	if ns := res.Container.NetworkSettings; ns != nil {
-		for n, ep := range ns.Networks {
-			if ep != nil && ep.IPAddress.IsValid() {
-				if st.IPs == nil {
-					st.IPs = map[string]string{}
-				}
-				st.IPs[n] = ep.IPAddress.String()
-			}
-		}
+		st.IPs = networkIPs(ns)
 	}
 	if h := res.Container.HostConfig; h != nil {
-		st.Limits = ports.Limits{MemoryBytes: h.Memory, MemorySwapBytes: h.MemorySwap, NanoCPUs: h.NanoCPUs}
-		if h.PidsLimit != nil {
-			st.Limits.Pids = *h.PidsLimit
-		}
-		st.Limits.LogMaxSize = h.LogConfig.Config["max-size"]
-		st.Limits.NoNewPrivileges = slices.ContainsFunc(h.SecurityOpt, func(o string) bool { return strings.HasPrefix(o, "no-new-privileges") })
-		st.Limits.ReadOnlyRootfs = h.ReadonlyRootfs
-		st.Limits.LogMaxFiles, _ = strconv.Atoi(h.LogConfig.Config["max-file"])
+		st.Limits = limitsOf(h)
 	}
 	if res.Container.Config != nil {
 		st.Labels = res.Container.Config.Labels
 	}
-	for _, m := range res.Container.Mounts {
+	st.AnonymousVolumes = anonymousVolumes(res.Container.Mounts)
+	return st, nil
+}
+
+// applyState sets st's state, exit code, OOM kill and health from Docker's state s.
+func applyState(st *ports.WorkloadStatus, s *container.State) {
+	st.State = string(s.Status)
+	st.ExitCode = s.ExitCode
+	st.OOMKilled = s.OOMKilled
+	if s.Health != nil && s.Health.Status != "" {
+		st.Health = string(s.Health.Status)
+	}
+}
+
+// networkIPs are a container's addresses by network; nil when it has none.
+func networkIPs(ns *container.NetworkSettings) map[string]string {
+	var ips map[string]string
+	for n, ep := range ns.Networks {
+		if ep == nil || !ep.IPAddress.IsValid() {
+			continue
+		}
+		if ips == nil {
+			ips = map[string]string{}
+		}
+		ips[n] = ep.IPAddress.String()
+	}
+	return ips
+}
+
+// limitsOf are the limits Docker applies to a container, as its host config says.
+func limitsOf(h *container.HostConfig) ports.Limits {
+	l := ports.Limits{MemoryBytes: h.Memory, MemorySwapBytes: h.MemorySwap, NanoCPUs: h.NanoCPUs}
+	if h.PidsLimit != nil {
+		l.Pids = *h.PidsLimit
+	}
+	l.LogMaxSize = h.LogConfig.Config["max-size"]
+	l.NoNewPrivileges = slices.ContainsFunc(h.SecurityOpt, func(o string) bool { return strings.HasPrefix(o, "no-new-privileges") })
+	l.ReadOnlyRootfs = h.ReadonlyRootfs
+	l.LogMaxFiles, _ = strconv.Atoi(h.LogConfig.Config["max-file"])
+	return l
+}
+
+// anonymousVolumes are the volumes Docker made for a container (VOLUME paths no mount covers).
+func anonymousVolumes(ms []container.MountPoint) []ports.Mount {
+	var out []ports.Mount
+	for _, m := range ms {
 		if m.Type == mount.TypeVolume && anonymous(m.Name) {
-			st.AnonymousVolumes = append(st.AnonymousVolumes, ports.Mount{Type: ports.MountVolume, Source: m.Name, Target: m.Destination, ReadOnly: !m.RW})
+			out = append(out, ports.Mount{Type: ports.MountVolume, Source: m.Name, Target: m.Destination, ReadOnly: !m.RW})
 		}
 	}
-	return st, nil
+	return out
 }
 
 // anonymous reports whether a volume name is one Docker generated: 64 hex digits.
@@ -272,10 +334,21 @@ func (r *Runtime) Exec(ctx context.Context, name string, o ports.ExecOptions) (i
 		return -1, wrap(err, "attach to exec in "+name)
 	}
 	defer at.Close()
+	if canceled, err := r.streamExec(ctx, cr.ID, at, o); canceled {
+		return -1, err
+	} else if err != nil {
+		return -1, fmt.Errorf("exec in %s: %w", name, err)
+	}
+	return r.execExit(ctx, cr.ID, name)
+}
+
+// streamExec passes resizes and stdin to exec id, and its output to o's writers until it ends; when
+// ctx ends first, canceled is set and err is ctx.Err().
+func (r *Runtime) streamExec(ctx context.Context, id string, at client.ExecAttachResult, o ports.ExecOptions) (canceled bool, err error) {
 	if o.Resize != nil {
 		go func() {
 			for sz := range o.Resize {
-				_, _ = r.c.ExecResize(ctx, cr.ID, client.ExecResizeOptions{Width: sz[0], Height: sz[1]})
+				_, _ = r.c.ExecResize(ctx, id, client.ExecResizeOptions{Width: sz[0], Height: sz[1]})
 			}
 		}()
 	}
@@ -298,14 +371,18 @@ func (r *Runtime) Exec(ctx context.Context, name string, o ports.ExecOptions) (i
 	select {
 	case err := <-done:
 		if err != nil && !errors.Is(err, io.EOF) {
-			return -1, fmt.Errorf("exec in %s: %w", name, err)
+			return false, err
 		}
+		return false, nil
 	case <-ctx.Done():
-		return -1, ctx.Err()
+		return true, ctx.Err()
 	}
-	// The output ends a moment before the process is reported as exited.
+}
+
+// execExit is exec id's exit code: the output ends a moment before the process is reported as exited.
+func (r *Runtime) execExit(ctx context.Context, id, name string) (int, error) {
 	for range 50 {
-		ins, err := r.c.ExecInspect(ctx, cr.ID, client.ExecInspectOptions{})
+		ins, err := r.c.ExecInspect(ctx, id, client.ExecInspectOptions{})
 		if err != nil {
 			return -1, wrap(err, "inspect exec in "+name)
 		}

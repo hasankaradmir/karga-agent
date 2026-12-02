@@ -10,7 +10,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -26,13 +28,13 @@ import (
 //
 // Errors after the pre-flight phase are *ExecError.
 func (e *Env) Execute(ctx context.Context, rt ports.Runtime, req ExecRequest) error {
-	ctx = withProgress(ctx, req.OnProgress)
+	ctx = progress.With(ctx, req.OnProgress)
 	disrupted, down := false, []string(nil)
 	err := e.execute(ctx, rt, req, &disrupted, &down)
 	if err == nil {
 		return nil
 	}
-	if disrupted && e.host.Supported() {
+	if disrupted && e.platform.Supported() {
 		// Point the gateway at what runs now; the error that got us here is the one to report.
 		_, _ = e.gateway(rt).Sync(ctx)
 	}
@@ -85,8 +87,8 @@ func containerClash(ctx context.Context, rt ports.Runtime, req ExecRequest) erro
 // preflightLocked runs Preflight under the gateway lock: another release could otherwise
 // bind a gateway port between this one listing the gateway's claims and test-binding the port.
 func (e *Env) preflightLocked(ctx context.Context, rt ports.Runtime, info ports.RuntimeInfo, req ExecRequest) error {
-	if e.host.Supported() {
-		lctx, unlock, err := gateway.Lock(ctx, e.files.Gateway)
+	if e.platform.Supported() {
+		lctx, unlock, err := journal.LockGateway(ctx, e.files.Gateway)
 		if err != nil {
 			return err
 		}
@@ -140,13 +142,13 @@ func ownedOK(owned map[string]bool, kind, name string, err error) error {
 // (kept for inspection) and reported as failed, so the next plan recreates them. It returns the
 // workloads that are down: their previous container was replaced by one now stopped.
 func (e *Env) waitChanged(ctx context.Context, rt ports.Runtime, rel string, changed []planning.Change, timeout time.Duration, report func(planning.Change, string, error) error) ([]string, error) {
-	targets := make([]readyTarget, len(changed))
+	targets := make([]readiness.Target, len(changed))
 	for i, c := range changed {
 		w, _ := workloadOf(c)
-		targets[i] = readyTarget{c.RuntimeName, w}
+		targets[i] = readiness.Target{Name: c.RuntimeName, Spec: w}
 	}
-	notReady, werr := e.waitReady(ctx, rt, targets, timeout)
-	done := func(c planning.Change) { progress(ctx, c.Kind, c.Name, PhaseDone, "%s", c.Action) }
+	notReady, werr := e.ready.WaitReady(ctx, rt, targets, timeout)
+	done := func(c planning.Change) { progress.Report(ctx, c.Kind, c.Name, progress.PhaseDone, "%s", c.Action) }
 	if werr == nil {
 		for _, c := range changed {
 			done(c)

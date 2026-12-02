@@ -106,7 +106,7 @@ func (s Services) Published() map[string][]int {
 // Spec is the release proxy the Services s need: its image, limits and the networks it joins with
 // the Services' names.
 func (p *Proxies) Spec(s Services) planning.ProxySpec {
-	spec := planning.ProxySpec{Image: p.host.Proxies.Container().Image, Limits: p.host.Proxies.Container().Source, Networks: map[string][]string{}}
+	spec := planning.ProxySpec{Image: p.platform.Proxies.Container().Image, Limits: p.platform.Proxies.Container().Source, Networks: map[string][]string{}}
 	for _, n := range s.Names() {
 		if w := s.wl[s.svc[n].Workload]; w != nil {
 			for _, net := range w.Networks {

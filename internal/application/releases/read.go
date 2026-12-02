@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
@@ -94,26 +95,11 @@ func (rd *Reads) Status(ctx context.Context, name string) (*StatusReport, error)
 		return nil, err
 	}
 	report := &StatusReport{Release: current, Resources: []ResourceStatus{}}
-	if operation, err := rd.journal.Store.RunningOperation(ctx, name); err == nil {
-		report.Interrupted = journal.Describe(operation)
-		if operation.Hostname == rd.journal.Hostname && operation.PID == rd.journal.PID { // this server runs it now
-			report.Interrupted = "in progress: " + report.Interrupted
-		}
-	} else if !errors.Is(err, ports.ErrNotFound) {
+	if report.Interrupted, err = rd.interrupted(ctx, name); err != nil {
 		return nil, err
 	}
 	report.Reconcile = &ReconcileStatus{GaveUp: rd.repairs.GaveUp(name, rd.journal.Now())}
-	if operations, err := rd.journal.Store.ListOperations(ctx, name, 0, 50); err == nil {
-		for _, operation := range operations {
-			if operation.StartedAt.Before(current.CreatedAt) {
-				break // an earlier release of the name (the operations stay after an uninstall)
-			}
-			if operation.Type == ReconcileOperation && operation.Status != release.OperationRunning {
-				report.Reconcile.Last, report.Reconcile.Status, report.Reconcile.Error = operation.FinishedAt, string(operation.Status), operation.Error
-				break
-			}
-		}
-	}
+	rd.lastReconcile(ctx, name, current.CreatedAt, report.Reconcile)
 	applied, err := rd.journal.Store.ListResources(ctx, name)
 	if err != nil {
 		return nil, err
@@ -134,13 +120,54 @@ func (rd *Reads) Status(ctx context.Context, name string) (*StatusReport, error)
 		}
 		report.Resources = append(report.Resources, status)
 	}
-	for _, object := range objects {
-		// Volumes outlive uninstalls on purpose; only report unexpected workloads and networks.
-		if !tracked[object.Kind+"/"+object.Name] && object.Kind != ports.ObjectVolume {
-			report.Orphans = append(report.Orphans, object.Kind+"/"+object.Name)
+	report.Orphans = orphans(objects, tracked)
+	return report, nil
+}
+
+// interrupted describes the operation running on release name, if any: one this server runs now is
+// in progress, another's was interrupted.
+func (rd *Reads) interrupted(ctx context.Context, name string) (string, error) {
+	operation, err := rd.journal.Store.RunningOperation(ctx, name)
+	if errors.Is(err, ports.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if operation.Hostname == rd.journal.Hostname && operation.PID == rd.journal.PID { // this server runs it now
+		return "in progress: " + journal.Describe(operation), nil
+	}
+	return journal.Describe(operation), nil
+}
+
+// lastReconcile fills rs with the last finished reconcile of release name since it was created;
+// the operations stay after an uninstall, so earlier ones are another release of the name.
+func (rd *Reads) lastReconcile(ctx context.Context, name string, since time.Time, rs *ReconcileStatus) {
+	operations, err := rd.journal.Store.ListOperations(ctx, name, 0, 50)
+	if err != nil {
+		return
+	}
+	for _, operation := range operations {
+		if operation.StartedAt.Before(since) {
+			return
+		}
+		if operation.Type == ReconcileOperation && operation.Status != release.OperationRunning {
+			rs.Last, rs.Status, rs.Error = operation.FinishedAt, string(operation.Status), operation.Error
+			return
 		}
 	}
-	return report, nil
+}
+
+// orphans are the release's workloads and networks no applied resource accounts for; volumes
+// outlive uninstalls on purpose.
+func orphans(objects []ports.Object, tracked map[string]bool) []string {
+	var out []string
+	for _, object := range objects {
+		if !tracked[object.Kind+"/"+object.Name] && object.Kind != ports.ObjectVolume {
+			out = append(out, object.Kind+"/"+object.Name)
+		}
+	}
+	return out
 }
 
 // resourceStatus compares applied, a resource of release name, with the runtime. present holds the
@@ -153,22 +180,8 @@ func (rd *Reads) resourceStatus(ctx context.Context, name string, applied releas
 	switch applied.Kind {
 	case resource.KindWorkload, planning.KindProxy:
 		tracked[ports.ObjectWorkload+"/"+applied.RuntimeName] = true
-		container, err := rd.runtime.GetWorkload(ctx, applied.RuntimeName)
-		switch {
-		case errors.Is(err, ports.ErrNotFound):
-			status.Actual = "missing"
-		case err != nil:
+		if err := rd.containerStatus(ctx, name, applied, &status); err != nil {
 			return status, err
-		default:
-			status.Actual, status.Health, status.Restarts, status.OOMKilled = container.State, container.Health, container.RestartCount, container.OOMKilled
-			if r, derr := resource.DecodeStored(applied.Spec); applied.Kind == resource.KindWorkload && derr == nil {
-				if w, ok := r.Spec.(*resource.WorkloadSpec); ok {
-					status.Health = rd.env.ProbeHealth(ctx, container, w) // tcp/http checks are karga's
-				}
-			}
-		}
-		if applied.Kind == planning.KindProxy {
-			status.Backend = rd.backends(rd.releaseFiles.ProxyDir(name), "")
 		}
 	case resource.KindService:
 		// A Service has no container: it is routed when the release proxy sends its ports somewhere.
@@ -177,25 +190,53 @@ func (rd *Reads) resourceStatus(ctx context.Context, name string, applied releas
 			status.Actual, status.Backend = "routed", b
 		}
 	case resource.KindNetwork, resource.KindVolume:
-		kind := ports.ObjectNetwork
-		if applied.Kind == resource.KindVolume {
-			kind = ports.ObjectVolume
-		}
-		tracked[kind+"/"+applied.RuntimeName] = true
-		status.Actual = "missing"
-		if present[kind+"/"+applied.RuntimeName] {
-			status.Actual = "present"
-		}
+		status.Actual = objectState(applied, present, tracked)
 	default:
 		status.Actual = "file" // Config and Secret live under the revision directory
 	}
 	return status, nil
 }
 
+// containerStatus fills status from the container of applied workload or proxy of release name:
+// its state, health (karga's own check for tcp and http), restarts, and a proxy's backends.
+func (rd *Reads) containerStatus(ctx context.Context, name string, applied release.AppliedResource, status *ResourceStatus) error {
+	container, err := rd.runtime.GetWorkload(ctx, applied.RuntimeName)
+	switch {
+	case errors.Is(err, ports.ErrNotFound):
+		status.Actual = "missing"
+	case err != nil:
+		return err
+	default:
+		status.Actual, status.Health, status.Restarts, status.OOMKilled = container.State, container.Health, container.RestartCount, container.OOMKilled
+		if r, derr := resource.DecodeStored(applied.Spec); applied.Kind == resource.KindWorkload && derr == nil {
+			if w, ok := r.Spec.(*resource.WorkloadSpec); ok {
+				status.Health = rd.readiness.Probe(ctx, container, w) // tcp/http checks are karga's
+			}
+		}
+	}
+	if applied.Kind == planning.KindProxy {
+		status.Backend = rd.backends(rd.releaseFiles.ProxyDir(name), "")
+	}
+	return nil
+}
+
+// objectState is "present" or "missing" for applied network or volume, which it adds to tracked.
+func objectState(applied release.AppliedResource, present, tracked map[string]bool) string {
+	kind := ports.ObjectNetwork
+	if applied.Kind == resource.KindVolume {
+		kind = ports.ObjectVolume
+	}
+	tracked[kind+"/"+applied.RuntimeName] = true
+	if present[kind+"/"+applied.RuntimeName] {
+		return "present"
+	}
+	return "missing"
+}
+
 // backends lists the aliases a release proxy routes to, e.g. "karga-api-r2, karga-web-r3", for the
 // clusters whose name starts with prefix.
 func (rd *Reads) backends(dir, prefix string) string {
-	eps, _ := rd.env.Host().Proxies.Endpoints(dir)
+	eps, _ := rd.env.Platform().Proxies.Endpoints(dir)
 	var out []string
 	for cluster, ep := range eps {
 		if !strings.HasPrefix(cluster, prefix) {

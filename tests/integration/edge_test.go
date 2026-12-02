@@ -13,9 +13,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -27,7 +27,7 @@ func TestEdgeNetwork(t *testing.T) {
 	ctx := context.Background()
 	name := releaseName("it-edge")
 	s, rt := service(t, name)
-	l, _ := listener(t, hostgateway.ProtocolHTTP)
+	l, _ := listener(t, gatewaydomain.ProtocolHTTP)
 	if _, err := s.Lifecycle.Install(ctx, releases.InstallRequest{CommonOptions: opts(), Name: name, Package: webPkg,
 		Values: releases.Values{Sets: packages.Sets([]string{"route=edge.local", "routeListener=" + l}...)}}, nil); err != nil {
 		t.Fatal(err)
@@ -36,8 +36,8 @@ func TestEdgeNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ip := st.Labels[gateway.LabelEdgeIP]
-	if ip == "" || st.IPs[gateway.EdgeNetwork] != ip {
+	ip := st.Labels[edge.LabelIP]
+	if ip == "" || st.IPs[edge.Network] != ip {
 		t.Fatalf("edge address: label %q, networks %v", ip, st.IPs)
 	}
 	addr := net.JoinHostPort(ip, "8080")
@@ -53,7 +53,7 @@ func TestEdgeNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rt.DeleteWorkload(context.Background(), other) })
-	if err := rt.ConnectNetwork(ctx, other, gateway.EdgeNetwork, nil, ""); err != nil {
+	if err := rt.ConnectNetwork(ctx, other, edge.Network, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.StartWorkload(ctx, other); err != nil {

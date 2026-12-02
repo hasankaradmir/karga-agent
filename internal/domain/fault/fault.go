@@ -16,3 +16,9 @@ type invalid struct{ error }
 func (e invalid) Unwrap() error { return e.error }
 
 func (invalid) Is(target error) bool { return target == ErrInvalid }
+
+// ErrConflict marks what clashes with something that exists already (a name, an address).
+var ErrConflict = errors.New("already exists")
+
+// ErrPortInUse marks a port, listener or route that something else holds already.
+var ErrPortInUse = errors.New("port already in use")

@@ -214,6 +214,12 @@ func (a *Admin) listenerClusters(ctx context.Context) (map[string]bool, []string
 	if err != nil {
 		return nil, nil, err
 	}
+	return parseListenerClusters(body)
+}
+
+// parseListenerClusters reads a dynamic listeners config dump: the clusters the active listeners
+// route to, and the listeners Envoy rejected, with why.
+func parseListenerClusters(body []byte) (map[string]bool, []string, error) {
 	var doc struct {
 		Configs []struct {
 			Name        string `json:"name"`
@@ -227,32 +233,31 @@ func (a *Admin) listenerClusters(ctx context.Context) (map[string]bool, []string
 		return nil, nil, err
 	}
 	var rejected []string
+	out := map[string]bool{}
 	for _, c := range doc.Configs {
 		if c.ErrorState != nil {
 			rejected = append(rejected, "listener "+c.Name+": "+c.ErrorState.Details)
 		}
-	}
-	out := map[string]bool{}
-	var walk func(any)
-	walk = func(v any) {
-		switch v := v.(type) {
-		case map[string]any:
-			for k, c := range v {
-				if s, ok := c.(string); ok && k == "cluster" {
-					out[s] = true
-				}
-				walk(c)
-			}
-		case []any:
-			for _, c := range v {
-				walk(c)
-			}
-		}
-	}
-	for _, c := range doc.Configs {
-		walk(c.ActiveState)
+		collectClusters(out, c.ActiveState)
 	}
 	return out, rejected, nil
+}
+
+// collectClusters adds to out every "cluster" string anywhere in v, a decoded JSON value.
+func collectClusters(out map[string]bool, v any) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, c := range v {
+			if s, ok := c.(string); ok && k == "cluster" {
+				out[s] = true
+			}
+			collectClusters(out, c)
+		}
+	case []any:
+		for _, c := range v {
+			collectClusters(out, c)
+		}
+	}
 }
 
 // OldConnections counts connections still open to hosts no longer in the clusters: each cluster's

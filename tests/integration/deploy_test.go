@@ -16,7 +16,8 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/materials"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
@@ -47,8 +48,8 @@ func deploy(t *testing.T, rt ports.Runtime, example, release string, sets ...str
 	if err != nil {
 		t.Fatal(err)
 	}
-	testHost.UseRuntime(info)
-	plan, err := hostEnv(sharedHome).Diff(release, rs, nil, "", nil)
+	testPlatform.UseRuntime(info)
+	plan, err := platformEnv(sharedHome).Diff(release, rs, nil, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,11 +58,11 @@ func deploy(t *testing.T, rt ports.Runtime, example, release string, sets ...str
 		Supported: []string{"docker"}, Resources: rs, Plan: plan, Timeout: 3 * time.Minute,
 	}
 	t.Cleanup(func() {
-		if err := hostEnv(sharedHome).Delete(context.Background(), rt, release, true); err != nil {
+		if err := platformEnv(sharedHome).Delete(context.Background(), rt, release, true); err != nil {
 			t.Errorf("cleanup %s: %v", release, err)
 		}
 	})
-	return req, hostEnv(sharedHome).Execute(context.Background(), rt, req)
+	return req, platformEnv(sharedHome).Execute(context.Background(), rt, req)
 }
 
 func managed(t *testing.T, rt ports.Runtime, release string) []ports.Object {
@@ -82,7 +83,7 @@ func TestRedis(t *testing.T) {
 	rt := newRuntime(t)
 	ctx := context.Background()
 	release := releaseName("it-redis")
-	l, _ := listener(t, hostgateway.ProtocolTCP)
+	l, _ := listener(t, gateway.ProtocolTCP)
 	_, err := deploy(t, rt, "redis", release, "service.listener="+l)
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +113,7 @@ func TestRedis(t *testing.T) {
 	}
 
 	// Delete keeps the data volume by default (retention: retain).
-	if err := hostEnv(sharedHome).Delete(ctx, rt, release, false); err != nil {
+	if err := platformEnv(sharedHome).Delete(ctx, rt, release, false); err != nil {
 		t.Fatal(err)
 	}
 	objs := managed(t, rt, release)
@@ -146,7 +147,7 @@ func TestSecretReadableByNonRoot(t *testing.T) {
 	home := t.TempDir()
 	secret := resource.Resource{Kind: resource.KindSecret, Metadata: resource.Metadata{Name: "creds"},
 		Spec: &resource.SecretSpec{Values: map[string]string{"password": "s3cret"}}}
-	paths, err := homefs.Releases{Home: home}.Materialize(release, 1, []resource.Resource{secret})
+	paths, err := homefs.Releases{Home: home}.Materialize(release, 1, materials.DirsOf([]resource.Resource{secret}))
 	if err != nil {
 		t.Fatal(err)
 	}

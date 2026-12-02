@@ -78,26 +78,40 @@ func (s *suite) events(t *testing.T) {
 	must(t, rt.StartWorkload(ctx, req.Name))
 	must(t, rt.StopWorkload(ctx, req.Name, 0))
 	must(t, rt.DeleteWorkload(ctx, req.Name))
-	want := []string{"start", "stop", "destroy"}
+	waitEvents(ctx, t, events, req.Name, s.release, []string{"start", "stop", "destroy"})
+}
+
+// waitEvents reads events until container's actions want came, in order, each of release rel;
+// other containers' events are passed over.
+func waitEvents(ctx context.Context, t *testing.T, events <-chan ports.RuntimeEvent, container, rel string, want []string) {
+	t.Helper()
 	for len(want) > 0 {
-		select {
-		case e, ok := <-events:
-			if !ok || e.Err != nil {
-				t.Fatalf("the event stream ended: %v (still waiting for %v)", e.Err, want)
-			}
-			if e.Container != req.Name {
-				continue // another test's
-			}
-			if e.Release != s.release {
-				t.Fatalf("event %+v: release %q, want %q", e, e.Release, s.release)
-			}
-			if e.Action == want[0] {
-				want = want[1:]
-			}
-		case <-ctx.Done():
-			t.Fatalf("no %v event for %s", want, req.Name)
+		e := nextEvent(ctx, t, events, container, want)
+		if e.Container != container {
+			continue // another test's
+		}
+		if e.Release != rel {
+			t.Fatalf("event %+v: release %q, want %q", e, e.Release, rel)
+		}
+		if e.Action == want[0] {
+			want = want[1:]
 		}
 	}
+}
+
+// nextEvent is the next event of events; the stream ending, or ctx before an event, fails t.
+func nextEvent(ctx context.Context, t *testing.T, events <-chan ports.RuntimeEvent, container string, want []string) ports.RuntimeEvent {
+	t.Helper()
+	select {
+	case e, ok := <-events:
+		if !ok || e.Err != nil {
+			t.Fatalf("the event stream ended: %v (still waiting for %v)", e.Err, want)
+		}
+		return e
+	case <-ctx.Done():
+		t.Fatalf("no %v event for %s", want, container)
+	}
+	return ports.RuntimeEvent{}
 }
 
 // suite is one run of the contract: the runtime, its configuration and the release its objects

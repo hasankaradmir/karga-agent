@@ -112,18 +112,24 @@ func (b *Broker) Watch(ctx context.Context, rel string, limit int, list List, se
 		if !s.behind.Swap(false) {
 			continue
 		}
-		more, err := list(ctx, rel, w.after(), maxResync)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		slices.Reverse(more)
-		if err := w.emit(more...); err != nil {
+		if err := w.resync(ctx, rel, list); err != nil || ctx.Err() != nil {
 			return err
 		}
 	}
+}
+
+// resync sends what a subscriber that fell behind missed, read again with list; a read failed
+// because ctx ended is no error.
+func (w *watcher) resync(ctx context.Context, rel string, list List) error {
+	more, err := list(ctx, rel, w.after(), maxResync)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	slices.Reverse(more)
+	return w.emit(more...)
 }
 
 // watcher is what a watch has sent: each operation once when it begins (or as it was first read)

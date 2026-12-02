@@ -17,8 +17,9 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -62,7 +63,7 @@ func (f *fakeProxies) Write(ctx context.Context, dir string, cfg ports.ProxyConf
 	if err := envoy.Write(ctx, dir, cfg); err != nil {
 		return err
 	}
-	eps, _ := testHost.Proxies.Endpoints(dir)
+	eps, _ := testPlatform.Proxies.Endpoints(dir)
 	f.log("Write:" + f.kind(dir) + ":" + endpoints(eps))
 	return nil
 }
@@ -85,7 +86,7 @@ func newProxyRequest(t *testing.T) (*request, *fakeProxies) {
 	t.Helper()
 	withProxySupport(t, true)
 	r := newRequest(t, freePort(t))
-	if err := writeSettings(r.home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "pg", Port: freePort(t), Protocol: hostgateway.ProtocolTCP}}}); err != nil {
+	if err := writeSettings(r.home, gatewaydomain.Settings{Listeners: []gatewaydomain.Listener{{Name: "pg", Port: freePort(t), Protocol: gatewaydomain.ProtocolTCP}}}); err != nil {
 		t.Fatal(err)
 	}
 	r.req.Resources = exposedManifest(r.port())
@@ -126,7 +127,7 @@ func before(t *testing.T, calls []string, first, second string) {
 // container w: its edge address.
 func upstream(t *testing.T, w *fakeruntime.Workload, port int) string {
 	t.Helper()
-	ip := w.Request.Labels[gateway.LabelEdgeIP]
+	ip := w.Request.Labels[edge.LabelIP]
 	if ip == "" {
 		t.Fatalf("edge label: %v", w.Request.Labels)
 	}
@@ -147,14 +148,14 @@ func TestProxyAndGatewayInstall(t *testing.T) {
 	proxy := r.rt.Workload("cache-karga-proxy")
 	pr := proxy.Request
 	if !slices.Equal(pr.Aliases, []string{"redis"}) || !slices.Equal(pr.Networks, []string{"cache-net"}) || pr.User != "1000:1000" ||
-		pr.Sysctls["net.ipv4.ip_unprivileged_port_start"] != "0" || pr.Mounts[0].Target != testHost.Proxies.Container().MountPath {
+		pr.Sysctls["net.ipv4.ip_unprivileged_port_start"] != "0" || pr.Mounts[0].Target != testPlatform.Proxies.Container().MountPath {
 		t.Fatalf("proxy request: %+v", pr)
 	}
 	// It publishes nothing: it is on the edge network at the release's first address.
-	if len(pr.Ports) != 0 || pr.Labels[gateway.LabelEdgeIP] != "10.213.0.2" || r.rt.IPs[proxy.Request.Name][gateway.EdgeNetwork] != "10.213.0.2" {
+	if len(pr.Ports) != 0 || pr.Labels[edge.LabelIP] != "10.213.0.2" || r.rt.IPs[proxy.Request.Name][edge.Network] != "10.213.0.2" {
 		t.Fatalf("the proxy's edge address: %+v %v %v", pr.Ports, pr.Labels, r.rt.IPs)
 	}
-	if n := r.rt.Networks[gateway.EdgeNetwork]; !n.Internal || n.Subnet != "10.213.0.0/16" {
+	if n := r.rt.Networks[edge.Network]; !n.Internal || n.Subnet != "10.213.0.0/16" {
 		t.Fatalf("edge network: %+v", n)
 	}
 	for _, req := range []ports.WorkloadRequest{pr, r.rt.Workload(gateway.ContainerName).Request} {
@@ -178,7 +179,7 @@ func TestProxyAndGatewayInstall(t *testing.T) {
 	before(t, c, "WaitReady:proxy:karga-redis-r1", "Write:gateway:"+upstream(t, proxy, port))
 	before(t, c, "Write:gateway:", "CreateWorkload:"+gateway.ContainerName)
 	before(t, c, "StartWorkload:"+gateway.ContainerName, "WaitReady:gateway:"+upstream(t, proxy, port))
-	cfgEps, _ := testHost.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir())
+	cfgEps, _ := testPlatform.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir())
 	if cfgEps[gateway.Cluster("cache", "redis", port)] != upstream(t, proxy, port) {
 		t.Fatalf("gateway endpoints: %v", cfgEps)
 	}
@@ -237,7 +238,7 @@ func TestProxyReplacedNextToOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := proxies()
-	if b := r.rt.Workloads[now[0]].Request.Labels[gateway.LabelEdgeIP]; b != "10.213.0.3" {
+	if b := r.rt.Workloads[now[0]].Request.Labels[edge.LabelIP]; b != "10.213.0.3" {
 		t.Fatalf("the replacing proxy's address: %q", b)
 	}
 	if len(old) != 1 || len(now) != 1 || now[0] == old[0] {
@@ -279,7 +280,7 @@ func TestReplaceRevertsWhenProxyNotReady(t *testing.T) {
 	if slices.Contains(r.rt.Raw, "StopWorkload:"+old) {
 		t.Fatalf("old container stopped although the proxy never got ready: %v", r.rt.Raw)
 	}
-	if eps, _ := testHost.Proxies.Endpoints(homefs.Releases{Home: r.home}.ProxyDir("cache")); eps["redis-p"+strconv.Itoa(r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
+	if eps, _ := testPlatform.Proxies.Endpoints(homefs.Releases{Home: r.home}.ProxyDir("cache")); eps["redis-p"+strconv.Itoa(r.port())] != "karga-redis-r1:"+strconv.Itoa(r.port()) {
 		t.Fatalf("old backend not restored: %v", eps)
 	}
 	for _, n := range r.rt.Containers("cache", "redis") {
@@ -336,7 +337,7 @@ func TestGatewayGoesWithTheLastRelease(t *testing.T) {
 	if _, ok := r.rt.Lookup(gateway.ContainerName); ok {
 		t.Fatal("gateway still exists")
 	}
-	if eps, _ := testHost.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir()); len(eps) != 0 {
+	if eps, _ := testPlatform.Proxies.Endpoints(homefs.Gateway{Home: r.home}.Dir()); len(eps) != 0 {
 		t.Fatalf("gateway config left: %v", eps)
 	}
 }

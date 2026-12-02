@@ -18,6 +18,7 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	"github.com/hasankaradmir/karga-agent/internal/domain/health"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -199,18 +200,12 @@ func (rp *Repairs) diagnose(ctx context.Context, name string, applied, present [
 	for _, p := range missing(name, applied, present, emptyVolumes) {
 		add(p)
 	}
-	exposed := false
 	for _, a := range present {
-		if a.Kind == resource.KindService {
-			if r, err := resource.DecodeStored(a.Spec); err == nil && len(r.Spec.(*resource.ServiceSpec).Expose) > 0 {
-				exposed = true
-			}
-		}
 		if p, ok := rp.workloadRepair(ctx, name, a); ok {
 			add(p)
 		}
 	}
-	if exposed {
+	if release.Exposes(present) {
 		if p, ok := rp.gatewayRepair(ctx, name); ok {
 			add(p)
 		}
@@ -218,25 +213,18 @@ func (rp *Repairs) diagnose(ctx context.Context, name string, applied, present [
 	return todo
 }
 
-// missing is the repair of what is applied but gone from the runtime: the plan recreates it,
-// except a lost volume, whose workloads (gone with it: Docker keeps a volume in use) wait for the
-// user unless emptyVolumes.
+// missing is the repair of what is applied but gone from the runtime (release.MissingRepairs): the
+// plan recreates it, except a lost volume, whose repair fails saying what the user can do.
 func missing(name string, applied, present []release.AppliedResource, emptyVolumes bool) []planned {
-	var create, lost []planned
-	for _, a := range applied {
-		if !slices.ContainsFunc(present, func(p release.AppliedResource) bool { return p.Kind == a.Kind && p.Name == a.Name }) {
-			if a.Kind == resource.KindVolume && !emptyVolumes {
-				lost = append(lost, planned{key: release.RepairKey{Release: name, What: string(a.Kind) + "/" + a.Name}, kind: a.Kind, name: a.Name, action: "create", do: lostVolume(name, a.Name)})
-			}
-			// Each missing resource backs off on its own; one plan recreates them all (act).
-			create = append(create, planned{key: release.RepairKey{Release: name, What: string(a.Kind) + "/" + a.Name},
-				kind: a.Kind, name: a.Name, action: "create", recreate: true})
+	var out []planned
+	for _, n := range release.MissingRepairs(name, applied, present, emptyVolumes) {
+		p := planned{key: n.Key, kind: n.Kind, name: n.Name, action: "create", recreate: n.Recreate}
+		if n.LostVolume {
+			p.do = lostVolume(name, n.Name)
 		}
+		out = append(out, p)
 	}
-	if len(lost) > 0 {
-		return lost
-	}
-	return create
+	return out
 }
 
 // workloadRepair is the repair of applied workload or proxy a, if it needs one: started when it
@@ -268,9 +256,9 @@ func (rp *Repairs) workloadRepair(ctx context.Context, name string, applied rele
 		if err != nil || !ok || workload.HealthCheck == nil || workload.HealthCheck.Type == resource.HealthExec {
 			return planned{}, false
 		}
-		if rp.env.ProbeHealth(ctx, status, workload) != ports.HealthUnhealthy {
+		if rp.readiness.Probe(ctx, status, workload) != ports.HealthUnhealthy {
 			rp.repairs.ProbeOK(key)
-		} else if rp.repairs.ProbeFailed(key, deployment.ProbeRetries(workload.HealthCheck)) {
+		} else if rp.repairs.ProbeFailed(key, health.Retries(workload.HealthCheck)) {
 			return planned{key: key, kind: applied.Kind, name: applied.Name, action: "restart", do: rp.restartRepair(applied.RuntimeName), failed: failed}, true
 		}
 	}
@@ -280,10 +268,10 @@ func (rp *Repairs) workloadRepair(ctx context.Context, name string, applied rele
 // gatewayRepair is the gateway's sync when a release exposes something and the gateway is
 // missing or not running.
 func (rp *Repairs) gatewayRepair(ctx context.Context, name string) (planned, bool) {
-	hostGateway, err := rp.gateway.Current(ctx)
+	gatewayName, err := rp.gateway.Current(ctx)
 	if err == nil {
 		var status ports.WorkloadStatus
-		if status, err = rp.runtime.GetWorkload(ctx, hostGateway); err == nil && status.State != ports.StateRunning {
+		if status, err = rp.runtime.GetWorkload(ctx, gatewayName); err == nil && status.State != ports.StateRunning {
 			err = errors.New("not running")
 		}
 	}

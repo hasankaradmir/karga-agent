@@ -7,6 +7,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/domain/materials"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 )
 
@@ -34,7 +35,7 @@ func TestMaterialize(t *testing.T) {
 		secretRes("db", map[string]string{"password": "hunter2", "user": "app"}),
 		{Kind: resource.KindVolume, Metadata: resource.Metadata{Name: "data"}, Spec: &resource.VolumeSpec{}},
 	}
-	paths, err := (Releases{Home: home}).Materialize("web", 3, rs)
+	paths, err := (Releases{Home: home}).Materialize("web", 3, materials.DirsOf(rs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestMaterialize(t *testing.T) {
 
 func TestMaterializeUpdatesInPlace(t *testing.T) {
 	home := t.TempDir()
-	if _, err := (Releases{Home: home}).Materialize("web", 1, []resource.Resource{cfgRes("c", map[string]string{"old": "x", "same": "s"}), cfgRes("gone", map[string]string{"a": "b"})}); err != nil {
+	if _, err := (Releases{Home: home}).Materialize("web", 1, materials.DirsOf([]resource.Resource{cfgRes("c", map[string]string{"old": "x", "same": "s"}), cfgRes("gone", map[string]string{"a": "b"})})); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(home, "releases", "web", "1", "configs", "c")
@@ -76,7 +77,7 @@ func TestMaterializeUpdatesInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Releases{Home: home}).Materialize("web", 1, []resource.Resource{cfgRes("c", map[string]string{"new": "y", "same": "s"})}); err != nil {
+	if _, err := (Releases{Home: home}).Materialize("web", 1, materials.DirsOf([]resource.Resource{cfgRes("c", map[string]string{"new": "y", "same": "s"})})); err != nil {
 		t.Fatal(err)
 	}
 	// Running containers bind mount the directory: it must be the same one, not a new one.

@@ -10,7 +10,18 @@ linters:
     - exhaustive
     - depguard
     - forbidigo
+    # Complexity stays where tour 16 left it: a function above these is split, not excused.
+    - gocognit
+    - nestif
+    - funlen
   settings:
+    gocognit:
+      min-complexity: 15
+    nestif:
+      min-complexity: 6
+    funlen:
+      lines: 60
+      statements: 40
     exhaustive:
       default-signifies-exhaustive: true # a default is a decision, not a gap
     # The application touches no file itself (exclusions below keep this to internal/application).
@@ -105,7 +116,7 @@ linters:
               desc: repairs call no other use case
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/recovery
               desc: repairs call no other use case
-        # Recovery builds on the deploy steps and the volume service; it calls no other use case.
+        # Recovery builds on the deploy steps and the volume services; it calls no other use case.
         recovery:
           files:
             - "**/internal/application/recovery/**"
@@ -136,15 +147,74 @@ linters:
           deny:
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/
               desc: the secret keeper depends on no other application package
-        # The volume service sits beside the release service, which builds it: it must not reach
+        # The platform (proxies' control, network probes, address pools) is below every use case.
+        platform:
+          files:
+            - "**/internal/application/platform/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/
+              desc: the platform depends on no other application package
+        # Progress events are below every use case and every step that reports them.
+        progress:
+          files:
+            - "**/internal/application/progress/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/
+              desc: progress depends on no other application package
+        # Readiness serves deployments, status and repairs; it knows none of them.
+        readiness:
+          files:
+            - "**/internal/application/readiness/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/deployment
+              desc: deployments wait with readiness, not the other way
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/deploying
+              desc: readiness calls no use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
+              desc: readiness calls no use case
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/repairs
+              desc: readiness calls no use case
+        # The edge network sits between the gateway and the release proxies; it knows neither.
+        edge:
+          files:
+            - "**/internal/application/edge/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/gateway
+              desc: the gateway and the release proxies use the edge network, not the other way
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/releaseproxy
+              desc: the gateway and the release proxies use the edge network, not the other way
+        # A revision's Config and Secret files serve the executor, restores and status; they know none.
+        materials:
+          files:
+            - "**/internal/application/materials/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/
+              desc: the materializer depends on no other application package
+        # The volume services sit beside the release service, which builds them: they must not reach
         # back into it (an import cycle, and the core the split was for).
         volumes:
           files:
-            - "**/internal/application/volumes/**"
+            - "**/internal/application/backups/**"
+            - "**/internal/application/restores/**"
+            - "**/internal/application/mounting/**"
             - "**/internal/application/journal/**"
           deny:
             - pkg: github.com/hasankaradmir/karga-agent/internal/application/releases
-              desc: volumes and journal sit below the release service
+              desc: the volume services and journal sit below the release service
+        # A restore keeps its restore point as a backup; backups know nothing of restores.
+        backups:
+          files:
+            - "**/internal/application/backups/**"
+            - "**/internal/application/mounting/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/hasankaradmir/karga-agent/internal/application/restores
+              desc: restores build on backups, not the other way
         # The journal is below every use case: the gateway marks its lock in the journal's context
         # (journal.WithGatewayLock), not the other way.
         journal:
@@ -163,6 +233,9 @@ linters:
       - path: _test\.go
         linters:
           - forbidigo
+          - gocognit
+          - nestif
+          - funlen
 
 formatters:
   enable:

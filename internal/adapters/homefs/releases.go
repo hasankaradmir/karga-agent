@@ -10,8 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hasankaradmir/karga-sdk/resource"
-
+	"github.com/hasankaradmir/karga-agent/internal/domain/materials"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/fsutil"
 	homedir "github.com/hasankaradmir/karga-agent/internal/home"
@@ -34,14 +33,14 @@ var _ ports.ReleaseFiles = Releases{}
 
 func (f Releases) layout() homedir.Layout { return homedir.Layout(f.Home) }
 
-// Materialize writes Config and Secret resources to host directories and returns the directory per
-// resource for bind mounting.
+// Materialize writes the directories of Config and Secret files (materials.DirsOf) and returns the
+// directory per resource for bind mounting.
 //
 // The directories are updated in place, never removed and recreated: running containers bind mount
 // them, and a container keeps the directory it mounted, so a recreated one would leave them with an
 // empty, deleted directory. Changed files are replaced atomically; files and resources the manifest
 // no longer has are removed.
-func (f Releases) Materialize(rel string, revision int, rs []resource.Resource) (map[planning.Key]string, error) {
+func (f Releases) Materialize(rel string, revision int, dirs []materials.Dir) (map[planning.Key]string, error) {
 	base := f.layout().Revision(rel, revision)
 	for _, d := range []string{f.layout().Releases(), filepath.Dir(base), base} {
 		if err := mkdirMode(d, privateDirMode); err != nil {
@@ -50,30 +49,23 @@ func (f Releases) Materialize(rel string, revision int, rs []resource.Resource) 
 	}
 
 	paths := map[planning.Key]string{}
-	keep := map[string]map[string]bool{"configs": {}, "secrets": {}}
-	for _, r := range rs {
-		var sub string
-		var files map[string]string
-		switch s := r.Spec.(type) {
-		case *resource.ConfigSpec:
-			sub, files = "configs", s.Files
-		case *resource.SecretSpec:
-			sub, files = "secrets", s.Values
-		default:
-			continue
-		}
-		if err := mkdirMode(filepath.Join(base, sub), privateDirMode); err != nil {
+	keep := map[string]map[string]bool{}
+	for _, sub := range materials.Subs {
+		keep[sub] = map[string]bool{}
+	}
+	for _, d := range dirs {
+		if err := mkdirMode(filepath.Join(base, d.Sub), privateDirMode); err != nil {
 			return nil, err
 		}
-		dir := filepath.Join(base, sub, r.Metadata.Name)
+		dir := filepath.Join(base, d.Sub, d.Name)
 		if err := mkdirMode(dir, mountDirMode); err != nil {
 			return nil, err
 		}
-		if err := syncDir(dir, files); err != nil {
-			return nil, fmt.Errorf("write %s %s: %w", r.Kind, r.Metadata.Name, err)
+		if err := syncDir(dir, d.Files); err != nil {
+			return nil, fmt.Errorf("write %s %s: %w", d.Key.Kind, d.Name, err)
 		}
-		keep[sub][r.Metadata.Name] = true
-		paths[planning.KeyOf(r)] = dir
+		keep[d.Sub][d.Name] = true
+		paths[d.Key] = dir
 	}
 	for sub, names := range keep {
 		if err := removeOthers(filepath.Join(base, sub), names); err != nil {

@@ -14,8 +14,8 @@ import (
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports/runtimetest"
@@ -42,13 +42,13 @@ func newEnv(t *testing.T, options ...func(*Deps)) *env {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	runtime := fakeruntime.New().WithGateway()
-	host := &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
+	platform := &platform.Platform{Proxies: envoy.Offline{}, Probe: netprobe.Prober{}}
 	info, err := runtime.Info(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.UseRuntime(info)
-	deps := Deps{Store: store, Runtime: runtime, Host: host, Files: homefs.Files(home)}
+	platform.UseRuntime(info)
+	deps := Deps{Store: store, Runtime: runtime, Platform: platform, Files: homefs.Files(home)}
 	for _, option := range options {
 		option(&deps)
 	}

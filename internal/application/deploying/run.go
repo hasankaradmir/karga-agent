@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-sdk/packages"
@@ -55,7 +56,7 @@ type Input struct {
 	// Notes is the rendered NOTES.txt (writeOnly values redacted).
 	Notes string
 	// Progress, if set, receives what the deployment is doing as it happens.
-	Progress func(deployment.Event)
+	Progress progress.Emit
 	// warn receives problems that do not stop the deployment (they become the result's warnings).
 	warn func(string)
 	// Resumed deploys a revision that is already recorded, for an operation a stopped karga-agent left.
@@ -76,28 +77,44 @@ func (dp *Deployer) Deploy(ctx context.Context, input Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := &Result{Release: input.Name, Revision: input.Revision, Plan: plan.Summaries(), DryRun: input.DryRun, Notes: input.Notes,
-		Warnings: resource.Warnings(input.Resources)}
-	if input.Existing != nil {
-		result.From = input.Existing.CurrentRevision
-	}
+	result := newResult(input, plan)
 	if release.UpgradeIsNoOp(input.Unchanged, input.Force, plan.HasChanges()) {
 		current := input.Existing.CurrentRevision
 		result.Revision, result.NoOp, result.Status = current, true, string(input.Existing.Status)
 		return result, nil
 	}
+	gone := plan.DeletedVolumes()
 	if input.DryRun {
 		result.Warnings = append(result.Warnings, anonymousWarnings(anonymous)...)
-		if gone := plan.DeletedVolumes(); len(gone) > 0 && !input.DeleteVolumes {
+		if len(gone) > 0 && !input.DeleteVolumes {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("this %s deletes volume %s and its data; it needs --delete-volumes", input.Type, strings.Join(gone, ", ")))
 		}
 		return result, nil
 	}
-	if gone := plan.DeletedVolumes(); len(gone) > 0 && !input.DeleteVolumes {
+	if len(gone) > 0 && !input.DeleteVolumes {
 		return nil, fmt.Errorf("this %s deletes volume %s and its data (retention: delete); nothing was changed. Rerun with --delete-volumes to go ahead",
 			input.Type, strings.Join(gone, ", "))
 	}
+	if err := dp.execute(ctx, input, applied, plan, result); err != nil {
+		return result, dp.failed(ctx, input, result, err)
+	}
+	dp.succeeded(ctx, input, result)
+	return result, nil
+}
 
+// newResult is the result of deploying input with plan, before it runs.
+func newResult(input Input, plan planning.Plan) *Result {
+	result := &Result{Release: input.Name, Revision: input.Revision, Plan: plan.Summaries(), DryRun: input.DryRun, Notes: input.Notes,
+		Warnings: resource.Warnings(input.Resources)}
+	if input.Existing != nil {
+		result.From = input.Existing.CurrentRevision
+	}
+	return result
+}
+
+// execute runs plan as an operation: it plans again under the operation (what runs may have
+// changed), then applies it. The run's warnings go to result.
+func (dp *Deployer) execute(ctx context.Context, input Input, applied []release.AppliedResource, plan planning.Plan, result *Result) error {
 	operationType := input.Type
 	if input.Resumed {
 		operationType = ResumeOperation
@@ -105,30 +122,32 @@ func (dp *Deployer) Deploy(ctx context.Context, input Input) (*Result, error) {
 	operation, err := dp.journal.Begin(ctx, input.Name, operationType, input.Revision, input.Force,
 		release.Options{DeleteVolumes: input.DeleteVolumes, Strategy: input.Strategy, Timeout: input.Timeout, HistoryMax: input.HistoryMax})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if plan, err = dp.planner.replan(ctx, runtime, input, applied, plan); err == nil {
+	if plan, err = dp.planner.replan(ctx, dp.runtime, input, applied, plan); err == nil {
 		result.Plan = plan.Summaries()
 		input.warn = func(w string) { result.Warnings = append(result.Warnings, w) }
-		err = dp.run(ctx, runtime, &operation, input, plan)
+		err = dp.run(ctx, dp.runtime, &operation, input, plan)
 	}
 	dp.journal.Finish(ctx, operation, err)
-	if err != nil {
-		return result, dp.failed(ctx, input, result, err)
-	}
+	return err
+}
+
+// succeeded completes a deployment that went well: its repairs start afresh, the reconciler hears of
+// it, anonymous volumes are warned about and the history is pruned.
+func (dp *Deployer) succeeded(ctx context.Context, input Input, result *Result) {
 	result.Status = string(release.StatusDeployed)
 	dp.repairs.Reset(input.Name)
 	if dp.notify != nil {
 		dp.notify(input.Name)
 	}
 	// Appended: the warnings of the run (the gateway's) are kept.
-	if anonymous, err := anonymousVolumes(ctx, runtime, input.Name); err == nil {
+	if anonymous, err := anonymousVolumes(ctx, dp.runtime, input.Name); err == nil {
 		result.Warnings = append(result.Warnings, anonymousWarnings(anonymous)...)
 	}
 	if pruneErr := dp.revisions.prune(context.WithoutCancel(ctx), input.Name, historyMax(input.HistoryMax)); pruneErr != nil {
 		dp.journal.Log.Warn("prune history", "release", input.Name, "error", pruneErr)
 	}
-	return result, nil
 }
 
 // failed is the error of a deployment that failed with err, with a hint of what is serving now

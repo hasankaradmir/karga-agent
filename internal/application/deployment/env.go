@@ -10,14 +10,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/materials"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/application/secrets"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
+	"github.com/hasankaradmir/karga-agent/internal/domain/addressing"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -25,12 +27,14 @@ import (
 // support, the state home, and the keeper of secret material. karga-agent makes one per state
 // home; nothing in it changes after NewEnv.
 type Env struct {
-	host        *proxyops.Host
+	platform    *platform.Platform
 	secrets     Secrets
 	proxies     *releaseproxy.Proxies
 	files       ports.Files
 	allowedCaps []string
-	poll, every time.Duration
+	ready       *readiness.Checker
+	materials   *materials.Materializer
+	every       time.Duration
 	log         *slog.Logger
 }
 
@@ -59,25 +63,28 @@ type Secrets interface {
 	Register(resources []resource.Resource)
 }
 
-// NewEnv returns the deployment environment of host.
-func NewEnv(host *proxyops.Host, c EnvConfig) *Env {
+// NewEnv returns the deployment environment of platform.
+func NewEnv(platform *platform.Platform, c EnvConfig) *Env {
 	if c.Secrets == nil {
 		c.Secrets = secrets.New(secrets.Config{})
 	}
-	return &Env{host: host, secrets: c.Secrets, proxies: releaseproxy.New(host, c.Files), files: c.Files, allowedCaps: c.AllowedCaps,
-		poll: or(c.PollInterval, 500*time.Millisecond), every: or(c.WaitEvery, 2*time.Second), log: c.Log}
+	poll, every := or(c.PollInterval, 500*time.Millisecond), or(c.WaitEvery, 2*time.Second)
+	return &Env{platform: platform, secrets: c.Secrets, proxies: releaseproxy.New(platform, c.Files), files: c.Files, allowedCaps: c.AllowedCaps,
+		ready: readiness.New(platform, poll, every), materials: materials.New(c.Files.Releases, c.Secrets), every: every, log: c.Log}
 }
 
-// gateway is the host gateway, logging to the environment's log.
+// gateway is the gateway, logging to the environment's log.
 func (e *Env) gateway(rt ports.Runtime) *gateway.Gateway {
-	return gateway.New(rt, e.host, e.gatewayFiles()).WithLog(e.log)
+	return gateway.New(rt, e.platform, e.gatewayFiles()).WithLog(e.log)
 }
 
-// Host is the host the deployments run on.
-func (e *Env) Host() *proxyops.Host { return e.host }
+// Platform is the platform the deployments run on.
+func (e *Env) Platform() *platform.Platform { return e.platform }
 
-func (e *Env) pollInterval() time.Duration { return e.poll }
-func (e *Env) waitEvery() time.Duration    { return e.every }
+// Readiness is the checker deployments wait for their workloads with.
+func (e *Env) Readiness() *readiness.Checker { return e.ready }
+
+func (e *Env) waitEvery() time.Duration { return e.every }
 
 func or(d, def time.Duration) time.Duration {
 	if d > 0 {
@@ -86,23 +93,19 @@ func or(d, def time.Duration) time.Duration {
 	return def
 }
 
-// Materialize writes rs's Configs and Secrets for revision of rel (ports.ReleaseFiles), after giving
-// every secret value to the log redactor.
-func (e *Env) Materialize(rel string, revision int, rs []resource.Resource) (map[planning.Key]string, error) {
-	e.secrets.Register(rs)
-	return e.files.Releases.Materialize(rel, revision, rs)
-}
+// Materials writes and reads the Config and Secret files of the deployments.
+func (e *Env) Materials() *materials.Materializer { return e.materials }
 
 // Files are the files deployments keep.
 func (e *Env) Files() ports.Files { return e.files }
 
-// gatewayFiles are the files of the host gateway.
+// gatewayFiles are the files of the gateway.
 func (e *Env) gatewayFiles() gateway.Files {
 	return gateway.Files{Gateway: e.files.Gateway, Settings: e.files.GatewaySettings, Releases: e.files.Releases}
 }
 
 // ReleaseSubnets is the pool release networks get their subnets from, as packages see it.
-func (e *Env) ReleaseSubnets() string { return e.host.Releases() }
+func (e *Env) ReleaseSubnets() string { return e.platform.ReleasePool() }
 
 // netMu makes a release network's subnet picked and taken at once, by every Env of the process.
 var netMu sync.Mutex
@@ -118,7 +121,7 @@ func (e *Env) createNetwork(ctx context.Context, rt ports.Runtime, req ports.Net
 		if taken, err = rt.NetworkSubnets(ctx); err != nil {
 			return err
 		}
-		if req.Subnet, err = proxyops.FreeReleaseSubnet(e.host.Releases(), taken); err != nil {
+		if req.Subnet, err = addressing.FreeReleaseSubnet(e.platform.ReleasePool(), taken); err != nil {
 			return err
 		}
 		if err = rt.CreateNetwork(ctx, req); !errors.Is(err, ports.ErrSubnetTaken) {

@@ -13,6 +13,7 @@ import (
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
+	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -65,17 +66,13 @@ func (ct *Containers) logTargets(ctx context.Context, req LogsRequest) ([]logTar
 	if err != nil {
 		return nil, err
 	}
-	var all []logTarget
-	var proxy *logTarget
-	for _, a := range applied {
-		switch {
-		case a.Kind == resource.KindWorkload:
-			all = append(all, logTarget{a.Name, a.RuntimeName})
-		case a.Kind == planning.KindProxy && a.Name == planning.ProxyResource:
-			proxy = &logTarget{"proxy", a.RuntimeName}
-		}
-	}
-	slices.SortFunc(all, func(a, b logTarget) int { return strings.Compare(a.label, b.label) })
+	return selectLogTargets(req, applied)
+}
+
+// selectLogTargets are the containers of release req.Release (applied) whose logs req asks for: its
+// proxy, the workloads named, or every workload, in name order.
+func selectLogTargets(req LogsRequest, applied []release.AppliedResource) ([]logTarget, error) {
+	all, proxy := logTargetsOf(applied)
 	if req.Proxy {
 		if proxy == nil {
 			return nil, fmt.Errorf("release %s has no proxy", req.Release)
@@ -101,6 +98,20 @@ func (ct *Containers) logTargets(ctx context.Context, req LogsRequest) ([]logTar
 		out = append(out, all[i])
 	}
 	return out, nil
+}
+
+// logTargetsOf are the workloads of applied, in name order, and its release proxy (nil: none).
+func logTargetsOf(applied []release.AppliedResource) (all []logTarget, proxy *logTarget) {
+	for _, a := range applied {
+		switch {
+		case a.Kind == resource.KindWorkload:
+			all = append(all, logTarget{a.Name, a.RuntimeName})
+		case a.Kind == planning.KindProxy && a.Name == planning.ProxyResource:
+			proxy = &logTarget{"proxy", a.RuntimeName}
+		}
+	}
+	slices.SortFunc(all, func(a, b logTarget) int { return strings.Compare(a.label, b.label) })
+	return all, proxy
 }
 
 // prefixWriter writes complete lines to w with a prefix, holding mu so lines of several

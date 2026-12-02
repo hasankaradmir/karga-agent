@@ -16,7 +16,7 @@ import (
 
 // Runtime is safe for concurrent use. Set Fail["<Op>:<name>"] to make an operation fail.
 //
-// A workload's container name ends with its digest (proxyops.WorkloadName): Calls record it
+// A workload's container name ends with its digest (platform.WorkloadName): Calls record it
 // without that suffix and Fail matches it with or without, so tests do not depend on digests.
 // Containers returns the real names.
 type Runtime struct {
@@ -102,7 +102,7 @@ func (r *Runtime) call(op, name string) error {
 var containerOps = map[string]bool{"CreateWorkload": true, "StartWorkload": true, "StopWorkload": true,
 	"DeleteWorkload": true, "GetWorkload": true, "Exec": true, "ExportPath": true, "ImportPath": true}
 
-// workloadHash is the suffix proxyops.WorkloadName adds.
+// workloadHash is the suffix platform.WorkloadName adds.
 var workloadHash = regexp.MustCompile(`-[0-9a-f]{8}$`)
 
 // unhashed drops the digest suffix from the container name of a container operation.
@@ -164,7 +164,7 @@ func (r *Runtime) Containers(release, workload string) []string {
 func (r *Runtime) WithGateway() *Runtime {
 	r.Capabilities = []string{
 		ports.CapNetworkDriver("bridge"), ports.CapVolumeDriver("local"),
-		ports.CapResourcesMemory, ports.CapResourcesCPU, ports.CapHealthcheckExec, ports.CapHostGateway,
+		ports.CapResourcesMemory, ports.CapResourcesCPU, ports.CapHealthcheckExec, ports.CapGateway,
 	}
 	return r
 }

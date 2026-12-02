@@ -15,13 +15,13 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/fsutil"
 	homedir "github.com/hasankaradmir/karga-agent/internal/home"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// Gateway are the host gateway's files under a KARGA_HOME (ports.GatewayFiles) and its settings
+// Gateway are the gateway's files under a KARGA_HOME (ports.GatewayFiles) and its settings
 // revisions (ports.GatewaySettings).
 type Gateway struct{ Home string }
 
@@ -191,7 +191,7 @@ func semaphore(home string) chan struct{} {
 
 // The gateway settings are revisions karga keeps (D40): $KARGA_HOME/gateway-settings/<n>.yaml,
 // each a document (kind Gateway), and history.yaml, who applied each and how. The highest is in
-// force; the last hostgateway.KeepRevisions are kept.
+// force; the last gateway.KeepRevisions are kept.
 func (f Gateway) settingsDir() string { return f.layout().GatewaySettings() }
 func (f Gateway) historyPath() string { return filepath.Join(f.settingsDir(), "history.yaml") }
 func (f Gateway) revisionPath(n int) string {
@@ -199,12 +199,12 @@ func (f Gateway) revisionPath(n int) string {
 }
 
 // Revisions lists the revisions kept, oldest first.
-func (f Gateway) Revisions() ([]hostgateway.SettingsRevision, error) {
+func (f Gateway) Revisions() ([]gateway.SettingsRevision, error) {
 	data, err := readIfAny(f.historyPath())
 	if err != nil || data == nil {
 		return nil, err
 	}
-	var out []hostgateway.SettingsRevision
+	var out []gateway.SettingsRevision
 	if err := yaml.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("%s: %w", f.historyPath(), err)
 	}
@@ -212,24 +212,24 @@ func (f Gateway) Revisions() ([]hostgateway.SettingsRevision, error) {
 }
 
 // Settings returns revision n (0: the one in force, or the defaults when none was applied).
-func (f Gateway) Settings(n int) (hostgateway.Settings, int, error) {
+func (f Gateway) Settings(n int) (gateway.Settings, int, error) {
 	if n == 0 {
 		revs, err := f.Revisions()
 		if err != nil || len(revs) == 0 {
-			return hostgateway.WithDefaults(hostgateway.Settings{}), 0, err
+			return gateway.WithDefaults(gateway.Settings{}), 0, err
 		}
 		n = revs[len(revs)-1].Revision
 	}
 	data, err := os.ReadFile(f.revisionPath(n))
 	if errors.Is(err, os.ErrNotExist) {
-		return hostgateway.Settings{}, n, fmt.Errorf("gateway settings revision %d: %w", n, ports.ErrNotFound)
+		return gateway.Settings{}, n, fmt.Errorf("gateway settings revision %d: %w", n, ports.ErrNotFound)
 	}
 	if err != nil {
-		return hostgateway.Settings{}, n, err
+		return gateway.Settings{}, n, err
 	}
-	s, err := hostgateway.ParseDocument(data)
+	s, err := gateway.ParseDocument(data)
 	if err == nil {
-		err = hostgateway.Validate(s)
+		err = gateway.Validate(s)
 	}
 	if err != nil {
 		return s, n, fmt.Errorf("%s: %w", f.revisionPath(n), err)
@@ -238,9 +238,9 @@ func (f Gateway) Settings(n int) (hostgateway.Settings, int, error) {
 }
 
 // WriteRevision validates s and stores it as the next revision; revisions beyond
-// hostgateway.KeepRevisions are pruned.
-func (f Gateway) WriteRevision(s hostgateway.Settings, actor, source string) (int, error) {
-	if err := hostgateway.Validate(s); err != nil {
+// gateway.KeepRevisions are pruned.
+func (f Gateway) WriteRevision(s gateway.Settings, actor, source string) (int, error) {
+	if err := gateway.Validate(s); err != nil {
 		return 0, err
 	}
 	revs, err := f.Revisions()
@@ -254,11 +254,11 @@ func (f Gateway) WriteRevision(s hostgateway.Settings, actor, source string) (in
 	if err := fsutil.MkdirAll(f.settingsDir(), 0o700); err != nil {
 		return 0, err
 	}
-	if err := writeFile(f.revisionPath(n), hostgateway.Document(s)); err != nil {
+	if err := writeFile(f.revisionPath(n), gateway.Document(s)); err != nil {
 		return 0, err
 	}
-	revs = append(revs, hostgateway.SettingsRevision{Revision: n, Time: time.Now().UTC().Truncate(time.Second), Actor: actor, Source: source})
-	for len(revs) > hostgateway.KeepRevisions {
+	revs = append(revs, gateway.SettingsRevision{Revision: n, Time: time.Now().UTC().Truncate(time.Second), Actor: actor, Source: source})
+	for len(revs) > gateway.KeepRevisions {
 		if err := os.Remove(f.revisionPath(revs[0].Revision)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return 0, err
 		}
@@ -273,7 +273,7 @@ func (f Gateway) DropRevision(n int) error {
 	if err != nil {
 		return err
 	}
-	revs = slices.DeleteFunc(revs, func(r hostgateway.SettingsRevision) bool { return r.Revision == n })
+	revs = slices.DeleteFunc(revs, func(r gateway.SettingsRevision) bool { return r.Revision == n })
 	if err := f.writeHistory(revs); err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func (f Gateway) DropRevision(n int) error {
 	return nil
 }
 
-func (f Gateway) writeHistory(revs []hostgateway.SettingsRevision) error {
+func (f Gateway) writeHistory(revs []gateway.SettingsRevision) error {
 	data, err := yaml.Marshal(revs)
 	if err != nil {
 		return err

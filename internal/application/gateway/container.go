@@ -39,7 +39,7 @@ func request(h ports.ProxyControl, dir string) ports.WorkloadRequest {
 	name := containerName(source(c, dir))
 	return ports.WorkloadRequest{
 		Name:   name,
-		Labels: map[string]string{ports.LabelManaged: "true", LabelComponent: "gateway", labelSource: source(c, dir)},
+		Labels: map[string]string{ports.LabelManaged: "true", ports.LabelComponent: "gateway", labelSource: source(c, dir)},
 		Image:  c.Image,
 		// Root only to bind low ports in the host namespace (Docker grants no ambient capabilities
 		// to other users); every capability but those two is dropped.

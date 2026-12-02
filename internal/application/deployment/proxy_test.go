@@ -9,39 +9,39 @@ import (
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
-// testHost is where the tests deploy: fake proxies and the host's network.
-var testHost = &proxyops.Host{Proxies: envoy.Offline{}, Net: hostnet.Net{}}
+// testPlatform is where the tests deploy: fake proxies and the host's network.
+var testPlatform = &platform.Platform{Proxies: envoy.Offline{}, Probe: netprobe.Prober{}}
 
-// testEnv deploys on testHost with a short poll interval, for tests that need no state home.
+// testEnv deploys on testPlatform with a short poll interval, for tests that need no state home.
 var testEnv = envAt("")
 
-// envAt deploys on testHost with home as the state home, allowing caps.
+// envAt deploys on testPlatform with home as the state home, allowing caps.
 func envAt(home string, caps ...string) *Env {
 	var files ports.Files
 	if home != "" {
 		files = homefs.Files(home)
 	}
-	return NewEnv(testHost, EnvConfig{Files: files, AllowedCaps: caps, PollInterval: time.Millisecond})
+	return NewEnv(testPlatform, EnvConfig{Files: files, AllowedCaps: caps, PollInterval: time.Millisecond})
 }
 
 // withProxySupport pretends to run on Linux (or not) for the duration of a test.
 func withProxySupport(t *testing.T, on bool) {
 	t.Helper()
-	old := testHost.Supported()
+	old := testPlatform.Supported()
 	set := func(on bool) {
 		var caps []string
 		if on {
-			caps = []string{ports.CapHostGateway}
+			caps = []string{ports.CapGateway}
 		}
-		testHost.UseRuntime(ports.RuntimeInfo{Capabilities: caps})
+		testPlatform.UseRuntime(ports.RuntimeInfo{Capabilities: caps})
 	}
 	set(on)
 	t.Cleanup(func() { set(old) })
@@ -50,9 +50,9 @@ func withProxySupport(t *testing.T, on bool) {
 // withProxies controls the proxies with px for the duration of a test.
 func withProxies(t *testing.T, px ports.ProxyControl) {
 	t.Helper()
-	old := testHost.Proxies
-	testHost.Proxies = px
-	t.Cleanup(func() { testHost.Proxies = old })
+	old := testPlatform.Proxies
+	testPlatform.Proxies = px
+	t.Cleanup(func() { testPlatform.Proxies = old })
 }
 
 // replaceManifest is manifest() with a replaceable workload and Service redis on port.
@@ -180,7 +180,7 @@ func TestProxyPlan(t *testing.T) {
 }
 
 // writeSettings stores s as the gateway settings of home, as setup.
-func writeSettings(home string, s hostgateway.Settings) error {
+func writeSettings(home string, s gateway.Settings) error {
 	_, err := (homefs.Gateway{Home: home}).WriteRevision(s, "", "settings")
 	return err
 }

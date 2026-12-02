@@ -25,13 +25,14 @@ import (
 	"time"
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/homefs"
-	"github.com/hasankaradmir/karga-agent/internal/adapters/hostnet"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/adapters/netprobe"
+	"github.com/hasankaradmir/karga-agent/internal/application/journal"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/envoy"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 
 	"github.com/hasankaradmir/karga-agent/internal/adapters/docker"
 	"github.com/hasankaradmir/karga-agent/internal/adapters/filestore"
@@ -45,7 +46,7 @@ import (
 // webPkg is a small HTTP server package; see testdata/web/values.yaml for its knobs.
 const webPkg = "testdata/web"
 
-// sharedHome is the KARGA_HOME of every test. The host gateway is one container configured from
+// sharedHome is the KARGA_HOME of every test. The gateway is one container configured from
 // one home, so tests running in parallel must share it. Tests that need the host to themselves
 // (the gateway going away, port 80, a Docker restart) do not call t.Parallel(): Go runs them
 // before the parallel ones start.
@@ -72,25 +73,25 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// removeGateway removes the host gateway container, whichever home it serves.
+// removeGateway removes the gateway container, whichever home it serves.
 func removeGateway() {
-	out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label="+gateway.LabelComponent+"=gateway").Output()
+	out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label="+ports.LabelComponent+"=gateway").Output()
 	if ids := strings.Fields(string(out)); len(ids) > 0 {
 		_ = exec.Command("docker", append([]string{"rm", "-f"}, ids...)...).Run()
 	}
 }
 
-// gatewayName returns the host gateway's container ("" if none): its name ends with a digest of
+// gatewayName returns the gateway's container ("" if none): its name ends with a digest of
 // what it is made from.
 func gatewayName(t *testing.T, rt ports.Runtime) string {
 	t.Helper()
-	objs, err := rt.ListLabeled(context.Background(), gateway.LabelComponent)
+	objs, err := rt.ListLabeled(context.Background(), ports.LabelComponent)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var names []string
 	for _, o := range objs {
-		if o.Labels[gateway.LabelComponent] == "gateway" {
+		if o.Labels[ports.LabelComponent] == "gateway" {
 			names = append(names, o.Name)
 		}
 	}
@@ -207,7 +208,7 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := hostEnv(home).Delete(context.Background(), rt, name, true); err != nil {
+		if err := platformEnv(home).Delete(context.Background(), rt, name, true); err != nil {
 			t.Errorf("cleanup %s: %v", name, err)
 		}
 		_ = store.Close()
@@ -216,8 +217,8 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 	if err != nil {
 		t.Fatal(err)
 	}
-	testHost.UseRuntime(info)
-	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Host: testHost, Files: homefs.Files(home)})
+	testPlatform.UseRuntime(info)
+	svc, err := releases.New(releases.Deps{Store: store, Runtime: rt, Platform: testPlatform, Files: homefs.Files(home)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func serviceIn(t *testing.T, home, name string) (*releases.Service, ports.Runtim
 // host's administrator would, and returns its name and port. Listeners outlive the test.
 func listener(t *testing.T, protocol string) (string, int) {
 	t.Helper()
-	_, unlock, err := gateway.Lock(context.Background(), homefs.Gateway{Home: sharedHome})
+	_, unlock, err := journal.LockGateway(context.Background(), homefs.Gateway{Home: sharedHome})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,11 +240,11 @@ func listener(t *testing.T, protocol string) (string, int) {
 	}
 	// A free port may already be another test's listener: nothing binds it until it is used.
 	port := runtimetest.FreePort(t)
-	for slices.ContainsFunc(settings.Listeners, func(l hostgateway.Listener) bool { return l.Port == port }) {
+	for slices.ContainsFunc(settings.Listeners, func(l gatewaydomain.Listener) bool { return l.Port == port }) {
 		port = runtimetest.FreePort(t)
 	}
 	name := fmt.Sprintf("l%d", port)
-	settings.Listeners = append(settings.Listeners, hostgateway.Listener{Name: name, Port: port, Protocol: protocol})
+	settings.Listeners = append(settings.Listeners, gatewaydomain.Listener{Name: name, Port: port, Protocol: protocol})
 	if err := writeSettings(sharedHome, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +253,7 @@ func listener(t *testing.T, protocol string) (string, int) {
 
 // changeGateway applies the gateway settings in force as change leaves them, as the host's
 // administrator does with karga gateway edit.
-func changeGateway(ctx context.Context, s *releases.Service, change func(*hostgateway.Settings)) error {
+func changeGateway(ctx context.Context, s *releases.Service, change func(*gatewaydomain.Settings)) error {
 	settings, _, err := s.Gateway.Settings(ctx)
 	if err != nil {
 		return err
@@ -260,13 +261,13 @@ func changeGateway(ctx context.Context, s *releases.Service, change func(*hostga
 	settings.Listen = slices.Clone(settings.Listen)
 	settings.Listeners = slices.Clone(settings.Listeners)
 	change(&settings)
-	_, err = s.Gateway.Apply(ctx, hostgateway.Document(settings), "test", true, 0)
+	_, err = s.Gateway.Apply(ctx, gatewaydomain.Document(settings), "test", true, 0)
 	return err
 }
 
 // listenerOptions sets the options of listener name.
-func listenerOptions(name string, opts hostgateway.ListenerOptions) func(*hostgateway.Settings) {
-	return func(g *hostgateway.Settings) {
+func listenerOptions(name string, opts gatewaydomain.ListenerOptions) func(*gatewaydomain.Settings) {
+	return func(g *gatewaydomain.Settings) {
 		for i := range g.Listeners {
 			if g.Listeners[i].Name == name {
 				g.Listeners[i].ListenerOptions = opts
@@ -449,16 +450,16 @@ func (p *netPinger) results() []pingResult {
 // result is the result of a pinger with one URL.
 func (p *netPinger) result() pingResult { return p.results()[0] }
 
-// testHost is the host every test deploys on: Envoy, the host's network.
-var testHost = &proxyops.Host{Proxies: envoy.Proxies{}, Net: hostnet.Net{}}
+// testPlatform is the host every test deploys on: Envoy, the host's network.
+var testPlatform = &platform.Platform{Proxies: envoy.Proxies{}, Probe: netprobe.Prober{}}
 
-// hostEnv deploys on testHost with home as the state home.
-func hostEnv(home string) *deployment.Env {
-	return deployment.NewEnv(testHost, deployment.EnvConfig{Files: homefs.Files(home)})
+// platformEnv deploys on testPlatform with home as the state home.
+func platformEnv(home string) *deployment.Env {
+	return deployment.NewEnv(testPlatform, deployment.EnvConfig{Files: homefs.Files(home)})
 }
 
 // writeSettings stores s as the gateway settings of home, as setup.
-func writeSettings(home string, s hostgateway.Settings) error {
+func writeSettings(home string, s gatewaydomain.Settings) error {
 	_, err := (homefs.Gateway{Home: home}).WriteRevision(s, "", "settings")
 	return err
 }

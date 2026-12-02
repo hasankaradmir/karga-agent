@@ -187,39 +187,14 @@ func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunnin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch running, err := s.running(op.Release); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return 0, err
-	case onRunning == nil:
-		return 0, fmt.Errorf("release %s has a running %s operation (id %d)", op.Release, running.Type, running.ID)
-	default:
-		if err := onRunning(&running); err != nil {
-			return 0, err
-		}
-		if running.Status == release.OperationRunning {
-			return 0, fmt.Errorf("release %s: operation %d left running", op.Release, running.ID)
-		}
-		running.FinishedAt = time.Now()
-		if err := s.writeOp(running); err != nil {
-			return 0, err
-		}
-	}
-	var next struct {
-		ID int64 `yaml:"id"`
-	}
-	if err := s.readYAML("next-operation.yaml", &next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := s.settleRunning(op.Release, onRunning); err != nil {
 		return 0, err
 	}
-	if next.ID == 0 {
-		next.ID = 1
-	}
-	op.ID, op.Status = next.ID, release.OperationRunning
-	next.ID++
-	data, err := encode(next)
+	id, data, err := s.nextID()
 	if err != nil {
 		return 0, err
 	}
+	op.ID, op.Status = id, release.OperationRunning
 	// The counter goes first (a crash only skips an id), then the marker (a crash leaves it naming
 	// nothing), then the operation.
 	if err := s.commit("next-operation.yaml", data); err != nil {
@@ -235,6 +210,45 @@ func (s *Store) BeginOperation(_ context.Context, op release.Operation, onRunnin
 		return 0, err
 	}
 	return op.ID, s.prune(op.Release)
+}
+
+// settleRunning ends the operation still marked running on release rel through onRunning; without
+// onRunning one is an error, and so is one onRunning leaves running.
+func (s *Store) settleRunning(rel string, onRunning func(*release.Operation) error) error {
+	running, err := s.running(rel)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case onRunning == nil:
+		return fmt.Errorf("release %s has a running %s operation (id %d)", rel, running.Type, running.ID)
+	}
+	if err := onRunning(&running); err != nil {
+		return err
+	}
+	if running.Status == release.OperationRunning {
+		return fmt.Errorf("release %s: operation %d left running", rel, running.ID)
+	}
+	running.FinishedAt = time.Now()
+	return s.writeOp(running)
+}
+
+// nextID is the id the next operation gets, and the counter to commit for the one after it.
+func (s *Store) nextID() (int64, []byte, error) {
+	var next struct {
+		ID int64 `yaml:"id"`
+	}
+	if err := s.readYAML("next-operation.yaml", &next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return 0, nil, err
+	}
+	if next.ID == 0 {
+		next.ID = 1
+	}
+	id := next.ID
+	next.ID++
+	data, err := encode(next)
+	return id, data, err
 }
 
 // prune removes rel's oldest operations beyond keepOperations.
@@ -296,26 +310,41 @@ func (s *Store) RunningOperations(context.Context) ([]release.Operation, error) 
 // ListOperations implements ports.StateStore: newest first, at most limit (default 100), only those
 // with an id above afterID, of release rel or of every release (""). Only those listed are read.
 func (s *Store) ListOperations(_ context.Context, rel string, afterID int64, limit int) ([]release.Operation, error) {
-	if rel != "" {
-		if err := checkRelease(rel); err != nil {
-			return nil, err
-		}
+	rels, err := s.releasesToList(rel)
+	if err != nil {
+		return nil, err
 	}
 	if limit <= 0 {
 		limit = 100
 	}
-	rels := []string{rel}
-	if rel == "" {
-		var err error
-		if rels, err = s.dirs("operations"); err != nil {
+	refs, err := s.refsAfter(rels, afterID)
+	if err != nil {
+		return nil, err
+	}
+	// every release's: an unreadable file hides its own only ('karga events <release>' says why)
+	return s.readRefs(refs, limit, rel == "")
+}
+
+// opRef names one operation file: its release and id.
+type opRef struct {
+	rel string
+	id  int64
+}
+
+// releasesToList are the releases ListOperations reads: rel, or every release with operations ("").
+func (s *Store) releasesToList(rel string) ([]string, error) {
+	if rel != "" {
+		if err := checkRelease(rel); err != nil {
 			return nil, err
 		}
+		return []string{rel}, nil
 	}
-	type ref struct {
-		rel string
-		id  int64
-	}
-	var refs []ref
+	return s.dirs("operations")
+}
+
+// refsAfter are the operations of rels with an id above afterID, newest first.
+func (s *Store) refsAfter(rels []string, afterID int64) ([]opRef, error) {
+	var refs []opRef
 	for _, r := range rels {
 		ids, err := s.ids(r)
 		if err != nil {
@@ -323,19 +352,25 @@ func (s *Store) ListOperations(_ context.Context, rel string, afterID int64, lim
 		}
 		for _, id := range ids {
 			if id > afterID {
-				refs = append(refs, ref{r, id})
+				refs = append(refs, opRef{r, id})
 			}
 		}
 	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].id > refs[j].id })
+	return refs, nil
+}
+
+// readRefs reads the operations of refs, at most limit; skipUnreadable leaves out one that cannot be
+// read instead of failing.
+func (s *Store) readRefs(refs []opRef, limit int, skipUnreadable bool) ([]release.Operation, error) {
 	var out []release.Operation
 	for _, r := range refs {
 		if len(out) == limit {
 			break
 		}
 		op, err := s.readOp(r.rel, r.id)
-		if err != nil && rel == "" {
-			continue // every release's: an unreadable file hides its own only ('karga events <release>' says why)
+		if err != nil && skipUnreadable {
+			continue
 		}
 		if err != nil {
 			return nil, err

@@ -9,13 +9,12 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
+	"github.com/hasankaradmir/karga-agent/internal/application/readiness"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
-
-// WithProgress sends the progress events of what runs with the returned context to fn.
-func WithProgress(ctx context.Context, fn func(Event)) context.Context { return withProgress(ctx, fn) }
 
 // WaitReady waits until each container (name -> its workload's spec) is ready, as a deployment
 // waits: Docker's health for exec checks, karga's probes for tcp and http, a crash loop or the
@@ -24,11 +23,11 @@ func (e *Env) WaitReady(ctx context.Context, rt ports.Runtime, containers map[st
 	if timeout == 0 {
 		timeout = DefaultTimeout
 	}
-	var ts []readyTarget
+	var ts []readiness.Target
 	for _, n := range slices.Sorted(maps.Keys(containers)) {
-		ts = append(ts, readyTarget{n, containers[n]})
+		ts = append(ts, readiness.Target{Name: n, Spec: containers[n]})
 	}
-	_, err := e.waitReady(ctx, rt, ts, timeout)
+	_, err := e.ready.WaitReady(ctx, rt, ts, timeout)
 	return err
 }
 
@@ -69,12 +68,12 @@ func (e *Env) RecreateVolume(ctx context.Context, rt ports.Runtime, release stri
 		reqs[i] = wr
 	}
 	for i, wr := range reqs {
-		progress(ctx, resource.KindWorkload, mounters[i].Name, PhaseRemove, "removing %s", wr.Name)
+		progress.Report(ctx, resource.KindWorkload, mounters[i].Name, progress.PhaseRemove, "removing %s", wr.Name)
 		if err := rt.DeleteWorkload(ctx, wr.Name); err != nil { // keeps its anonymous volumes
 			return err
 		}
 	}
-	progress(ctx, resource.KindVolume, vol.Labels[ports.LabelName], PhaseCreate, "creating %s again, empty", vol.Name)
+	progress.Report(ctx, resource.KindVolume, vol.Labels[ports.LabelName], progress.PhaseCreate, "creating %s again, empty", vol.Name)
 	if err := rt.DeleteVolume(ctx, vol.Name); err != nil {
 		return fmt.Errorf("remove volume %s: %w", vol.Name, err)
 	}
@@ -82,7 +81,7 @@ func (e *Env) RecreateVolume(ctx context.Context, rt ports.Runtime, release stri
 		return fmt.Errorf("create volume %s: %w", vol.Name, err)
 	}
 	for i, wr := range reqs {
-		progress(ctx, resource.KindWorkload, mounters[i].Name, PhaseCreate, "creating %s", wr.Name)
+		progress.Report(ctx, resource.KindWorkload, mounters[i].Name, progress.PhaseCreate, "creating %s", wr.Name)
 		if err := rt.CreateWorkload(ctx, wr); err != nil {
 			return err
 		}

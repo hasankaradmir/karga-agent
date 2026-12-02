@@ -10,8 +10,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/backups"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
-	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
+	"github.com/hasankaradmir/karga-agent/internal/application/restores"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 )
 
@@ -91,7 +92,7 @@ func TestVolumeRestoreReplacesOnDocker(t *testing.T) {
 	sh("db", "echo a > /var/lib/db/a")
 
 	var backup bytes.Buffer
-	res, err := s.Volumes.Backup(ctx, volumes.VolumeBackupRequest{Release: name, Volume: "data"}, &backup, nil)
+	res, err := s.Backups.Backup(ctx, backups.Request{Release: name, Volume: "data"}, &backup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestVolumeRestoreReplacesOnDocker(t *testing.T) {
 		t.Fatalf("backup: %+v", res)
 	}
 	sh("db", "echo b > /var/lib/db/b")
-	rres, err := s.Volumes.Restore(ctx, volumes.VolumeRestoreRequest{Release: name, Volume: "data", Name: "backup"}, &backup, nil)
+	rres, err := s.Restores.Restore(ctx, restores.Request{Release: name, Volume: "data", Name: "backup"}, &backup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestVolumeRestoreReplacesOnDocker(t *testing.T) {
 	if strings.Join(rres.Stopped, ",") != "db,app,reader" || rres.RestorePoint == "" {
 		t.Fatalf("restore: %+v", rres)
 	}
-	if _, err := s.Volumes.UndoRestore(ctx, name, "data", nil); err != nil {
+	if _, err := s.Restores.UndoRestore(ctx, name, "data", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := sh("db", "ls /var/lib/db"); got != "a b" {

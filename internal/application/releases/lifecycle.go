@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/domain/fault"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/deploying"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/packages"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -25,7 +25,7 @@ func valuesOptions(v Values) packages.Options {
 }
 
 // Install installs a package. Installing again with the same package and values is a no-op.
-func (lc *Lifecycle) Install(ctx context.Context, req InstallRequest, progress func(deployment.Event)) (*Result, error) {
+func (lc *Lifecycle) Install(ctx context.Context, req InstallRequest, progress progress.Emit) (*Result, error) {
 	unlock, err := lc.journal.Locks.Lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
@@ -34,7 +34,7 @@ func (lc *Lifecycle) Install(ctx context.Context, req InstallRequest, progress f
 	return lc.install(ctx, req, progress)
 }
 
-func (lc *Lifecycle) install(ctx context.Context, req InstallRequest, progress func(deployment.Event)) (*Result, error) {
+func (lc *Lifecycle) install(ctx context.Context, req InstallRequest, progress progress.Emit) (*Result, error) {
 	existing, err := lc.revisions.GetRelease(ctx, req.Name)
 	if err != nil {
 		return nil, err
@@ -59,7 +59,7 @@ func (lc *Lifecycle) install(ctx context.Context, req InstallRequest, progress f
 }
 
 // Upgrade renders the package with new values and applies the difference.
-func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress func(deployment.Event)) (*Result, error) {
+func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress progress.Emit) (*Result, error) {
 	unlock, err := lc.journal.Locks.Lock(ctx, req.Name)
 	if err != nil {
 		return nil, err
@@ -80,28 +80,9 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress f
 	}
 	options := valuesOptions(req.Values)
 	if req.ReuseValues && existing.CurrentRevision > 0 {
-		current, err := lc.journal.Store.GetRevision(ctx, req.Name, existing.CurrentRevision)
-		if err != nil {
+		if err := lc.reuseValues(ctx, req.Name, existing.CurrentRevision, &options); err != nil {
 			return nil, err
 		}
-		// writeOnly values were never stored: they must be given again.
-		hidden := secrets.MaskedPaths(current.Values)
-		if len(hidden) > 0 {
-			given, err := packages.Overrides(options.Values, nil)
-			if err != nil {
-				return nil, err
-			}
-			var missing []string
-			for _, p := range hidden {
-				if !secrets.HasValue(given, p) {
-					missing = append(missing, strings.Join(p, "."))
-				}
-			}
-			if err := missingWriteOnly(missing); err != nil {
-				return nil, err
-			}
-		}
-		options.Values.Base = secrets.DropValues(current.Values, hidden)
 	}
 	input, err := lc.planner.Render(ctx, req.Name, req.Package, req.Archive, options)
 	if err != nil {
@@ -115,8 +96,40 @@ func (lc *Lifecycle) Upgrade(ctx context.Context, req UpgradeRequest, progress f
 	return lc.deployer.Deploy(ctx, input)
 }
 
+// reuseValues bases options on the values of revision of release name. writeOnly values were
+// never stored: they must be given again.
+func (lc *Lifecycle) reuseValues(ctx context.Context, name string, revision int, options *packages.Options) error {
+	current, err := lc.journal.Store.GetRevision(ctx, name, revision)
+	if err != nil {
+		return err
+	}
+	hidden := secrets.MaskedPaths(current.Values)
+	if len(hidden) > 0 {
+		given, err := packages.Overrides(options.Values, nil)
+		if err != nil {
+			return err
+		}
+		if err := missingWriteOnly(missingWriteOnlyPaths(hidden, given)); err != nil {
+			return err
+		}
+	}
+	options.Values.Base = secrets.DropValues(current.Values, hidden)
+	return nil
+}
+
+// missingWriteOnlyPaths are the writeOnly paths of hidden the given values leave out, dotted.
+func missingWriteOnlyPaths(hidden [][]string, given map[string]any) []string {
+	var missing []string
+	for _, p := range hidden {
+		if !secrets.HasValue(given, p) {
+			missing = append(missing, strings.Join(p, "."))
+		}
+	}
+	return missing
+}
+
 // Rollback re-applies the desired state of an earlier revision as a new revision.
-func (lc *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress func(deployment.Event)) (*Result, error) {
+func (lc *Lifecycle) Rollback(ctx context.Context, req RollbackRequest, progress progress.Emit) (*Result, error) {
 	unlock, err := lc.journal.Locks.Lock(ctx, req.Name)
 	if err != nil {
 		return nil, err

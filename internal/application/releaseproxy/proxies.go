@@ -9,8 +9,9 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
+	"github.com/hasankaradmir/karga-agent/internal/application/edge"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -98,7 +99,7 @@ func config(ctx context.Context, rt ports.Runtime, plan planning.Plan, svcs Serv
 // Write writes the configuration of the release proxy of releaseName for what plan runs (override
 // names another backend alias per workload, for a replace).
 func (p *Proxies) Write(ctx context.Context, rt ports.Runtime, releaseName string, plan planning.Plan, svcs Services, override map[string]string) error {
-	return p.host.Proxies.Write(ctx, p.files.Releases.ProxyDir(releaseName), config(ctx, rt, plan, svcs, override))
+	return p.platform.Proxies.Write(ctx, p.files.Releases.ProxyDir(releaseName), config(ctx, rt, plan, svcs, override))
 }
 
 // Routes are what the release exposes on the gateway, written next to the proxy's
@@ -131,17 +132,17 @@ func (p *Proxies) containerRequest(request Request, name string, spec planning.P
 		Name:    name,
 		Labels:  ports.ManagedLabels(rel, request.Revision, planning.KindProxy, planning.ProxyResource),
 		Image:   spec.Image,
-		Command: p.host.Proxies.Command(instance(rel, name)),
+		Command: p.platform.Proxies.Command(instance(rel, name)),
 		User:    request.User,
 		Sysctls: map[string]string{"net.ipv4.ip_unprivileged_port_start": "0"},
 		// It binds its ports through the sysctl above and needs no capability (SI-13).
 		CapDrop:         []string{"ALL"},
 		NoNewPrivileges: true,
 		RestartPolicy:   "always",
-		Mounts:          []ports.Mount{{Type: ports.MountBind, Source: dir, Target: p.host.Proxies.Container().MountPath}},
-		MemoryBytes:     p.host.Proxies.Container().MemoryBytes,
-		MilliCPU:        p.host.Proxies.Container().MilliCPU,
-		PidsLimit:       p.host.Proxies.Container().Pids,
+		Mounts:          []ports.Mount{{Type: ports.MountBind, Source: dir, Target: p.platform.Proxies.Container().MountPath}},
+		MemoryBytes:     p.platform.Proxies.Container().MemoryBytes,
+		MilliCPU:        p.platform.Proxies.Container().MilliCPU,
+		PidsLimit:       p.platform.Proxies.Container().Pids,
 		LogMaxSize:      resource.DefaultLogMaxSize,
 		LogMaxFiles:     resource.DefaultLogMaxFiles,
 	}
@@ -149,7 +150,7 @@ func (p *Proxies) containerRequest(request Request, name string, spec planning.P
 		wr.Networks, wr.Aliases = []string{release.RuntimeName(rel, nets[0])}, spec.Networks[nets[0]]
 	}
 	// It publishes nothing: the gateway reaches it at its edge address (D42).
-	wr.Labels[gateway.LabelEdgeIP] = edgeIP
+	wr.Labels[edge.LabelIP] = edgeIP
 	return wr, nil
 }
 
@@ -170,24 +171,15 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 		return err
 	}
 	dir := p.files.Releases.ProxyDir(request.Release)
-	if err := p.host.Proxies.WriteInstance(dir, instance(request.Release, c.RuntimeName), request.Release, 0o600); err != nil {
+	if err := p.platform.Proxies.WriteInstance(dir, instance(request.Release, c.RuntimeName), request.Release, 0o600); err != nil {
 		return err
 	}
 	if owned[ports.ObjectWorkload+"/"+c.RuntimeName] && (c.Applied == nil || c.Applied.RuntimeName != c.RuntimeName) {
-		if err := proxyops.RemoveWorkload(ctx, rt, c.RuntimeName); err != nil {
+		if err := ports.RemoveWorkload(ctx, rt, c.RuntimeName); err != nil {
 			return err
 		}
 	}
-	if err := gateway.EnsureEdge(ctx, rt, p.host.Edge()); err != nil {
-		return err
-	}
-	avoid := "" // a proxy this one replaces keeps its address until it goes
-	if c.Applied != nil {
-		if st, err := rt.GetWorkload(ctx, c.Applied.RuntimeName); err == nil {
-			avoid = st.Labels[gateway.LabelEdgeIP]
-		}
-	}
-	ip, err := gateway.EdgeIP(ctx, rt, p.files.Gateway, p.host.Edge(), request.Release, avoid)
+	ip, err := p.edgeAddress(ctx, rt, request.Release, c)
 	if err != nil {
 		return err
 	}
@@ -199,15 +191,36 @@ func (p *Proxies) Create(ctx context.Context, rt ports.Runtime, request Request,
 	if err := rt.CreateWorkload(ctx, wr); err != nil {
 		return err
 	}
-	for _, n := range sortedNetworks(*c.Proxy)[1:] {
-		if err := rt.ConnectNetwork(ctx, wr.Name, release.RuntimeName(request.Release, n), c.Proxy.Networks[n], ""); err != nil {
-			return err
-		}
-	}
-	if err := rt.ConnectNetwork(ctx, wr.Name, gateway.EdgeNetwork, nil, ip); err != nil {
+	if err := connectNetworks(ctx, rt, request.Release, wr.Name, *c.Proxy, ip); err != nil {
 		return err
 	}
 	return rt.StartWorkload(ctx, wr.Name)
+}
+
+// edgeAddress is the edge address of proxy c, on an edge network that exists: of the release's
+// pair, the one a proxy c replaces does not hold (it keeps its address until it goes).
+func (p *Proxies) edgeAddress(ctx context.Context, rt ports.Runtime, rel string, c planning.Change) (string, error) {
+	if err := edge.Ensure(ctx, rt, p.platform.EdgePool()); err != nil {
+		return "", err
+	}
+	avoid := ""
+	if c.Applied != nil {
+		if st, err := rt.GetWorkload(ctx, c.Applied.RuntimeName); err == nil {
+			avoid = st.Labels[edge.LabelIP]
+		}
+	}
+	return edge.IP(ctx, rt, p.files.Gateway, p.platform.EdgePool(), rel, avoid)
+}
+
+// connectNetworks connects proxy container name to the release's networks after its first, and to
+// the edge network at ip.
+func connectNetworks(ctx context.Context, rt ports.Runtime, rel, name string, spec planning.ProxySpec, ip string) error {
+	for _, n := range sortedNetworks(spec)[1:] {
+		if err := rt.ConnectNetwork(ctx, name, release.RuntimeName(rel, n), spec.Networks[n], ""); err != nil {
+			return err
+		}
+	}
+	return rt.ConnectNetwork(ctx, name, edge.Network, nil, ip)
 }
 
 // Remove deletes the proxy container c had; with dropConfig the release's proxy files go too.
@@ -218,7 +231,7 @@ func (p *Proxies) Remove(ctx context.Context, rt ports.Runtime, rel string, c pl
 	if !dropConfig {
 		return nil
 	}
-	if err := gateway.ReleaseEdge(ctx, p.files.Gateway, rel); err != nil { // the release's last proxy went
+	if err := edge.Release(ctx, p.files.Gateway, rel); err != nil { // the release's last proxy went
 		return err
 	}
 	return p.files.Releases.RemoveProxyConfig(rel)
@@ -226,20 +239,20 @@ func (p *Proxies) Remove(ctx context.Context, rt ports.Runtime, rel string, c pl
 
 // RemoveContainer deletes a release proxy container and its instance directory.
 func (p *Proxies) RemoveContainer(ctx context.Context, rt ports.Runtime, rel, name string) error {
-	if err := proxyops.RemoveWorkload(ctx, rt, name); err != nil {
+	if err := ports.RemoveWorkload(ctx, rt, name); err != nil {
 		return err
 	}
 	return p.files.Releases.RemoveProxyInstance(rel, instance(rel, name))
 }
 
-// GatewayRoutesTo reports whether the host gateway sends traffic to proxy container o (to its
+// GatewayRoutesTo reports whether the gateway sends traffic to proxy container o (to its
 // edge address): then an interrupted proxy replace switched over to it.
 func (p *Proxies) GatewayRoutesTo(o ports.Object) bool {
-	ip := o.Labels[gateway.LabelEdgeIP]
+	ip := o.Labels[edge.LabelIP]
 	if ip == "" {
 		return false
 	}
-	eps, _ := p.host.Proxies.Endpoints(p.files.Gateway.Dir())
+	eps, _ := p.platform.Proxies.Endpoints(p.files.Gateway.Dir())
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, ip+":") {
 			return true
@@ -259,7 +272,7 @@ func (p *Proxies) RoutedTo(ctx context.Context, rt ports.Runtime, rel, name, nex
 	if err != nil {
 		return false
 	}
-	eps, _ := p.host.Proxies.Endpoints(p.files.Releases.ProxyDir(rel))
+	eps, _ := p.platform.Proxies.Endpoints(p.files.Releases.ProxyDir(rel))
 	for _, ep := range eps {
 		if strings.HasPrefix(ep, planning.BackendAlias(name, rev)+":") {
 			return true
@@ -281,9 +294,11 @@ type Request struct {
 // Proxies runs the release proxies of a state home (ADR-0010): their configuration, containers,
 // edge addresses and what they route to. karga-agent makes one per home; nothing in it changes.
 type Proxies struct {
-	host  *proxyops.Host
-	files ports.Files
+	platform *platform.Platform
+	files    ports.Files
 }
 
-// New returns the release proxies of host, keeping their files in files.
-func New(host *proxyops.Host, files ports.Files) *Proxies { return &Proxies{host: host, files: files} }
+// New returns the release proxies of platform, keeping their files in files.
+func New(platform *platform.Platform, files ports.Files) *Proxies {
+	return &Proxies{platform: platform, files: files}
+}

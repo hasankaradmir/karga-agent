@@ -54,31 +54,53 @@ func reverse[T any](s []T) []T {
 	return out
 }
 
+// OrderBy orders rs so that each resource comes after those deps says it depends on (Kahn's
+// algorithm); among those ready at once, by kind rank, then name. A dependency on a resource not in
+// rs, or a cycle, is an error.
 func OrderBy(rs []resource.Resource, deps func(resource.Resource) []Key) ([]resource.Resource, error) {
 	byKey := map[Key]resource.Resource{}
 	for _, r := range rs {
 		byKey[KeyOf(r)] = r
 	}
-	indegree := map[Key]int{}
-	dependents := map[Key][]Key{}
+	indegree, dependents, err := edges(rs, byKey, deps)
+	if err != nil {
+		return nil, err
+	}
+	out := kahn(byKey, indegree, dependents)
+	if len(out) < len(byKey) {
+		return nil, cycleError(indegree)
+	}
+	return out, nil
+}
+
+// edges counts, for each resource of rs, how many it depends on, and lists who depends on each.
+func edges(rs []resource.Resource, byKey map[Key]resource.Resource, deps func(resource.Resource) []Key) (indegree map[Key]int, dependents map[Key][]Key, err error) {
+	indegree, dependents = map[Key]int{}, map[Key][]Key{}
 	for _, r := range rs {
 		k := KeyOf(r)
 		indegree[k] += 0
 		for _, d := range deps(r) {
 			if _, ok := byKey[d]; !ok {
-				return nil, fmt.Errorf("%s %q depends on undefined %s %q", k.Kind, k.Name, d.Kind, d.Name)
+				return nil, nil, fmt.Errorf("%s %q depends on undefined %s %q", k.Kind, k.Name, d.Kind, d.Name)
 			}
 			indegree[k]++
 			dependents[d] = append(dependents[d], k)
 		}
 	}
+	return indegree, dependents, nil
+}
 
-	less := func(a, b Key) bool {
-		if kindRank[a.Kind] != kindRank[b.Kind] {
-			return kindRank[a.Kind] < kindRank[b.Kind]
-		}
-		return a.Name < b.Name
+// keyLess orders keys by kind rank, then name.
+func keyLess(a, b Key) bool {
+	if kindRank[a.Kind] != kindRank[b.Kind] {
+		return kindRank[a.Kind] < kindRank[b.Kind]
 	}
+	return a.Name < b.Name
+}
+
+// kahn takes, while any is left, the first ready resource (keyLess) and readies those that waited
+// only for it. It consumes indegree: what is left above zero is in a cycle.
+func kahn(byKey map[Key]resource.Resource, indegree map[Key]int, dependents map[Key][]Key) []resource.Resource {
 	var ready []Key
 	for k, n := range indegree {
 		if n == 0 {
@@ -87,7 +109,7 @@ func OrderBy(rs []resource.Resource, deps func(resource.Resource) []Key) ([]reso
 	}
 	var out []resource.Resource
 	for len(ready) > 0 {
-		sort.Slice(ready, func(i, j int) bool { return less(ready[i], ready[j]) })
+		sort.Slice(ready, func(i, j int) bool { return keyLess(ready[i], ready[j]) })
 		k := ready[0]
 		ready = ready[1:]
 		out = append(out, byKey[k])
@@ -98,15 +120,17 @@ func OrderBy(rs []resource.Resource, deps func(resource.Resource) []Key) ([]reso
 			}
 		}
 	}
-	if len(out) < len(byKey) {
-		var cyc []string
-		for k, n := range indegree {
-			if n > 0 {
-				cyc = append(cyc, string(k.Kind)+"/"+k.Name)
-			}
+	return out
+}
+
+// cycleError names the resources a cycle leaves waiting.
+func cycleError(indegree map[Key]int) error {
+	var cyc []string
+	for k, n := range indegree {
+		if n > 0 {
+			cyc = append(cyc, string(k.Kind)+"/"+k.Name)
 		}
-		sort.Strings(cyc)
-		return nil, fmt.Errorf("circular dependency between %s", strings.Join(cyc, ", "))
 	}
-	return out, nil
+	sort.Strings(cyc)
+	return fmt.Errorf("circular dependency between %s", strings.Join(cyc, ", "))
 }

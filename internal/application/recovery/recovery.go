@@ -23,7 +23,7 @@ const retryMax = 5 * time.Minute
 // deploy their revision again: the executor skips what is already done. Uninstall runs again. Each
 // resumes with the options its request gave (--delete-volumes, --keep-history, --strategy,
 // --timeout), recorded with the operation. Other operations are aborted; an interrupted volume
-// backup starts what it stopped again (volumes.Service.ResumeBackup), the reconciler what a repair left.
+// backup starts what it stopped again (backups.Service.ResumeBackup), the reconciler what a repair left.
 //
 // It takes the lock of every release it resumes before it returns, then resumes them one by one in
 // the background: a command on one of them waits for its resume; commands on the others run at once.
@@ -137,9 +137,9 @@ func (rc *Recovery) resume(ctx context.Context, current release.Release, operati
 			KeepHistory: operation.Options.KeepHistory, DeleteVolumes: operation.Options.DeleteVolumes})
 		return err
 	case release.OpVolumeRestore:
-		return rc.volumes.ResumeRestore(ctx, current, operation)
+		return rc.restores.ResumeRestore(ctx, current, operation)
 	case release.OpVolumeBackup:
-		return rc.volumes.ResumeBackup(ctx, current, operation)
+		return rc.backups.ResumeBackup(ctx, current, operation)
 	}
 	if err := operation.Abort("interrupted: karga-agent stopped"); err != nil {
 		return err

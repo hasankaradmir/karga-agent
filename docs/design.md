@@ -93,33 +93,55 @@ internal/application/secrets    secret material: keyed digests, the Secret value
                                 their restore, the log redactor, masked operations and writeOnly values
 internal/application/journal    operations as recorded (begin, finish), per-release locks and the
                                 gateway lock order, the actor and agent of a request
-internal/application/volumes    volume backup, restore, restore points, their resume
+internal/application/backups    volume backups (the archive format) and starting again what an
+                                interrupted one stopped
+internal/application/restores   volume restores, restore points and undo, finishing an interrupted one
+internal/application/mounting   what both share: the workloads mounting a volume, stopping and
+                                starting them in dependsOn order
 internal/application/events     the broker that pushes recorded operations to `events -f` watchers
+internal/application/materials  a revision's Config and Secret files: written for mounting (the
+                                redactor learns the values first), envFrom values, restored for a
+                                recreated volume (materials.Materializer)
+internal/application/readiness  whether workloads are ready and healthy: the deployment's wait, the
+                                one-off check status and repairs make (readiness.Checker)
+internal/application/progress   the live progress events of a deployment or a volume operation
+                                (progress.With on the context, progress.Report; the API streams them)
 internal/application/reconciler when to repair a release: Docker events, a timer, a queue
-internal/application/deployment executes a plan: what the host supports, materialized files, pulls,
-                                probes, and when the release proxy and the gateway change
+internal/application/deployment executes a plan: what the runtime supports, materialized files, pulls,
+                                waits (readiness), and when the release proxy and the gateway change
                                 (deployment.Env, made once by NewEnv with the state home and the
-                                secret keeper; Env.Diff = planning.Make + host checks)
+                                secret keeper; Env.Diff = planning.Make + platform checks)
 internal/application/releaseproxy a release's Envoy: its configuration, container, edge address, what
                                 it routes to and its removal (ADR-0010); the executor calls it
-internal/application/gateway    the host gateway: its settings' files and revisions, exposures, its Envoy
+internal/application/gateway    the gateway: its settings' files and revisions, exposures, its Envoy
+internal/application/edge       the edge network the gateway reaches the release proxies on, and each
+                                release's pair of addresses on it (D42)
 internal/application/gatewaysettings  reads and changes the gateway settings, as documents only
-internal/application/proxyops   what both share: runtime names and removal, the proxy Host
+internal/application/platform   what they share of the machine: the proxies' control, network probes,
+                                the address pools in use, whether the runtime can run the proxies
 internal/domain/release         releases, revisions, operations, their lifecycle rules, runtime names and
                                 the repair policy (RepairHistory: backoff, giving up)
-internal/domain/hostgateway     the gateway settings: document, validation, listener limits, what a
-                                change is and which addresses it opens to other machines
-internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid)
+internal/domain/gateway         the gateway settings: document, validation, listener limits, what a
+                                change is and which addresses it opens to other machines; who may claim a
+                                listener, host and path or certificate (Claims), protocol fit
+internal/domain/addressing      the address pools' rules: edge and release subnets, the free /24, the
+                                pair of edge addresses a release proxy gets (PickPair)
+internal/domain/materials       which files a resource gives its containers to mount (DirsOf: a
+                                Config's files, a Secret's values, in configs/ and secrets/)
+internal/domain/health          the rules of karga's tcp/http health checks: interval, start period,
+                                retries, when failures make a workload unhealthy (health.Tracker)
+internal/domain/fault           the error kinds the domain returns (ports.ErrInvalid is fault.ErrInvalid;
+                                so are ErrConflict and ErrPortInUse)
 internal/domain/mounts          what a volume operation acts on: the workloads mounting a volume, what
                                 a backup or restore stops and starts again (dependsOn order)
 internal/domain/planning        the plan: resource digests, diff, dependency order, update strategy,
                                 the release proxy's spec (planning.Make; no runtime, no files)
-internal/ports                  Runtime, StateStore, ProxyControl and HostNet; the file ports (KeyStore,
+internal/ports                  Runtime (with RemoveWorkload), StateStore, ProxyControl and NetProbe; the file ports (KeyStore,
                                 ReleaseFiles, GatewayFiles, GatewaySettings, VolumeFiles; the
                                 application touches no file itself); contract suites
 internal/adapters/socketapi     the API on the unix socket: maps karga-sdk/api to the release service,
                                 the errors' kinds, each request's actor and agent
-internal/adapters/{docker,filestore,envoy,hostnet,homefs}  the ports' implementations (homefs: the
+internal/adapters/{docker,filestore,envoy,netprobe,homefs}  the ports' implementations (homefs: the
                                 files under KARGA_HOME) (envoy.Offline: no Envoy, for tests)
 internal/testing/fakeruntime    the in-memory Runtime the unit tests use
 internal/infrastructure/{logging,config}
@@ -141,7 +163,7 @@ karga-agent is layered (ADR-0020), each layer importing only those below it, whi
   volume operation stops. No ports, no use cases, no files.
 - **Application** (`internal/application`): the use cases. They orchestrate the domain and reach
   the container runtime, the state, the proxies, the host's network and every file only through
-  `ports` (`Runtime`, `StateStore`, `ProxyControl`, `HostNet` and the file ports); the application
+  `ports` (`Runtime`, `StateStore`, `ProxyControl`, `NetProbe` and the file ports); the application
   has no `KARGA_HOME` path and calls no file function.
 - **Adapters** (`internal/adapters`): the ports' implementations (Docker, the file store, Envoy, the
   host network, `homefs`) and the driving one, `socketapi`, the only package that knows the API.

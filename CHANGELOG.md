@@ -30,4 +30,16 @@ karga-agent before its first release: the per-host server of karga (D49).
 - **Code layout:** domain, application, ports and adapters (ADR-0020); the release service's use
   cases hold only what they use; secret material is kept in one package
   (`application/secrets`); repairs, recovery and the deploy steps they share have their own packages, and so does the
-  release proxy.
+  release proxy. What the proxies and probes need of the machine is `application/platform`; there is
+  no "host" in the code's names any more (`domain/gateway`, `adapters/netprobe`, `ports.NetProbe`).
+  The address pools' rules are pure functions in `domain/addressing`.
+  Progress events are one type in `application/progress`, shared by deployments and volumes.
+  The health check rules are `domain/health`; waiting for and checking workloads is
+  `application/readiness`, which status and repairs use without the deployment executor.
+  The edge network is `application/edge`; the gateway lock is `journal.LockGateway`.
+  Who may claim a gateway listener, route or certificate is a domain rule (`gateway.Claims`).
+  Volume backups and restores are separate use cases (`application/backups`, `application/restores`),
+  sharing `application/mounting`.
+  `golangci-lint` keeps functions small: cognitive complexity 15, nesting 6, 60 lines or 40 statements.
+  Which files a Config or Secret gives is `domain/materials`; writing and reading them is
+  `application/materials`, and the file adapter no longer knows resource kinds.

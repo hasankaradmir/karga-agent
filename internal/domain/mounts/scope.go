@@ -15,28 +15,8 @@ import (
 // dependsOn (one of their Services), at any depth, in start order: dependencies first. Stopping
 // them goes the other way.
 func WithDependents(rs []resource.Resource, names []string) ([]string, error) {
-	target := map[string]string{} // Service -> its workload
-	for _, r := range rs {
-		if s, ok := r.Spec.(*resource.ServiceSpec); ok {
-			target[r.Metadata.Name] = s.Workload
-		}
-	}
-	// Workloads only, ordered by dependsOn alone: rs need not hold networks, volumes or files.
-	var ws []resource.Resource
-	for _, r := range rs {
-		if _, ok := r.Spec.(*resource.WorkloadSpec); ok {
-			ws = append(ws, r)
-		}
-	}
-	ordered, err := planning.OrderBy(ws, func(r resource.Resource) []planning.Key {
-		var deps []planning.Key
-		for _, s := range r.Spec.(*resource.WorkloadSpec).DependsOn {
-			if w, ok := target[s]; ok {
-				deps = append(deps, planning.Key{Kind: resource.KindWorkload, Name: w})
-			}
-		}
-		return deps
-	})
+	target := serviceTargets(rs)
+	ordered, err := orderedWorkloads(rs, target)
 	if err != nil {
 		return nil, err
 	}
@@ -57,6 +37,37 @@ func WithDependents(rs []resource.Resource, names []string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// serviceTargets are the workload each Service of rs targets, by Service name.
+func serviceTargets(rs []resource.Resource) map[string]string {
+	target := map[string]string{}
+	for _, r := range rs {
+		if s, ok := r.Spec.(*resource.ServiceSpec); ok {
+			target[r.Metadata.Name] = s.Workload
+		}
+	}
+	return target
+}
+
+// orderedWorkloads are the workloads of rs in start order, by dependsOn alone (through target): rs
+// need not hold networks, volumes or files.
+func orderedWorkloads(rs []resource.Resource, target map[string]string) ([]resource.Resource, error) {
+	var ws []resource.Resource
+	for _, r := range rs {
+		if _, ok := r.Spec.(*resource.WorkloadSpec); ok {
+			ws = append(ws, r)
+		}
+	}
+	return planning.OrderBy(ws, func(r resource.Resource) []planning.Key {
+		var deps []planning.Key
+		for _, s := range r.Spec.(*resource.WorkloadSpec).DependsOn {
+			if w, ok := target[s]; ok {
+				deps = append(deps, planning.Key{Kind: resource.KindWorkload, Name: w})
+			}
+		}
+		return deps
+	})
 }
 
 // Mounter is a workload that mounts a volume: its name, container and mount.

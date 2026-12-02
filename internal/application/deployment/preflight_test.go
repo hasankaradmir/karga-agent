@@ -9,8 +9,7 @@ import (
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
 	"github.com/hasankaradmir/karga-agent/internal/testing/fakeruntime"
@@ -80,7 +79,7 @@ func TestPreflightExposures(t *testing.T) {
 	}
 	defer func() { _ = l.Close() }()
 	home := t.TempDir()
-	if err := writeSettings(home, hostgateway.Settings{Listeners: []hostgateway.Listener{{Name: "busy", Port: l.Addr().(*net.TCPAddr).Port, Protocol: hostgateway.ProtocolTCP}}}); err != nil {
+	if err := writeSettings(home, gateway.Settings{Listeners: []gateway.Listener{{Name: "busy", Port: l.Addr().(*net.TCPAddr).Port, Protocol: gateway.ProtocolTCP}}}); err != nil {
 		t.Fatal(err)
 	}
 	rt := fakeruntime.New()
@@ -89,20 +88,6 @@ func TestPreflightExposures(t *testing.T) {
 	_, err = envAt(home).Preflight(context.Background(), rt, info, "web", []string{"docker"}, []resource.Resource{webWithPort(80), svc})
 	if !errors.Is(err, ports.ErrPortInUse) || !strings.Contains(err.Error(), "another process on this host") {
 		t.Fatalf("host process: %v", err)
-	}
-}
-
-func TestIPOverlap(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		want bool
-	}{
-		{"127.0.0.1", "127.0.0.1", true}, {"0.0.0.0", "127.0.0.1", true}, {"::", "10.0.0.1", true},
-		{"", "127.0.0.1", true}, {"127.0.0.1", "10.0.0.1", false},
-	} {
-		if got := proxyops.IPOverlap(c.a, c.b); got != c.want {
-			t.Errorf("proxyops.IPOverlap(%q, %q) = %v", c.a, c.b, got)
-		}
 	}
 }
 

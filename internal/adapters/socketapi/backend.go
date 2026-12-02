@@ -3,21 +3,19 @@ package socketapi
 import (
 	"context"
 	"io"
-	"time"
 
 	"github.com/hasankaradmir/karga-sdk/api"
 	apiserver "github.com/hasankaradmir/karga-sdk/api/server"
-	"github.com/hasankaradmir/karga-sdk/packages"
 	"github.com/hasankaradmir/karga-sdk/resource"
 
-	"github.com/hasankaradmir/karga-agent/internal/application/deployment"
+	"github.com/hasankaradmir/karga-agent/internal/application/backups"
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/application/gatewaysettings"
 	"github.com/hasankaradmir/karga-agent/internal/application/journal"
 	"github.com/hasankaradmir/karga-agent/internal/application/releases"
 	"github.com/hasankaradmir/karga-agent/internal/application/repairs"
-	"github.com/hasankaradmir/karga-agent/internal/application/volumes"
-	"github.com/hasankaradmir/karga-agent/internal/domain/hostgateway"
+	"github.com/hasankaradmir/karga-agent/internal/application/restores"
+	gatewaydomain "github.com/hasankaradmir/karga-agent/internal/domain/gateway"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
 	"github.com/hasankaradmir/karga-agent/internal/ports"
@@ -30,7 +28,8 @@ type Backend struct {
 	repairs    *repairs.Repairs
 	reads      *releases.Reads
 	containers *releases.Containers
-	volumes    *volumes.Service
+	backups    *backups.Service
+	restores   *restores.Service
 	gateway    *gatewaysettings.Service
 	streams    context.Context
 	watch      func(ctx context.Context, name string, limit int, send func(release.Operation) error) error
@@ -39,7 +38,7 @@ type Backend struct {
 // NewBackend serves svc. Log streams and exec sessions end when streams does (the server stops):
 // they would hold its shutdown, which waits for running operations, for nothing.
 func NewBackend(svc *releases.Service, streams context.Context) Backend {
-	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, volumes: svc.Volumes, gateway: svc.Gateway, streams: streams, watch: svc.Watch}
+	return Backend{lifecycle: svc.Lifecycle, repairs: svc.Repairs, reads: svc.Reads, containers: svc.Containers, backups: svc.Backups, restores: svc.Restores, gateway: svc.Gateway, streams: streams, watch: svc.Watch}
 }
 
 // stream is ctx, also canceled when the server stops.
@@ -58,27 +57,6 @@ var _ api.Backend = Backend{}
 // mutations on a context that is not canceled then, and gives the client's with ClientContext.
 func wait(ctx context.Context) context.Context {
 	return journal.WithWait(ctx, apiserver.ClientContext(ctx))
-}
-
-func common(o api.CommonOptions) releases.CommonOptions {
-	return releases.CommonOptions{DryRun: o.DryRun, Timeout: time.Duration(o.Timeout), HistoryMax: o.HistoryMax, Force: o.Force, DeleteVolumes: o.DeleteVolumes}
-}
-
-func values(v api.ValuesInput) releases.Values {
-	out := releases.Values{Files: v.Files, Strict: v.Strict}
-	for _, s := range v.Sets {
-		out.Sets = append(out.Sets, packages.Set{Expr: s.Expr, String: s.String})
-	}
-	return out
-}
-
-func events(progress func(api.Event)) func(deployment.Event) {
-	if progress == nil {
-		return nil
-	}
-	return func(e deployment.Event) {
-		progress(api.Event{Kind: e.Kind, Name: e.Name, Phase: api.Phase(e.Phase), Detail: e.Detail})
-	}
 }
 
 // Install implements api.Backend.
@@ -192,28 +170,21 @@ func (b Backend) Exec(ctx context.Context, req api.ExecRequest) (int, error) {
 
 // BackupVolume implements api.Backend.
 func (b Backend) BackupVolume(ctx context.Context, req api.VolumeBackupRequest, w io.Writer) (*api.VolumeResult, error) {
-	res, err := b.volumes.Backup(wait(ctx), volumes.VolumeBackupRequest{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
+	res, err := b.backups.Backup(wait(ctx), backups.Request{Release: req.Release, Volume: req.Volume, Live: req.Live}, w, nil)
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
 // RestoreVolume implements api.Backend.
 func (b Backend) RestoreVolume(ctx context.Context, req api.VolumeRestoreRequest, r io.Reader, progress func(api.Event)) (*api.VolumeResult, error) {
-	res, err := b.volumes.Restore(wait(ctx), volumes.VolumeRestoreRequest{Release: req.Release, Volume: req.Volume, Force: req.Force,
+	res, err := b.restores.Restore(wait(ctx), restores.Request{Release: req.Release, Volume: req.Volume, Force: req.Force,
 		Merge: req.Merge, NoRestorePoint: req.NoRestorePoint, Name: req.Name}, r, events(progress))
 	return wireVolume(req.Release, req.Volume, res), err
 }
 
 // UndoRestoreVolume implements api.Backend.
 func (b Backend) UndoRestoreVolume(ctx context.Context, req api.VolumeUndoRestoreRequest, progress func(api.Event)) (*api.VolumeResult, error) {
-	res, err := b.volumes.UndoRestore(wait(ctx), req.Release, req.Volume, events(progress))
+	res, err := b.restores.UndoRestore(wait(ctx), req.Release, req.Volume, events(progress))
 	return wireVolume(req.Release, req.Volume, res), err
-}
-
-func wireVolume(rel, vol string, res *volumes.VolumeResult) *api.VolumeResult {
-	if res == nil {
-		return nil
-	}
-	return &api.VolumeResult{Release: rel, Volume: vol, Stopped: res.Stopped, Downtime: api.Duration(res.Downtime), RestorePoint: res.RestorePoint}
 }
 
 // Reconcile implements api.Backend.
@@ -258,11 +229,6 @@ func (b Backend) Events(ctx context.Context, req api.EventsRequest) ([]api.Opera
 	return wireAll(ops, wireOperation), err
 }
 
-func wireOperation(o release.Operation) api.Operation {
-	return api.Operation{ID: o.ID, Release: o.Release, Type: api.OperationType(o.Type), Revision: o.Revision, Status: api.OperationStatus(o.Status),
-		Actor: o.Actor, Steps: wireAll(o.Steps, wireStep), Error: o.Error, Downtime: api.Duration(o.Downtime), StartedAt: o.StartedAt, FinishedAt: o.FinishedAt}
-}
-
 // ListGatewayRoutes implements api.Backend.
 func (b Backend) ListGatewayRoutes(ctx context.Context) ([]api.Exposed, error) {
 	routes, err := b.gateway.Routes(ctx)
@@ -282,7 +248,7 @@ func (b Backend) GetGatewayHealth(ctx context.Context) (api.GatewayState, error)
 func (b Backend) DiffGateway(ctx context.Context, doc api.GatewayDocument) (api.GatewayPlan, error) {
 	p, err := b.gateway.Diff(ctx, doc.Content)
 	return api.GatewayPlan{Problems: p.Problems, Risk: p.Risk, Revision: p.Revision,
-		Changes: wireAllEmpty(p.Changes, func(c hostgateway.SettingsChange) api.GatewayChange {
+		Changes: wireAllEmpty(p.Changes, func(c gatewaydomain.SettingsChange) api.GatewayChange {
 			return api.GatewayChange{Kind: c.Kind, Name: c.Name, Action: c.Action, Fields: c.Fields}
 		})}, err
 }
@@ -308,68 +274,11 @@ func (b Backend) ListGatewayHistory(context.Context) ([]api.GatewayRevision, err
 	return wireAllEmpty(revs, gatewayRevision), err
 }
 
-func gatewayRevision(r hostgateway.SettingsRevision) api.GatewayRevision {
-	return api.GatewayRevision{Revision: r.Revision, Time: r.Time, Actor: r.Actor, Source: r.Source}
-}
-
 // GetGatewaySettings implements api.Backend.
 func (b Backend) GetGatewaySettings(ctx context.Context) (api.GatewaySettings, error) {
 	g, users, err := b.gateway.Settings(ctx)
 	return api.GatewaySettings{Config: api.GatewayConfig{Listen: g.Listen, AccessLog: g.AccessLog,
-		Listeners: wireAllEmpty(g.Listeners, func(l hostgateway.Listener) api.Listener {
+		Listeners: wireAllEmpty(g.Listeners, func(l gatewaydomain.Listener) api.Listener {
 			return api.Listener{Name: l.Name, Port: l.Port, Protocol: api.Protocol(l.Protocol), ListenerOptions: api.ListenerOptions(l.ListenerOptions)}
 		})}, Users: users}, err
-}
-
-func wireResult(r *releases.Result) *api.Result {
-	if r == nil {
-		return nil
-	}
-	return &api.Result{Release: r.Release, Revision: r.Revision, From: r.From, Status: api.ReleaseStatus(r.Status), DryRun: r.DryRun, NoOp: r.NoOp,
-		Warnings: r.Warnings, Notes: r.Notes, Plan: api.Plan{Changes: wireAllEmpty(r.Plan, func(c planning.Summary) api.Change {
-			return api.Change{Kind: c.Kind, Name: c.Name, Action: api.Action(c.Action), Fields: wireFields(c.Fields),
-				Strategy: c.Strategy, StrategyReason: c.StrategyReason, Notice: c.Notice}
-		})}}
-}
-
-func wireFields(fs []planning.FieldChange) []api.FieldChange {
-	return wireAll(fs, func(f planning.FieldChange) api.FieldChange {
-		return api.FieldChange{Path: f.Path, Old: f.Old, New: f.New}
-	})
-}
-
-func wireRelease(r release.Release) api.Release {
-	return api.Release{Name: r.Name, PackageName: r.PackageName, PackageVersion: r.PackageVersion,
-		CurrentRevision: r.CurrentRevision, Status: api.ReleaseStatus(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Paused: r.Paused}
-}
-
-func wireRevision(r release.Revision) api.Revision {
-	return api.Revision{Release: r.Release, Number: r.Number, PackageName: r.PackageName, PackageVersion: r.PackageVersion,
-		PackageDigest: r.PackageDigest, ValuesDigest: r.ValuesDigest, ManifestDigest: r.ManifestDigest,
-		Status: api.RevisionStatus(r.Status), Description: r.Description, CreatedAt: r.CreatedAt}
-}
-
-func wireStep(s release.Step) api.Step {
-	return api.Step{Kind: s.Kind, Name: s.Name, Action: s.Action, Status: api.StepStatus(s.Status), Error: s.Error}
-}
-
-// wireAllEmpty maps a list that JSON shows as [] when it is empty, never null.
-func wireAllEmpty[T, W any](in []T, f func(T) W) []W {
-	out := make([]W, 0, len(in))
-	for _, v := range in {
-		out = append(out, f(v))
-	}
-	return out
-}
-
-// wireAll maps a list; nil stays nil so empty JSON lists keep their meaning.
-func wireAll[T, W any](in []T, f func(T) W) []W {
-	if in == nil {
-		return nil
-	}
-	out := make([]W, len(in))
-	for i, v := range in {
-		out[i] = f(v)
-	}
-	return out
 }

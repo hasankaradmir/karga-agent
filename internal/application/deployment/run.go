@@ -7,14 +7,12 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 
 	"github.com/hasankaradmir/karga-sdk/resource"
 
 	"github.com/hasankaradmir/karga-agent/internal/application/gateway"
-	"github.com/hasankaradmir/karga-agent/internal/application/proxyops"
+	"github.com/hasankaradmir/karga-agent/internal/application/platform"
+	"github.com/hasankaradmir/karga-agent/internal/application/progress"
 	"github.com/hasankaradmir/karga-agent/internal/application/releaseproxy"
 	"github.com/hasankaradmir/karga-agent/internal/domain/planning"
 	"github.com/hasankaradmir/karga-agent/internal/domain/release"
@@ -46,12 +44,12 @@ func (r *run) report(ctx context.Context, c planning.Change, action string, err 
 	switch {
 	case err != nil:
 		st.Status, st.Error = release.StepFailed, err.Error()
-		progress(ctx, c.Kind, c.Name, PhaseFailed, "%s: %v", action, err)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseFailed, "%s: %v", action, err)
 	case r.pending(c):
 		// A recreated workload is done once it is ready: waitChanged says so.
-		progress(ctx, c.Kind, c.Name, PhaseStart, "%s started", action)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseStart, "%s started", action)
 	default:
-		progress(ctx, c.Kind, c.Name, PhaseDone, "%s", action)
+		progress.Report(ctx, c.Kind, c.Name, progress.PhaseDone, "%s", action)
 	}
 	if serr := r.req.OnStep(c, st); serr != nil {
 		return errors.Join(err, serr)
@@ -77,33 +75,47 @@ func (r *run) prepare(ctx context.Context) error {
 	if err := r.e.preflightLocked(ctx, r.rt, info, r.req); err != nil {
 		return err
 	}
-	if r.paths, err = r.e.Materialize(r.req.Release, r.req.Revision, r.req.Resources); err != nil {
+	if r.paths, err = r.e.materials.Materialize(r.req.Release, r.req.Revision, r.req.Resources); err != nil {
 		return err
 	}
 	r.svcs = releaseproxy.ServicesOf(r.req.Resources)
+	if err := r.pullImages(ctx); err != nil {
+		return err
+	}
+	r.owned, err = managedObjects(ctx, r.rt, r.req.Release)
+	return err
+}
+
+// pullImages pulls the images of the workloads and the proxy the plan creates or updates, and the
+// gateway's when the release publishes a Service.
+func (r *run) pullImages(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
-		if c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate {
-			continue
-		}
-		if w, ok := workloadOf(c); ok {
-			progress(ctx, c.Kind, c.Name, PhasePull, "image %s (%s)", w.Image, w.PullPolicy)
-			if err := r.pull(ctx, c.Kind, c.Name, w.Image, w.PullPolicy); err != nil {
-				return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
-			}
-		}
-		if c.Kind == planning.KindProxy {
-			if err := r.pull(ctx, c.Kind, c.Name, c.Proxy.Image, "if-not-present"); err != nil {
+		if c.Action == planning.ActionCreate || c.Action == planning.ActionUpdate {
+			if err := r.pullFor(ctx, c); err != nil {
 				return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
 			}
 		}
 	}
 	if len(r.svcs.Published()) > 0 {
-		if err := r.pull(ctx, "Gateway", gateway.ContainerName, r.e.host.Proxies.Container().Image, "if-not-present"); err != nil {
+		if err := r.pull(ctx, "Gateway", gateway.ContainerName, r.e.platform.Proxies.Container().Image, "if-not-present"); err != nil {
 			return fmt.Errorf("gateway: %w", err)
 		}
 	}
-	r.owned, err = managedObjects(ctx, r.rt, r.req.Release)
-	return err
+	return nil
+}
+
+// pullFor pulls the image change c needs: its workload's, or the proxy's.
+func (r *run) pullFor(ctx context.Context, c planning.Change) error {
+	if w, ok := workloadOf(c); ok {
+		progress.Report(ctx, c.Kind, c.Name, progress.PhasePull, "image %s (%s)", w.Image, w.PullPolicy)
+		if err := r.pull(ctx, c.Kind, c.Name, w.Image, w.PullPolicy); err != nil {
+			return err
+		}
+	}
+	if c.Kind == planning.KindProxy {
+		return r.pull(ctx, c.Kind, c.Name, c.Proxy.Image, "if-not-present")
+	}
+	return nil
 }
 
 // removeWorkloads removes the workloads the plan deletes.
@@ -111,72 +123,12 @@ func (r *run) removeWorkloads(ctx context.Context) error {
 	for _, c := range r.req.Plan.Changes {
 		if c.Action == planning.ActionDelete && c.Kind == resource.KindWorkload {
 			r.disrupted = true
-			if err := r.report(ctx, c, planning.ActionDelete, proxyops.RemoveWorkload(ctx, r.rt, c.Applied.RuntimeName)); err != nil {
+			if err := r.report(ctx, c, planning.ActionDelete, ports.RemoveWorkload(ctx, r.rt, c.Applied.RuntimeName)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// removeProxies removes proxies that go away or are recreated: they release the workloads'
-// aliases first.
-func (r *run) removeProxies(ctx context.Context) error {
-	for _, c := range r.req.Plan.Changes {
-		if c.Kind == planning.KindProxy && (c.Action == planning.ActionDelete || c.Strategy == planning.ProxyRecreate) {
-			r.disrupted = true
-			if err := r.report(ctx, c, planning.ActionDelete, r.e.proxies.Remove(ctx, r.rt, r.req.Release, c, c.Action == planning.ActionDelete)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// pull makes image available; while Docker pulls it, every WaitEvery it reports how far it got.
-func (r *run) pull(ctx context.Context, kind resource.Kind, name, image, policy string) error {
-	var current, total atomic.Int64
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		start := time.Now()
-		tick := time.NewTicker(r.e.waitEvery())
-		defer tick.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-				took := time.Since(start).Round(time.Second)
-				if t := total.Load(); t > 0 {
-					progress(ctx, kind, name, PhasePull, "pulling %s: %s/%s (%s)", image, bytesOf(current.Load()), bytesOf(t), took)
-				} else {
-					progress(ctx, kind, name, PhasePull, "pulling %s (%s)", image, took)
-				}
-			}
-		}
-	})
-	if r.req.PullTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, r.req.PullTimeout)
-		defer cancel()
-	}
-	err := r.rt.EnsureImage(ctx, image, policy, func(c, t int64) { current.Store(c); total.Store(t) })
-	close(done)
-	wg.Wait() // no progress event after this returns
-	return err
-}
-
-// bytesOf writes n bytes as Docker does: kB, MB or GB (powers of 1000).
-func bytesOf(n int64) string {
-	switch {
-	case n >= 1e9:
-		return fmt.Sprintf("%.1fGB", float64(n)/1e9)
-	case n >= 1e6:
-		return fmt.Sprintf("%.0fMB", float64(n)/1e6)
-	default:
-		return fmt.Sprintf("%.0fkB", float64(n)/1e3)
-	}
 }
 
 // pending reports whether c is a recreated workload not waited for yet.
@@ -193,61 +145,6 @@ func (r *run) waitPending(ctx context.Context) error {
 	r.waited = len(r.changed)
 	r.down = append(r.down, down...)
 	return err
-}
-
-// proxyUp starts or changes the release proxy, once: after the workloads before it are ready,
-// pointing at what runs now (at the end, or before the first workload that depends on a Service).
-func (r *run) proxyUp(ctx context.Context) error {
-	if r.proxyDone {
-		return nil
-	}
-	r.proxyDone = true
-	for _, c := range r.req.Plan.Changes {
-		if c.Kind != planning.KindProxy || (c.Action != planning.ActionCreate && c.Action != planning.ActionUpdate) {
-			continue
-		}
-		r.disrupted, r.waitAll = true, true
-		if c.Strategy == planning.ProxyReplace {
-			progress(ctx, c.Kind, c.Name, PhaseCreate, "starting %s next to %s", c.RuntimeName, c.Applied.RuntimeName)
-		}
-		if err := r.report(ctx, c, c.Action, r.e.proxies.Create(ctx, r.rt, r.req.proxyRequest(), c, r.svcs, r.owned)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// proxy is the release proxy that serves now: until proxyUp, the one that ran before the plan.
-func (r *run) proxy() string {
-	for _, c := range r.req.Plan.Changes {
-		if c.Kind == planning.KindProxy && c.Action != planning.ActionDelete {
-			if !r.proxyDone && c.Applied != nil {
-				return c.Applied.RuntimeName
-			}
-			return c.RuntimeName
-		}
-	}
-	return ""
-}
-
-// retireProxy drains and removes the proxy a replaced one took over from, once the gateway routes
-// to the new one: in the release's networks both answer to the Services' names until then.
-func (r *run) retireProxy(ctx context.Context) error {
-	for _, c := range r.req.Plan.Changes {
-		if c.Kind != planning.KindProxy || c.Strategy != planning.ProxyReplace {
-			continue
-		}
-		old := c.Applied.RuntimeName
-		progress(ctx, c.Kind, c.Name, PhaseDrain, "waiting up to %s for connections to %s to finish", proxyops.ProxyDrainTimeout, old)
-		if done, err := r.e.host.Proxies.Drain(ctx, r.e.ProxyAdminDir(r.req.Release, old), true, proxyops.ProxyDrainTimeout); err != nil || !done {
-			progress(ctx, c.Kind, c.Name, PhaseDrain, "%s still had connections (%v); they are closed", old, err)
-		}
-		progress(ctx, c.Kind, c.Name, PhaseStop, "stopping %s", old)
-		if err := r.e.proxies.Remove(ctx, r.rt, r.req.Release, c, false); err != nil {
-			return fmt.Errorf("%s %q: %w", c.Kind, c.Name, err)
-		}
-	}
-	return nil
 }
 
 // otherChange is the failure of a change a dependency waited for, not of the dependent workload.
@@ -269,7 +166,7 @@ func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.W
 	if err := r.e.proxies.Write(ctx, r.rt, r.req.Release, r.req.Plan, r.svcs, nil); err != nil {
 		return err
 	}
-	progress(ctx, c.Kind, c.Name, PhaseWait, "waiting for %s", strings.Join(w.DependsOn, ", "))
+	progress.Report(ctx, c.Kind, c.Name, progress.PhaseWait, "waiting for %s", strings.Join(w.DependsOn, ", "))
 	want := map[string]string{}
 	for _, d := range w.DependsOn {
 		if dep := r.svcs.Service(d); dep != nil {
@@ -280,7 +177,7 @@ func (r *run) dependencies(ctx context.Context, c planning.Change, w *resource.W
 			maps.Copy(want, releaseproxy.Want(r.svcs, dep.Workload, planning.BackendAlias(dep.Workload, rev)))
 		}
 	}
-	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, r.req.Timeout))
+	return platform.EnvoyErr(ctx, r.rt, r.proxy(), r.e.platform.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, r.req.Timeout))
 }
 
 // apply creates and updates what the plan creates and updates, in order.
@@ -315,97 +212,39 @@ func (r *run) applyOne(ctx context.Context, c planning.Change) error {
 	case *resource.VolumeSpec:
 		err = ownedOK(r.owned, ports.ObjectVolume, name, r.rt.CreateVolume(ctx, VolumeRequest(r.req.Release, r.req.Revision, c.Name, s)))
 	case *resource.WorkloadSpec:
-		lbl[ports.LabelDigest] = c.Digest
-		if c.Action == planning.ActionUpdate && c.Strategy == resource.StrategyReplace {
-			touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
-			r.disrupted = r.disrupted || touched
-			if rerr != nil && !touched {
-				_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: release.StepKept, Error: rerr.Error()})
-				err := fmt.Errorf("%s %q: %w (the previous container is still running)", c.Kind, c.Name, rerr)
-				// Workloads recreated earlier in this plan are waited for like on success: ones that do not
-				// become ready are stopped and reported failed, so the next plan recreates them.
-				return errors.Join(err, r.waitPending(ctx))
-			}
-			err = rerr
-			break
-		}
-		r.disrupted = true
-		err = r.recreateWorkload(ctx, c, s, lbl)
-		r.changed = append(r.changed, c)
-		if err == nil {
-			err = r.routeRecreated(ctx, c)
+		var final bool
+		if final, err = r.applyWorkload(ctx, c, s, lbl); final {
+			return err
 		}
 	}
 	// Config and Secret have no runtime object: they were materialized in prepare.
 	return r.report(ctx, c, c.Action, err)
 }
 
-// routeRecreated points the release proxy at a recreated workload as soon as it runs: no other
-// container serves it, and its alias is its revision's, which the proxy may not route to yet (an
-// upgrade that left the workload as it was kept the old one). Waiting for its health check left its
-// Services unreachable all that time, and for good when it did not get ready. A plan that changes the
-// proxy itself routes once it is up (proxyUp).
-func (r *run) routeRecreated(ctx context.Context, c planning.Change) error {
-	used := len(r.svcs.Targeting(c.Name)) > 0
-	if !used || slices.ContainsFunc(r.req.Plan.Changes, func(p planning.Change) bool {
-		return p.Kind == planning.KindProxy && (p.Action == planning.ActionCreate || p.Action == planning.ActionUpdate)
-	}) {
-		return nil
-	}
-	return r.e.proxies.Write(ctx, r.rt, r.req.Release, r.req.Plan, r.svcs, nil)
-}
-
-// routeProxy points the release proxy at what runs now and waits until it routes there.
-func (r *run) routeProxy(ctx context.Context) error {
-	if r.svcs.Empty() {
-		return nil
-	}
-	if err := r.e.proxies.Write(ctx, r.rt, r.req.Release, r.req.Plan, r.svcs, nil); err != nil {
-		return err
-	}
-	want := map[string]string{}
-	for _, c := range r.req.Plan.Changes {
-		changedService := c.Kind == resource.KindService && c.Action != planning.ActionUnchanged && c.Action != planning.ActionDelete
-		if r.svcs.Behind(c.Name) && c.Kind == resource.KindWorkload && (r.waitAll || c.Action != planning.ActionUnchanged) {
-			if rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(c.Name)); err == nil {
-				maps.Copy(want, releaseproxy.Want(r.svcs, c.Name, planning.BackendAlias(c.Name, rev)))
-			}
+// applyWorkload replaces workload c's container (strategy replace) or recreates it. final says err
+// is the change's outcome already, reported: a replace that failed before touching anything keeps
+// the previous container, and the workloads recreated earlier are waited for as on success.
+func (r *run) applyWorkload(ctx context.Context, c planning.Change, s *resource.WorkloadSpec, lbl map[string]string) (final bool, err error) {
+	lbl[ports.LabelDigest] = c.Digest
+	if c.Action == planning.ActionUpdate && c.Strategy == resource.StrategyReplace {
+		touched, rerr := r.replaceWorkload(ctx, c, s, lbl)
+		r.disrupted = r.disrupted || touched
+		if rerr != nil && !touched {
+			_ = r.req.OnStep(c, release.Step{Kind: c.Kind, Name: c.Name, Action: c.Action, Status: release.StepKept, Error: rerr.Error()})
+			err := fmt.Errorf("%s %q: %w (the previous container is still running)", c.Kind, c.Name, rerr)
+			// Workloads recreated earlier in this plan are waited for like on success: ones that do not
+			// become ready are stopped and reported failed, so the next plan recreates them.
+			return true, errors.Join(err, r.waitPending(ctx))
 		}
-		if s := r.svcs.Service(c.Name); changedService && s != nil {
-			if rev, err := releaseproxy.RevisionOf(ctx, r.rt, r.req.Plan.Containers(s.Workload)); err == nil {
-				maps.Copy(want, releaseproxy.Want(r.svcs, s.Workload, planning.BackendAlias(s.Workload, rev)))
-			}
-		}
+		return false, rerr
 	}
-	if len(want) == 0 {
-		return nil
-	}
-	return proxyops.EnvoyErr(ctx, r.rt, r.proxy(), r.e.host.Proxies.WaitReady(ctx, r.e.ProxyAdminDir(r.req.Release, r.proxy()), want, proxyops.ProxyReadyTimeout))
-}
-
-// expose updates what the host gateway routes to the release and waits until it routes so.
-func (r *run) expose(ctx context.Context) error {
-	if !r.e.host.Supported() {
-		return nil
-	}
-	progress(ctx, "Gateway", gateway.ContainerName, PhaseSwitch, "updating the host gateway")
-	gw := r.e.gateway(r.rt)
-	targets, undo, err := gw.Expose(ctx, r.req.Release, r.proxy(), r.req.Resources, releaseproxy.Routes(r.svcs, r.paths))
+	r.disrupted = true
+	err = r.recreateWorkload(ctx, c, s, lbl)
+	r.changed = append(r.changed, c)
 	if err == nil {
-		err = gw.Wait(ctx, r.req.Release, targets)
-		if name, nerr := gw.Current(ctx); nerr == nil {
-			err = proxyops.EnvoyErr(ctx, r.rt, name, err)
-		}
-		if err != nil {
-			// What the gateway refused does not stay to be applied again by every later sync.
-			err = errors.Join(err, undo(context.WithoutCancel(ctx)))
-		}
+		err = r.routeRecreated(ctx, c)
 	}
-	if err != nil {
-		r.disrupted = true
-		return fmt.Errorf("gateway: %w", err)
-	}
-	return nil
+	return false, err
 }
 
 // deleteRemoved deletes the networks and volumes (retention: delete) the plan removes, last first.
