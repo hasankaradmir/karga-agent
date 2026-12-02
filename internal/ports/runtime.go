@@ -3,32 +3,10 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"io"
-	"maps"
 	"net/netip"
 	"slices"
-	"strconv"
 	"time"
-
-	"github.com/hasankaradmir/karga-sdk/resource"
-
-	"github.com/hasankaradmir/karga-agent/internal/domain/fault"
-)
-
-// Errors every Runtime implementation wraps (with %w) so callers can react to them.
-var (
-	ErrNotFound      = errors.New("not found")
-	ErrConflict      = fault.ErrConflict
-	ErrPortInUse     = fault.ErrPortInUse
-	ErrImageNotFound = errors.New("image not found")
-	ErrUnavailable   = errors.New("runtime unavailable")
-	ErrPermission    = errors.New("permission denied")
-	// ErrSubnetTaken is a network's subnet that another network of the runtime overlaps.
-	ErrSubnetTaken = errors.New("subnet overlaps another network")
-	// ErrInvalid marks a request that cannot be done as asked (a package that does not render,
-	// settings that do not validate): the caller must change it.
-	ErrInvalid = fault.ErrInvalid
 )
 
 // Capability strings reported in RuntimeInfo.
@@ -46,44 +24,6 @@ func CapNetworkDriver(d string) string { return "network.driver/" + d }
 
 // CapVolumeDriver returns the capability string for a volume driver.
 func CapVolumeDriver(d string) string { return "volume.driver/" + d }
-
-// Labels karga puts on every runtime object. ListManaged selects on LabelManaged and LabelRelease.
-const (
-	LabelManaged   = "io.karga.managed"
-	LabelRelease   = "io.karga.release"
-	LabelKind      = "io.karga.kind"
-	LabelName      = "io.karga.name"
-	LabelRevision  = "io.karga.revision"
-	LabelRetention = "io.karga.retention"
-	// LabelDigest on a workload container is the digest of the spec it was created from, so a
-	// container changed outside karga is told apart.
-	LabelDigest = "io.karga.digest"
-	// LabelComponent on what belongs to no release (the gateway, the edge network) says which part of
-	// karga it is.
-	LabelComponent = "io.karga.component"
-	// LabelHome is the KARGA_HOME of the karga-agent that created an object (SI-04): another
-	// karga-agent on the same Docker does not take its objects for its own.
-	LabelHome = "io.karga.home"
-)
-
-// WithHome returns labels with LabelHome set to home, for an object karga creates: a copy, when
-// home is set and labels are karga's (LabelManaged) without one.
-func WithHome(home string, labels map[string]string) map[string]string {
-	if _, ok := labels[LabelHome]; home == "" || ok || labels[LabelManaged] != "true" {
-		return labels
-	}
-	out := maps.Clone(labels)
-	out[LabelHome] = home
-	return out
-}
-
-// OfHome reports whether an object with labels belongs to the karga-agent of home: it has no
-// LabelHome (created before the label, Docker cannot add one later), or home's. With home unset,
-// every object does.
-func OfHome(home string, labels map[string]string) bool {
-	h := labels[LabelHome]
-	return home == "" || h == "" || h == home
-}
 
 // Kinds returned by ListManaged.
 const (
@@ -319,52 +259,4 @@ type PublishedPort struct {
 	Release string
 	// Workload is the container name.
 	Workload string
-}
-
-// ManagedLabels are the labels karga puts on what it creates for a resource of a release's revision.
-func ManagedLabels(releaseName string, revision int, kind resource.Kind, name string) map[string]string {
-	return map[string]string{
-		LabelManaged:  "true",
-		LabelRelease:  releaseName,
-		LabelKind:     string(kind),
-		LabelName:     name,
-		LabelRevision: strconv.Itoa(revision),
-	}
-}
-
-// Remover is what removing karga's workloads needs of a container runtime.
-type Remover interface {
-	GetWorkload(ctx context.Context, name string) (WorkloadStatus, error)
-	StopWorkload(ctx context.Context, name string, timeout time.Duration) error
-	DeleteWorkload(ctx context.Context, name string) error
-	DeleteVolume(ctx context.Context, name string) error
-}
-
-// RemoveWorkload stops a container gracefully and deletes it with its anonymous volumes; a missing
-// one is fine.
-func RemoveWorkload(ctx context.Context, rt Remover, name string) error {
-	if err := rt.StopWorkload(ctx, name, 0); err != nil && !errors.Is(err, ErrNotFound) {
-		return err
-	}
-	return DeleteWorkload(ctx, rt, name)
-}
-
-// DeleteWorkload deletes a container for good, with the anonymous volumes the runtime made for its
-// image's VOLUME paths (nothing else can use them); a missing one is fine.
-func DeleteWorkload(ctx context.Context, rt Remover, name string) error {
-	st, err := rt.GetWorkload(ctx, name)
-	if errors.Is(err, ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := rt.DeleteWorkload(ctx, name); err != nil {
-		return err
-	}
-	var errs []error
-	for _, m := range st.AnonymousVolumes {
-		errs = append(errs, rt.DeleteVolume(ctx, m.Source))
-	}
-	return errors.Join(errs...)
 }
